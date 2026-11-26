@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+uploads/*
+!uploads/.gitkeep
+logs/*
+!logs/.gitkeep
+*.log
+.DS_Store
+Thumbs.db
+coverage/
+.vscode/
+.idea/
+*.swp
+*.swo
