@@ -61,6 +61,8 @@ const COLUMNS = {
   hostels: {
     logo: { type: DataTypes.STRING(255), allowNull: true },
     eye_link_code: { type: DataTypes.STRING(12), allowNull: true },
+    notice_period_days: { type: DataTypes.INTEGER, allowNull: true },
+    notice_period_unit: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'months' },
   },
   tenants: {
     rent_due_day: { type: DataTypes.TINYINT.UNSIGNED, allowNull: true },

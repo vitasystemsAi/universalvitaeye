@@ -109,17 +109,6 @@ exports.getDashboard = async (req, res, next) => {
 
 exports.getHostels = async (req, res, next) => {
   try {
-    if (String(process.env.RDS_HOST || '').trim()) {
-      const { isDemoListing } = require('../services/demoCatalog');
-      let all = await require('../services/rdsListings').listRdsAdminHostels(req.query);
-      if (!all) return error(res, 'Live database is not reachable', 503);
-      if (req.get('x-vita-demo') !== '1') {
-        all = all.filter((hostel) => !isDemoListing(hostel.code, hostel.name));
-      }
-      const { page, limit, offset } = getPagination(req.query);
-      return paginated(res, all.slice(offset, offset + limit), { page, limit, total: all.length });
-    }
-
     const { page, limit, offset } = getPagination(req.query);
     const where = {};
     if (req.query.status) where.status = req.query.status;
@@ -158,6 +147,12 @@ exports.registerHostel = async (req, res, next) => {
     if (!hostelData?.name || !hostelData?.address || !hostelData?.city || !hostelData?.state || !hostelData?.pincode) {
       await t.rollback();
       return error(res, 'Hostel name, address, city, state and pincode are required', 400);
+    }
+    const phoneProblem = require('../utils/phone').phoneError(ownerData.phone, 'Owner phone')
+      || require('../utils/phone').phoneError(hostelData.contact_phone, 'Contact phone');
+    if (phoneProblem) {
+      await t.rollback();
+      return error(res, phoneProblem, 400);
     }
 
     const existing = await User.findOne({ where: { email: ownerData.email }, transaction: t });
@@ -205,7 +200,17 @@ exports.registerHostel = async (req, res, next) => {
       electricity_charge: hostelData.electricity_charge || 0,
       water_charge: hostelData.water_charge || 0,
       security_deposit: hostelData.security_deposit || 0,
-      notice_period_months: hostelData.notice_period_months || 1,
+      ...(() => {
+        const notice = { ...hostelData };
+        require('../services/noticePeriod').applyNoticePeriod(notice);
+        return {
+          notice_period_months: notice.notice_period_months ?? 1,
+          notice_period_days: notice.notice_period_days ?? null,
+          notice_period_unit: notice.notice_period_unit || 'months',
+        };
+      })(),
+      latitude: hostelData.latitude ?? null,
+      longitude: hostelData.longitude ?? null,
       contact_phone: hostelData.contact_phone || ownerData.phone || null,
       contact_email: hostelData.contact_email || ownerData.email,
       status: hostelData.status || 'active',
@@ -611,6 +616,8 @@ exports.createOwner = async (req, res, next) => {
     if (!email || !password || !first_name || !last_name) {
       return error(res, 'Email, password, first name and last name are required', 400);
     }
+    const phoneProblem = require('../utils/phone').phoneError(phone, 'Phone');
+    if (phoneProblem) return error(res, phoneProblem, 400);
 
     const existing = await User.findOne({ where: { email } });
     if (existing) return error(res, 'Email already exists', 409);

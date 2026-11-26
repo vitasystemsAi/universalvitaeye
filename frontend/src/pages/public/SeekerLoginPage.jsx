@@ -70,7 +70,7 @@ const SeekerLoginPage = () => {
           ),
           endAdornment: (
             <InputAdornment position="end">
-              <IconButton aria-label="Toggle password" onClick={() => setShowPassword((v) => !v)} edge="end">
+              <IconButton type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((v) => !v)} edge="end">
                 {showPassword ? <VisibilityOff /> : <Visibility />}
               </IconButton>
             </InputAdornment>

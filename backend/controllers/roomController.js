@@ -9,6 +9,14 @@ const { createAuditLog } = require('../helpers/audit');
 const masterDb = require('../models');
 const { syncRoomJsonImagesSafe } = require('../services/legacyMedia');
 
+const ROOM_NUMBER = /^(?:[A-Z]\d{3}|\d{3})$/;
+const normalizeRoomNumber = (value) => String(value || '').trim().toUpperCase();
+const roomNumberError = (value) => (
+  ROOM_NUMBER.test(normalizeRoomNumber(value))
+    ? null
+    : 'Room number must be 3 digits, or one letter A-Z and 3 digits'
+);
+
 const capacityFor = (roomType, sharingType) => {
   const fixed = { single: 1, double: 2, triple: 3 };
   return fixed[roomType] || Math.max(1, Number(sharingType) || 1);
@@ -143,8 +151,43 @@ const roomOrder = (query) => (query.sortBy ? getSort(query, ['room_number', 'flo
 
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listRooms } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const listed = await listRooms(scope, { ...req.query, limit: req.query.limit || 200 });
+      return paginated(res, listed.rows, listed);
+    }
+
     const { page, limit, offset } = getPagination(req.query);
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
+    if (ownedIds && hostelId && !ownedIds.includes(hostelId)) {
+      return paginated(res, [], { page, limit, total: 0 });
+    }
+    if (ownedIds) {
+      const targetIds = hostelId ? [hostelId] : ownedIds;
+      const merged = [];
+      for (const id of targetIds) {
+        const ctx = await getModelsForHostel(id);
+        if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
+        const where = applyRoomFilters(ctx.isolated ? {} : { hostel_id: id }, req.query);
+        const rows = await ctx.models.Room.findAll({
+          where,
+          include: [
+            { model: ctx.models.Bed, as: 'beds', required: false },
+            { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false },
+          ],
+          order: roomOrder(req.query),
+        });
+        rows.forEach((row) => {
+          const json = row.toJSON();
+          json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
+          merged.push(json);
+        });
+      }
+      const pageRows = merged.slice(offset, offset + limit);
+      return paginated(res, await withDeactivatedBy(pageRows), { page, limit, total: merged.length });
+    }
 
     // Branch-isolated read: never mix rooms across branch databases
     if (hostelId) {
@@ -223,6 +266,8 @@ exports.create = async (req, res, next) => {
 
     const catalogHostel = await masterDb.Hostel.findByPk(hostelId);
     if (!catalogHostel) return error(res, 'Hostel not found', 404);
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (ownedIds && !ownedIds.includes(hostelId)) return error(res, 'This PG is not yours', 403);
     if (catalogHostel.status === 'pending_approval') {
       return error(res, 'Hostel/branch is awaiting Super Admin approval', 403);
     }
@@ -235,6 +280,10 @@ exports.create = async (req, res, next) => {
     if (!Number.isInteger(floor) || floor < 1 || floor > maxFloors) {
       return error(res, `Floor must be between 1 and ${maxFloors}, the limit set for this hostel`, 400);
     }
+    const roomNumber = normalizeRoomNumber(req.body.room_number);
+    const numberError = roomNumberError(roomNumber);
+    if (numberError) return error(res, numberError, 400);
+    req.body.room_number = roomNumber;
 
     const sharingMap = { single: 1, double: 2, triple: 3, dormitory: req.body.sharing_type || 6 };
     const sharingType = sharingMap[req.body.room_type] || 1;
@@ -244,6 +293,10 @@ exports.create = async (req, res, next) => {
     }
 
     const ctx = await getModelsForHostel(catalogHostel);
+    const clash = await ctx.models.Room.findOne({
+      where: ctx.isolated ? { room_number: roomNumber } : { room_number: roomNumber, hostel_id: hostelId },
+    });
+    if (clash) return error(res, `Room number ${roomNumber} already exists in this hostel`, 409);
     const payload = {
       ...req.body,
       hostel_id: hostelId,
@@ -284,6 +337,11 @@ exports.update = async (req, res, next) => {
       payload.floor = floor;
     }
 
+    if (payload.room_number !== undefined) {
+      payload.room_number = normalizeRoomNumber(payload.room_number);
+      const numberError = roomNumberError(payload.room_number);
+      if (numberError) return error(res, numberError, 400);
+    }
     if (payload.room_number !== undefined && String(payload.room_number) !== String(room.room_number)) {
       const clash = await ctx.models.Room.findOne({
         where: {

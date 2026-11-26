@@ -36,11 +36,12 @@ const OPERATIONAL_MODELS = [
 const connections = new Map();
 
 const getRootConnection = async () => mysql.createConnection({
-  host: process.env.DB_HOST || dbConfig.host || 'localhost',
-  port: Number(process.env.DB_PORT || dbConfig.port || 3306),
-  user: process.env.MYSQL_ROOT_USER || 'root',
-  password: process.env.MYSQL_ROOT_PASSWORD ?? '',
+  host: dbConfig.host,
+  port: Number(dbConfig.port || 3306),
+  user: dbConfig.username,
+  password: dbConfig.password ?? '',
   multipleStatements: true,
+  ssl: dbConfig.dialectOptions?.ssl,
 });
 
 const sanitizeDbName = (name, code) => {
@@ -61,6 +62,7 @@ const buildSequelize = (databaseName) => new Sequelize(
     port: dbConfig.port,
     dialect: dbConfig.dialect,
     logging: dbConfig.logging,
+    dialectOptions: dbConfig.dialectOptions,
     pool: { max: 5, min: 0, acquire: 30000, idle: 10000 },
     define: dbConfig.define,
   }
@@ -105,6 +107,7 @@ const closeHostelConnection = async (databaseName) => {
 };
 
 const grantAppUserAccess = async (rootConn, databaseName) => {
+  if (dbConfig.dialectOptions?.ssl) return;
   const appUser = process.env.DB_USER || dbConfig.username || 'nivas_user';
   if (appUser === 'root') return;
   try {
@@ -141,11 +144,19 @@ const seedHostelMeta = async (models, hostel) => {
     electricity_charge: hostel.electricity_charge || 0,
     water_charge: hostel.water_charge || 0,
     security_deposit: hostel.security_deposit || 0,
-    notice_period_months: hostel.notice_period_months || 1,
+    notice_period_months: hostel.notice_period_months == null ? 1 : hostel.notice_period_months,
+    notice_period_days: hostel.notice_period_days ?? null,
+    notice_period_unit: hostel.notice_period_unit || 'months',
     contact_phone: hostel.contact_phone,
     contact_email: hostel.contact_email,
     status: 'active',
     database_name: hostel.database_name,
+    plan: hostel.plan || 'regular',
+    plan_period: hostel.plan_period || null,
+    plan_status: hostel.plan_status || 'comp',
+    plan_starts_at: hostel.plan_starts_at || null,
+    plan_expires_at: hostel.plan_expires_at || null,
+    plan_grace_ends_at: hostel.plan_grace_ends_at || null,
   };
 
   if (existing) {

@@ -11,6 +11,7 @@ import StatusChip from '../../components/common/StatusChip';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
+import { bindPhone } from '../../utils/phoneInput';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const StaffListPage = () => {
@@ -148,7 +149,7 @@ const StaffListPage = () => {
                 <TextField fullWidth label="Password" type="password" {...register('password', { required: true, minLength: 6 })} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Phone" {...register('phone')} />
+                <TextField fullWidth label="Phone" {...bindPhone(register, 'phone', errors)} />
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Controller name="hostel_id" control={control} rules={{ required: true }} render={({ field }) => (

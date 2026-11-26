@@ -50,6 +50,8 @@ module.exports = (sequelize, DataTypes) => {
     water_charge: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     security_deposit: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     notice_period_months: { type: DataTypes.INTEGER, defaultValue: 1 },
+    notice_period_days: { type: DataTypes.INTEGER, allowNull: true },
+    notice_period_unit: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'months' },
     images: DataTypes.JSON,
     logo: DataTypes.STRING(255),
     contact_phone: DataTypes.STRING(20),

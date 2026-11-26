@@ -19,6 +19,13 @@ const base = createCrudController(Notice, {
 
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listPlain } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const listed = await listPlain(scope, req.query, 'notices', ['title', 'content']);
+      return paginated(res, listed.rows, listed);
+    }
+
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -42,7 +49,7 @@ exports.getAll = async (req, res, next) => {
 
     const staffScoped = await applyStaffHostelScope(req, res, where);
     if (staffScoped.forbidden) return staffScoped.response;
-    where = staffScoped.where;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, staffScoped.where);
 
     const { count, rows } = await Notice.findAndCountAll({
       where,

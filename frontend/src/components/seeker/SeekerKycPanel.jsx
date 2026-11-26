@@ -8,6 +8,7 @@ import {
 import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
+import { phoneInputProps, tenDigits } from '../../utils/phoneInput';
 
 const ID_OPTIONS = [
   { value: 'aadhar', label: 'Aadhaar' },
@@ -130,7 +131,9 @@ const SeekerKycPanel = () => {
           size="small"
           required
           value={form.emergency_contact_phone}
-          onChange={(e) => setForm((prev) => ({ ...prev, emergency_contact_phone: e.target.value }))}
+          onChange={(e) => setForm((prev) => ({ ...prev, emergency_contact_phone: tenDigits(e.target.value) }))}
+          inputProps={phoneInputProps}
+          helperText="10 digits"
         />
         <TextField
           label="Relation"

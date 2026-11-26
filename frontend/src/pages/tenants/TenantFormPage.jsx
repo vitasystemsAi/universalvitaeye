@@ -16,7 +16,8 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { MOBILE_REGEX, displayEmail, formatCurrency } from '../../utils/constants';
+import { displayEmail, formatCurrency } from '../../utils/constants';
+import { bindPhone } from '../../utils/phoneInput';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import RoomBlueprintDialog from './RoomBlueprintDialog';
 
@@ -68,7 +69,8 @@ const PAYMENT_METHODS = [
 ];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MOBILE_MESSAGE = 'Enter 10 digits starting with 6, 7, 8 or 9';
+const FULL_NAME_PATTERN = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
+const lettersOnlyName = (value) => String(value || '').replace(/[^A-Za-z ]/g, '').replace(/ {2,}/g, ' ');
 
 const needsExpiry = (type) => type === 'passport' || type === 'driving_license';
 const needsBackImage = (type) => type !== 'pan';
@@ -248,25 +250,10 @@ const TenantFormPage = () => {
     setBlueprintOpen(false);
   };
 
-  const mobileField = (name, required = false) => {
-    const value = watch(name);
-    const invalid = Boolean(value) && !MOBILE_REGEX.test(value);
-    const field = register(name, {
-      required: required ? 'Required' : false,
-      validate: (v) => !v || MOBILE_REGEX.test(v) || MOBILE_MESSAGE,
-    });
-    return {
-      ...field,
-      onChange: (e) => {
-        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
-        return field.onChange(e);
-      },
-      required,
-      error: !!errors[name] || invalid,
-      helperText: errors[name]?.message || (invalid ? MOBILE_MESSAGE : (required ? '10-digit mobile number' : ' ')),
-      inputProps: { maxLength: 10, inputMode: 'numeric' },
-    };
-  };
+  const mobileField = (name, required = false) => bindPhone(register, name, errors, {
+    required,
+    hint: required ? '10-digit mobile number' : '10 digits',
+  });
 
   const personField = (name, { required, max, label }) => {
     const field = register(name, {
@@ -525,9 +512,21 @@ const TenantFormPage = () => {
                         fullWidth
                         required
                         label="Full Name (as per ID)"
-                        {...register('full_name', { required: 'Required' })}
+                        {...(() => {
+                          const field = register('full_name', {
+                            required: 'Required',
+                            validate: (value) => FULL_NAME_PATTERN.test(String(value || '').trim()) || 'Use letters only',
+                          });
+                          return {
+                            ...field,
+                            onChange: (event) => {
+                              event.target.value = lettersOnlyName(event.target.value);
+                              field.onChange(event);
+                            },
+                          };
+                        })()}
                         error={!!errors.full_name}
-                        helperText={errors.full_name?.message}
+                        helperText={errors.full_name?.message || 'Letters only'}
                       />
                     </Grid>
                     <Grid item xs={12} md={4}>

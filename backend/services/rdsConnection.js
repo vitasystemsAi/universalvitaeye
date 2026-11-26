@@ -1,6 +1,6 @@
 /**
- * Optional second database. Local MariaDB stays the app database.
- * RDS is read-only and used only to show live PGs on the local site.
+ * Same AWS RDS database the app reads and writes.
+ * This pool is the listing catalog. Desk writes go through models/index, also on RDS.
  */
 const { Sequelize, DataTypes } = require('sequelize');
 const logger = require('../config/logger');

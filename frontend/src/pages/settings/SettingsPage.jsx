@@ -12,6 +12,7 @@ import { atmosphereTabsSx } from '../../styles/atmosphere';
 import PlanBillingPanel from './PlanBillingPanel';
 import useAuth from '../../hooks/useAuth';
 import { useSearchParams } from 'react-router-dom';
+import { bindPhone } from '../../utils/phoneInput';
 
 const SettingsPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -207,7 +208,7 @@ const SettingsPage = () => {
                   <TextField fullWidth label="Password" type="password" {...supervisorForm.register('password', { required: true, minLength: 6 })} />
                 </Grid>
                 <Grid item xs={12} md={6}>
-                  <TextField fullWidth label="Phone" {...supervisorForm.register('phone')} />
+                  <TextField fullWidth label="Phone" {...bindPhone(supervisorForm.register, 'phone', supervisorForm.formState.errors)} />
                 </Grid>
                 <Grid item xs={12} md={6}>
                   <TextField fullWidth label="Hostel IDs (comma-separated)" {...supervisorForm.register('hostel_ids')} helperText="e.g. 1, 2, 3" />

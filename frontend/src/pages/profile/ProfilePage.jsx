@@ -14,6 +14,7 @@ import useAuth from '../../hooks/useAuth';
 import authService from '../../services/authService';
 import { updateUser } from '../../redux/slices/authSlice';
 import { getInitials, getMediaUrl, ROLE_LABELS } from '../../utils/constants';
+import { bindPhone } from '../../utils/phoneInput';
 import { getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
 import ImageSourceBar from '../../components/media/ImageSourceBar';
@@ -251,7 +252,7 @@ const ProfilePage = () => {
                       <TextField fullWidth label="Email" disabled {...register('email')} />
                     </Grid>
                     <Grid item xs={12} sm={6}>
-                      <TextField fullWidth label="Phone" {...register('phone')} />
+                      <TextField fullWidth label="Phone" {...bindPhone(register, 'phone', errors)} />
                     </Grid>
                   </Grid>
                   <Button type="submit" variant="contained" sx={{ mt: 3 }} disabled={submitting}>

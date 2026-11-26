@@ -135,6 +135,7 @@ const LoginPage = () => {
           endAdornment: (
             <InputAdornment position="end">
               <IconButton
+                type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 edge="end"
                 size="small"

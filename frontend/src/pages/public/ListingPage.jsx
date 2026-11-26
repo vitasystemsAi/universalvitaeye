@@ -27,6 +27,7 @@ import {
   ROLES,
 } from '../../utils/constants';
 import { brand } from '../../styles/theme';
+import { noticePeriodLabel } from '../../utils/noticePeriod';
 import GalleryTabs, {
   isPanoramaItem,
   panoramaContext,
@@ -626,11 +627,11 @@ const ListingPage = () => {
             <Fact label={tPublic(locale, 'securityDeposit')} value={formatCurrency(rules.security_deposit ?? hostel.security_deposit)} />
             <Fact
               label={tPublic(locale, 'noticePeriod')}
-              value={
-                (rules.notice_period_months ?? hostel.notice_period_months)
-                  ? `${rules.notice_period_months ?? hostel.notice_period_months} ${(Number(rules.notice_period_months ?? hostel.notice_period_months) === 1) ? 'month' : 'months'}`
-                  : '—'
-              }
+              value={noticePeriodLabel({
+                notice_period_unit: rules.notice_period_unit || hostel.notice_period_unit,
+                notice_period_days: rules.notice_period_days ?? hostel.notice_period_days,
+                notice_period_months: rules.notice_period_months ?? hostel.notice_period_months,
+              })}
             />
             <Fact
               label={tPublic(locale, 'location')}

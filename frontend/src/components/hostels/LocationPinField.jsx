@@ -22,6 +22,7 @@ const LocationPinField = ({
   const mapApi = useRef(null);
   const { enqueueSnackbar } = useSnackbar();
   const [finding, setFinding] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [ready, setReady] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -80,6 +81,25 @@ const LocationPinField = ({
     mapApi.current.place(Number(latitude), Number(longitude), 16);
   }, [ready, latitude, longitude, hasPin]);
 
+  const useMyLocation = () => {
+    if (!navigator.geolocation) {
+      enqueueSnackbar('This browser cannot read the current location. Drag the pin instead.', { variant: 'warning' });
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        onChange(Number(position.coords.latitude.toFixed(6)), Number(position.coords.longitude.toFixed(6)));
+        setLocating(false);
+      },
+      () => {
+        enqueueSnackbar('Allow location access, or drag the pin to the PG door.', { variant: 'warning' });
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    );
+  };
+
   const findAddress = async () => {
     setFinding(true);
     try {
@@ -105,14 +125,17 @@ const LocationPinField = ({
         <Box>
           <Typography fontWeight={700} sx={{ color: brand.navy }}>PG location</Typography>
           <Typography variant="body2" color="text.secondary">
-            {hasPin
-              ? 'Seekers see this pin when they open the map. Drag it if the door is nearby.'
-              : 'Click the map to drop the pin. Seekers see this point on the map.'}
+            Use current location to drop the pin at this PG. Drag it if the door is a few steps away.
           </Typography>
         </Box>
-        <Button variant="outlined" size="small" disabled={finding} onClick={findAddress} sx={{ flexShrink: 0 }}>
-          {finding ? 'Finding…' : 'Find address'}
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+          <Button type="button" variant="contained" size="small" disabled={locating} onClick={useMyLocation}>
+            {locating ? 'Locating…' : 'Use current location'}
+          </Button>
+          <Button type="button" variant="outlined" size="small" disabled={finding} onClick={findAddress}>
+            {finding ? 'Finding…' : 'Find address'}
+          </Button>
+        </Box>
       </Box>
       <Box
         ref={mapNode}

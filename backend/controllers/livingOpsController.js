@@ -362,7 +362,7 @@ exports.approveNotice = guard(async (req, res) => {
   const row = await NoticeRequest.findByPk(req.params.id);
   if (!row || row.status !== 'pending') fail(422, 'Notice is not pending');
   const hostel = await Hostel.findByPk(row.hostel_id);
-  const months = Number(hostel?.notice_period_months) || 1;
+  const notice = require('../services/noticePeriod').noticePeriodOf(hostel);
   const invoices = await RentPayment.findAll({
     where: { tenant_id: row.tenant_id, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
   });
@@ -374,7 +374,7 @@ exports.approveNotice = guard(async (req, res) => {
   const finalDue = round2(Math.max(0, outstanding - credit));
   await row.update({
     status: 'approved',
-    last_day: dayjs().add(months, 'month').format('YYYY-MM-DD'),
+    last_day: dayjs().add(notice.amount, notice.unit).format('YYYY-MM-DD'),
     outstanding,
     deposit_credit: credit,
     final_due: finalDue,

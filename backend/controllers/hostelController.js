@@ -148,6 +148,32 @@ const coordsArePaired = (payload) => {
   return (payload.latitude == null) === (payload.longitude == null);
 };
 
+exports.placeStates = async (req, res) => {
+  const { INDIAN_STATES } = require('../services/indiaPlaces');
+  return success(res, INDIAN_STATES);
+};
+
+exports.placeCities = async (req, res, next) => {
+  try {
+    const { citiesForState } = require('../services/indiaPlaces');
+    const cities = await citiesForState(req.query.state);
+    return success(res, cities);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.placeFromPincode = async (req, res, next) => {
+  try {
+    const { placeFromPincode } = require('../services/indiaPlaces');
+    const place = await placeFromPincode(req.params.pin);
+    if (!place) return error(res, 'No area found for that pincode', 404);
+    return success(res, place);
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.locate = async (req, res, next) => {
   try {
     const query = [req.query.address, req.query.area, req.query.city, req.query.state, 'India']
@@ -165,6 +191,19 @@ exports.locate = async (req, res, next) => {
 
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, hostelCard } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const { page, limit, offset } = getPagination(req.query);
+      let cards = scope.hostels.map((hostel) => withEntitlements(hostelCard(hostel)));
+      const search = String(req.query.search || '').trim().toLowerCase();
+      if (search) {
+        cards = cards.filter((hostel) => `${hostel.name} ${hostel.city || ''} ${hostel.address || ''}`.toLowerCase().includes(search));
+      }
+      if (req.query.status) cards = cards.filter((hostel) => hostel.status === req.query.status);
+      return paginated(res, cards.slice(offset, offset + limit), { page, limit, total: cards.length });
+    }
+
     const { page, limit, offset } = getPagination(req.query);
     const where = {};
 
@@ -252,6 +291,10 @@ exports.create = async (req, res, next) => {
     }
     const logoError = applyLogo(req, data, null);
     if (logoError) return error(res, logoError, 400);
+    require('../services/noticePeriod').applyNoticePeriod(data);
+    const phoneProblem = require('../utils/phone').phoneError(data.contact_phone, 'Contact phone')
+      || require('../utils/phone').phoneError(data.sos_warden_phone, 'SOS warden phone');
+    if (phoneProblem) return error(res, phoneProblem, 400);
     if (!readCoord(data, 'latitude', 90) || !readCoord(data, 'longitude', 180) || !coordsArePaired(data)) {
       return error(res, 'Drop the pin on the map to set the PG location', 422);
     }
@@ -331,6 +374,10 @@ exports.update = async (req, res, next) => {
     }
     const logoError = applyLogo(req, payload, hostel.logo);
     if (logoError) return error(res, logoError, 400);
+    require('../services/noticePeriod').applyNoticePeriod(payload);
+    const phoneProblem = require('../utils/phone').phoneError(payload.contact_phone, 'Contact phone')
+      || require('../utils/phone').phoneError(payload.sos_warden_phone, 'SOS warden phone');
+    if (phoneProblem) return error(res, phoneProblem, 400);
     if (!readCoord(payload, 'latitude', 90) || !readCoord(payload, 'longitude', 180) || !coordsArePaired(payload)) {
       return error(res, 'Drop the pin on the map to set the PG location', 422);
     }

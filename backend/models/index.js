@@ -15,6 +15,7 @@ const sequelize = new Sequelize(
     logging: dbConfig.logging,
     pool: dbConfig.pool,
     define: dbConfig.define,
+    dialectOptions: dbConfig.dialectOptions,
   }
 );
 

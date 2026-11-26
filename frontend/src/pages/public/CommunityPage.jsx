@@ -9,6 +9,7 @@ import { useSnackbar } from 'notistack';
 import useAuth from '../../hooks/useAuth';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { COMPLAINT_CATEGORIES, ROLES, formatCurrency } from '../../utils/constants';
+import { phoneInputProps, tenDigits } from '../../utils/phoneInput';
 import { brand } from '../../styles/theme';
 import PayRentButton from '../rent/PayRentButton';
 
@@ -226,7 +227,7 @@ const CommunityPage = () => {
             <Typography fontWeight={800} sx={{ color: brand.navy, mb: 1 }}>Register a guest</Typography>
             <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
               <TextField label="Name" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} size="small" />
-              <TextField label="Phone" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value })} size="small" />
+              <TextField label="Phone" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: tenDigits(e.target.value) })} inputProps={phoneInputProps} helperText="10 digits" size="small" />
               <TextField select label="ID type" value={guest.id_proof_type} onChange={(e) => setGuest({ ...guest, id_proof_type: e.target.value })} size="small">
                 {['aadhar', 'pan', 'passport', 'driving_license', 'voter_id', 'other'].map((value) => (
                   <MenuItem key={value} value={value}>{value}</MenuItem>

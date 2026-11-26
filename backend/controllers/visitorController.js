@@ -30,6 +30,13 @@ const { paginated, error } = require('../utils/response');
 
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listPlain } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const listed = await listPlain(scope, req.query, 'visitors', ['name', 'phone', 'purpose']);
+      return paginated(res, listed.rows, listed);
+    }
+
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -39,7 +46,7 @@ exports.getAll = async (req, res, next) => {
 
     const scoped = await applyTenantScope(req, res, where);
     if (scoped.forbidden) return scoped.response;
-    where = scoped.where;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, scoped.where);
 
     const { count, rows } = await Visitor.findAndCountAll({
       where,
@@ -116,6 +123,8 @@ exports.create = async (req, res, next) => {
     const body = { ...req.body };
     if (!body.name && body.visitor_name) body.name = body.visitor_name;
     if (!body.phone && body.visitor_phone) body.phone = body.visitor_phone;
+    const phoneProblem = require('../utils/phone').phoneError(body.phone, 'Phone');
+    if (phoneProblem) return error(res, phoneProblem, 400);
     if (!body.id_proof_type && body.visitor_id_type) body.id_proof_type = body.visitor_id_type;
     if (!body.id_proof_number && body.visitor_id_number) body.id_proof_number = body.visitor_id_number;
     delete body.otp_hash;

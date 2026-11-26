@@ -3,6 +3,9 @@ const { success } = require('../utils/response');
 
 exports.getOwnerDashboard = async (req, res, next) => {
   try {
+    const { liveHostelsFor, branchStats } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) return success(res, await branchStats(scope));
     const data = await dashboardService.getOwnerDashboard(req.user.id);
     return success(res, data);
   } catch (err) {

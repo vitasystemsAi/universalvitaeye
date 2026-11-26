@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import {
-  Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent, Alert,
+  Autocomplete, Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent, Alert,
   Typography, alpha, FormControlLabel, Switch, Checkbox, Stack,
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
@@ -17,6 +17,8 @@ import { brand } from '../../styles/theme';
 import LegacyMediaNotice from '../../components/media/LegacyMediaNotice';
 import ImageSourceBar from '../../components/media/ImageSourceBar';
 import LocationPinField from '../../components/hostels/LocationPinField';
+import { INDIAN_STATES, useIndiaPlaces } from '../../hooks/useIndiaPlaces';
+import { bindPhone } from '../../utils/phoneInput';
 
 const LOGO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -36,12 +38,12 @@ const HostelFormPage = () => {
   const [legacyImages, setLegacyImages] = useState([]);
   const logoInputRef = useRef(null);
 
-  const { register, handleSubmit, control, reset, watch, setValue, formState: { errors } } = useForm({
+  const { register, handleSubmit, control, reset, watch, setValue, getValues, formState: { errors } } = useForm({
     defaultValues: {
       name: '', name_hi: '', code: '', description: '', description_hi: '', address: '', city: '', area: '', state: '', gender_policy: 'unisex',
       latitude: '', longitude: '',
       pincode: '', country: 'India', total_floors: 1, capacity: 0,
-      electricity_charge: 0, security_deposit: 0, notice_period_months: 1,
+      electricity_charge: 0, security_deposit: 0, notice_period_value: 1, notice_period_unit: 'months',
       booking_model: 'approval_first', advance_percent: 20,
       supervisor_media_upload: true,
       contact_phone: '', contact_email: '', gstin: '', gst_rate: 0,
@@ -55,6 +57,8 @@ const HostelFormPage = () => {
 
   const currentStatus = watch('status');
   const bookingModel = watch('booking_model');
+  const { cities, areas, loadingCities, onPincodeBlur } = useIndiaPlaces({ watch, setValue, getValues });
+  const pinField = register('pincode', { required: 'Pincode is required', pattern: { value: /^\d{6}$/, message: 'Enter a 6-digit pincode' } });
 
   useEffect(() => {
     if (!isEdit) return;
@@ -80,7 +84,10 @@ const HostelFormPage = () => {
           total_floors: hostel.total_floors || 1,
           capacity: hostel.capacity || 0,
           security_deposit: hostel.security_deposit || 0,
-          notice_period_months: hostel.notice_period_months || 1,
+          notice_period_unit: hostel.notice_period_unit === 'days' ? 'days' : 'months',
+          notice_period_value: hostel.notice_period_unit === 'days'
+            ? (hostel.notice_period_days || 0)
+            : (hostel.notice_period_months ?? 1),
           booking_model: hostel.booking_model || 'approval_first',
           advance_percent: hostel.advance_percent == null ? 20 : Number(hostel.advance_percent),
           supervisor_media_upload: hostel.supervisor_media_upload !== false,
@@ -310,10 +317,93 @@ const HostelFormPage = () => {
                 <TextField fullWidth label="Address" {...register('address', { required: 'Address is required' })} error={!!errors.address} helperText={errors.address?.message} />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField fullWidth label="City" {...register('city', { required: 'City is required' })} error={!!errors.city} helperText={errors.city?.message} />
+                <Controller
+                  name="state"
+                  control={control}
+                  rules={{ required: 'State is required' }}
+                  render={({ field }) => (
+                    <TextField
+                      select
+                      fullWidth
+                      label="State"
+                      value={field.value || ''}
+                      onChange={(event) => {
+                        field.onChange(event.target.value);
+                        setValue('city', '');
+                      }}
+                      error={!!errors.state}
+                      helperText={errors.state?.message}
+                    >
+                      <MenuItem value="">Select state</MenuItem>
+                      {INDIAN_STATES.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
+                    </TextField>
+                  )}
+                />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField fullWidth label="Area" {...register('area')} helperText="Locality shown on public search" />
+                <Controller
+                  name="city"
+                  control={control}
+                  rules={{ required: 'City is required' }}
+                  render={({ field }) => (
+                    <Autocomplete
+                      options={cities}
+                      value={field.value || null}
+                      onChange={(_, value) => field.onChange(value || '')}
+                      disabled={!watch('state')}
+                      sx={{ width: '100%' }}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          fullWidth
+                          label="City"
+                          required
+                          error={!!errors.city}
+                          helperText={errors.city?.message || (loadingCities ? 'Loading districts…' : 'Official district')}
+                        />
+                      )}
+                    />
+                  )}
+                />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField
+                  fullWidth
+                  label="Pincode"
+                  {...pinField}
+                  onBlur={(event) => {
+                    pinField.onBlur(event);
+                    onPincodeBlur(event);
+                  }}
+                  error={!!errors.pincode}
+                  helperText={errors.pincode?.message || 'India Post pincode'}
+                />
+              </Grid>
+              <Grid item xs={12} md={8}>
+                <Controller
+                  name="area"
+                  control={control}
+                  render={({ field }) => (
+                    <Autocomplete
+                      freeSolo
+                      options={areas}
+                      value={field.value || ''}
+                      onChange={(_, value) => field.onChange(value || '')}
+                      onInputChange={(_, value, reason) => {
+                        if (reason === 'input' || reason === 'clear') field.onChange(value || '');
+                      }}
+                      sx={{ width: '100%' }}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          fullWidth
+                          label="Area"
+                          helperText={areas.length ? 'Official post offices for this pincode. A typed area is kept.' : 'Enter the pincode to load official areas'}
+                        />
+                      )}
+                    />
+                  )}
+                />
               </Grid>
               <Grid item xs={12} md={4}>
                 <Controller
@@ -385,12 +475,6 @@ const HostelFormPage = () => {
                 </Grid>
               )}
               <Grid item xs={12} md={4}>
-                <TextField fullWidth label="State" {...register('state', { required: 'State is required' })} error={!!errors.state} helperText={errors.state?.message} />
-              </Grid>
-              <Grid item xs={12} md={4}>
-                <TextField fullWidth label="Pincode" {...register('pincode', { required: 'Pincode is required' })} error={!!errors.pincode} helperText={errors.pincode?.message} />
-              </Grid>
-              <Grid item xs={12} md={4}>
                 <TextField fullWidth label="Country" {...register('country')} />
               </Grid>
               <Grid item xs={12} md={4}>
@@ -405,11 +489,24 @@ const HostelFormPage = () => {
               <Grid item xs={12} md={4}>
                 <TextField
                   fullWidth
-                  label="Notice Period (months)"
+                  label="Notice period"
                   type="number"
-                  inputProps={{ min: 0, max: 24 }}
-                  {...register('notice_period_months', { valueAsNumber: true, min: { value: 0, message: 'Invalid' } })}
-                  helperText="Tenant notice period before vacating"
+                  inputProps={{ min: 0 }}
+                  {...register('notice_period_value', { valueAsNumber: true, min: { value: 0, message: 'Invalid' } })}
+                  error={!!errors.notice_period_value}
+                  helperText={errors.notice_period_value?.message || 'Tenant notice period before vacating'}
+                />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <Controller
+                  name="notice_period_unit"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField select fullWidth label="Notice period in" {...field}>
+                      <MenuItem value="days">Days</MenuItem>
+                      <MenuItem value="months">Months</MenuItem>
+                    </TextField>
+                  )}
                 />
               </Grid>
               <Grid item xs={12} md={4}>
@@ -474,7 +571,7 @@ const HostelFormPage = () => {
                 </Grid>
               )}
               <Grid item xs={12} md={6}>
-                <TextField fullWidth label="Contact Phone" {...register('contact_phone')} />
+                <TextField fullWidth label="Contact Phone" {...bindPhone(register, 'contact_phone', errors)} />
               </Grid>
               <Grid item xs={12} md={6}>
                 <TextField fullWidth label="Contact Email" type="email" {...register('contact_email')} />
@@ -500,8 +597,9 @@ const HostelFormPage = () => {
                 <TextField
                   fullWidth
                   label="SOS warden phone"
-                  helperText="Shown on resident SOS. Falls back to contact phone if empty."
-                  {...register('sos_warden_phone')}
+                  {...bindPhone(register, 'sos_warden_phone', errors, {
+                    hint: 'Shown on resident SOS. 10 digits. Falls back to contact phone if empty.',
+                  })}
                 />
               </Grid>
               <Grid item xs={12} md={4}>

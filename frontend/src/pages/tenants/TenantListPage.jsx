@@ -27,6 +27,8 @@ const tenantName = (row) => row?.full_name
   || `${row?.user?.first_name || ''} ${row?.user?.last_name || ''}`.trim()
   || 'Resident';
 
+const rowKey = (row) => `${row.hostel_id || row.hostel?.id || 'pg'}-${row.id}`;
+
 const deskPath = (row) => {
   const params = new URLSearchParams();
   const hostelId = row.hostel_id || row.hostel?.id;
@@ -127,12 +129,12 @@ const TenantListPage = () => {
   const bedCount = rooms.reduce((sum, room) => sum + (room.beds?.length || 0), 0);
   const capacityLabel = capacity || bedCount;
 
-  const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
+  const allChecked = rows.length > 0 && rows.every((row) => selected.includes(rowKey(row)));
   const toggleAll = () => {
-    setSelected(allChecked ? [] : rows.map((row) => row.id));
+    setSelected(allChecked ? [] : rows.map((row) => rowKey(row)));
   };
-  const toggleOne = (id) => {
-    setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  const toggleOne = (key) => {
+    setSelected((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
   };
 
   const postCheckIn = async (row, idFields) => {
@@ -153,7 +155,7 @@ const TenantListPage = () => {
   };
 
   const syncSelected = async () => {
-    const chosen = rows.filter((row) => selected.includes(row.id));
+    const chosen = rows.filter((row) => selected.includes(rowKey(row)));
     if (!chosen.length) {
       enqueueSnackbar('Select residents to sync', { variant: 'warning' });
       return;
@@ -171,7 +173,7 @@ const TenantListPage = () => {
   };
 
   const deleteSelected = async () => {
-    const chosen = rows.filter((row) => selected.includes(row.id));
+    const chosen = rows.filter((row) => selected.includes(rowKey(row)));
     if (!chosen.length) {
       enqueueSnackbar('Select residents to remove', { variant: 'warning' });
       return;
@@ -289,13 +291,13 @@ const TenantListPage = () => {
               const open = row.gate_access === 'active';
               return (
                 <TableRow
-                  key={`${row.source || 'master'}-${row.id}`}
+                  key={rowKey(row)}
                   hover
                   sx={{ cursor: 'pointer', '& td': { borderBottom: '1px solid #F1F3F8', py: 1.25 } }}
                   onClick={() => navigate(withDemo(deskPath(row)))}
                 >
                   <TableCell padding="checkbox" onClick={(event) => event.stopPropagation()}>
-                    <Checkbox size="small" checked={selected.includes(row.id)} onChange={() => toggleOne(row.id)} />
+                    <Checkbox size="small" checked={selected.includes(rowKey(row))} onChange={() => toggleOne(rowKey(row))} />
                   </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>

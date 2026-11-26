@@ -17,6 +17,7 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import { formatCurrency, getMediaUrl } from '../../utils/constants';
+import { noticePeriodLabel } from '../../utils/noticePeriod';
 import { hostelLogoSrc, demoImage, personPhotoSrc } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { seekerListingState } from '../../utils/seekerListing';
@@ -452,7 +453,7 @@ const HostelViewPage = () => {
                 <Fact label="Guest gender" value={hostel.gender_policy === 'male' ? 'Men' : hostel.gender_policy === 'female' ? 'Women' : 'Unisex / co-ed'} />
                 <Fact label="Capacity" value={hostel.capacity} />
                 <Fact label="Security deposit" value={formatCurrency(hostel.security_deposit)} />
-                <Fact label="Notice period" value={hostel.notice_period_months ? `${hostel.notice_period_months} months` : '—'} />
+                <Fact label="Notice period" value={noticePeriodLabel(hostel)} />
                 <Fact
                   label="How guests book"
                   value={

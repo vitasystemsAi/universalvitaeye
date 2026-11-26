@@ -194,7 +194,7 @@ Stop the stack:
 docker compose down
 ```
 
-Persisted volumes: `mysql_data`, `./backend/uploads`, `./backend/logs`.
+The API reads and writes AWS RDS. Uploads and logs stay in `./backend/uploads` and `./backend/logs`.
 
 ---
 

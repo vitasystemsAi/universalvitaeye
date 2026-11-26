@@ -14,6 +14,7 @@ import authService from '../../services/authService';
 import { setCredentials } from '../../redux/slices/authSlice';
 import { brand } from '../../styles/theme';
 import { MOBILE_REGEX } from '../../utils/constants';
+import { phoneInputProps, tenDigits } from '../../utils/phoneInput';
 import { seekerCardSx, seekerFieldSx, seekerSubtitleSx, seekerTitleSx } from './seekerAuthStyles';
 import { saveLegalChoice } from '../../utils/legalConsent';
 
@@ -113,7 +114,7 @@ const SeekerRegisterPage = () => {
             <TextField required label="Last name" value={form.last_name} onChange={set('last_name')} sx={seekerFieldSx} />
           </Box>
           <TextField required fullWidth type="email" label="Email" value={form.email} onChange={set('email')} sx={{ ...seekerFieldSx, mb: 2 }} />
-          <TextField required fullWidth label="Mobile" value={form.phone} onChange={set('phone')} helperText="10-digit Indian number" sx={{ ...seekerFieldSx, mb: 2 }} />
+          <TextField required fullWidth label="Mobile" value={form.phone} onChange={(event) => setForm((prev) => ({ ...prev, phone: tenDigits(event.target.value) }))} inputProps={phoneInputProps} helperText="10 digits starting with 6, 7, 8 or 9" sx={{ ...seekerFieldSx, mb: 2 }} />
           <TextField
             required
             fullWidth
@@ -126,7 +127,7 @@ const SeekerRegisterPage = () => {
             InputProps={{
               endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton aria-label="Toggle password" onClick={() => setShowPassword((v) => !v)} edge="end">
+                  <IconButton type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((v) => !v)} edge="end">
                     {showPassword ? <VisibilityOff /> : <Visibility />}
                   </IconButton>
                 </InputAdornment>

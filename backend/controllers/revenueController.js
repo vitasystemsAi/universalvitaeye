@@ -9,6 +9,40 @@ const { getPagination, getSort } = require('../utils/pagination');
  */
 exports.getRevenue = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listRent, listPlain } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const { page, limit } = getPagination(req.query);
+      const rent = await listRent(scope, { ...req.query, page: 1, limit: 1000 });
+      const expenses = await listPlain(scope, { ...req.query, page: 1, limit: 1000 }, 'expenses', []);
+      const paid = rent.rows.filter((row) => Number(row.paid_amount) > 0 && ['paid', 'partial'].includes(row.status));
+      const today = dayjs().format('YYYY-MM-DD');
+      const month = dayjs().format('YYYY-MM');
+      const sum = (rows) => rows.reduce((total, row) => total + (Number(row.paid_amount) || 0), 0);
+      const totalIncome = sum(paid);
+      const thisMonthRevenue = sum(paid.filter((row) => String(row.paid_date || '').slice(0, 7) === month));
+      const todayRevenue = sum(paid.filter((row) => String(row.paid_date || '').slice(0, 10) === today));
+      const totalExpenditure = expenses.rows.reduce((total, row) => total + (Number(row.amount) || 0), 0);
+      const offset = (page - 1) * limit;
+      return success(res, {
+        items: paid.slice(offset, offset + limit),
+        pagination: { page, limit, total: paid.length, totalPages: Math.ceil(paid.length / limit) || 0 },
+        summary: {
+          totalIncome,
+          totalExpenditure,
+          netRevenue: totalIncome - totalExpenditure,
+          totalRevenue: totalIncome,
+          thisMonthRevenue,
+          todayRevenue,
+          paidInvoices: paid.filter((row) => row.status === 'paid').length,
+          partialInvoices: paid.filter((row) => row.status === 'partial').length,
+          bookingRefunds: 0,
+        },
+        monthly: [],
+        ledger: [],
+      });
+    }
+
     const { page, limit, offset } = getPagination(req.query);
     const where = {
       paid_amount: { [Op.gt]: 0 },
@@ -28,39 +62,8 @@ exports.getRevenue = async (req, res, next) => {
       if (req.query.endDate) where.paid_date[Op.lte] = req.query.endDate;
     }
 
-    if (req.user.role === 'owner') {
-      const owned = await Hostel.findAll({
-        where: { owner_id: req.user.id },
-        attributes: ['id'],
-      });
-      const hostelIds = owned.map((h) => h.id);
-      if (hostelIds.length === 0) {
-        return success(res, {
-          items: [],
-          pagination: { page, limit, total: 0, totalPages: 0 },
-          summary: {
-            totalIncome: 0,
-            totalExpenditure: 0,
-            netRevenue: 0,
-            totalRevenue: 0,
-            thisMonthRevenue: 0,
-            todayRevenue: 0,
-            paidInvoices: 0,
-            partialInvoices: 0,
-            bookingRefunds: 0,
-          },
-          monthly: [],
-          ledger: [],
-        });
-      }
-      if (req.query.hostelId && !hostelIds.includes(Number(req.query.hostelId))) {
-        return error(res, 'Forbidden', 403);
-      }
-      if (!req.query.hostelId) where.hostel_id = { [Op.in]: hostelIds };
-      hostelScope = req.query.hostelId ? Number(req.query.hostelId) : { [Op.in]: hostelIds };
-    } else if (req.query.hostelId) {
-      hostelScope = Number(req.query.hostelId);
-    }
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, where);
+    hostelScope = where.hostel_id || null;
 
     const { count, rows } = await RentPayment.findAndCountAll({
       where,

@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Expense, Hostel } = require('../models');
 const createCrudController = require('../utils/crudController');
 const { FinanceTransaction } = require('../models');
@@ -9,7 +10,8 @@ const base = createCrudController(Expense, {
   sortFields: ['expense_date', 'amount', 'created_at'],
   filterBuilder: (req) => {
     const where = {};
-    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    const clause = require('../helpers/hostelAccess').hostelIdClause(req.pgHostelIds, req.query.hostelId);
+    if (clause !== undefined) where.hostel_id = clause;
     if (req.query.category) where.category = req.query.category;
     return where;
   },
@@ -20,7 +22,17 @@ const base = createCrudController(Expense, {
   }),
 });
 
-exports.getAll = base.getAll;
+exports.getAll = async (req, res, next) => {
+  const { liveHostelsFor, listPlain } = require('../services/liveScope');
+  const { paginated } = require('../utils/response');
+  const scope = await liveHostelsFor(req);
+  if (scope) {
+    const listed = await listPlain(scope, req.query, 'expenses', ['description', 'vendor']);
+    return paginated(res, listed.rows, listed);
+  }
+  await require('../helpers/hostelAccess').rememberHostelScope(req);
+  return base.getAll(req, res, next);
+};
 exports.getById = base.getById;
 exports.remove = base.remove;
 
@@ -53,7 +65,6 @@ exports.create = async (req, res, next) => {
 exports.update = base.update;
 
 const fs = require('fs');
-const { Op } = require('sequelize');
 const { error, success } = require('../utils/response');
 
 exports.scanBill = async (req, res, next) => {

@@ -23,10 +23,15 @@ const credentials = () => {
   };
 };
 
-const connectionConfig = () => ({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT || 3306),
-  ...credentials(),
-});
+const connectionConfig = () => {
+  const db = require('../config/database')[process.env.NODE_ENV || 'development'];
+  return {
+    host: db.host,
+    port: Number(db.port || 3306),
+    user: db.username,
+    password: db.password ?? '',
+    ssl: db.dialectOptions?.ssl,
+  };
+};
 
 module.exports = { credentials, connectionConfig };

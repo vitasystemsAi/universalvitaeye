@@ -176,6 +176,7 @@ const getPendingDues = async (db, tenantId, transaction) => {
 };
 
 const PERSON_NAME = /^[A-Za-z][A-Za-z .'-]{1,99}$/;
+const FULL_NAME = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
 const RELATION = /^[A-Za-z][A-Za-z .'-]{1,49}$/;
 
 const validateMobileFields = (body) => {
@@ -367,10 +368,54 @@ const saveIdentityDocuments = async ({ tenantId, identities, files, userId, tran
 
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listTenants } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const listed = await listTenants(scope, req.query);
+      return paginated(res, listed.rows, listed);
+    }
+
     const { page, limit, offset } = getPagination(req.query);
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
     const { getModelsForHostel } = require('../helpers/hostelContext');
     const master = require('../models');
+
+    if (ownedIds && hostelId && !ownedIds.includes(hostelId)) {
+      return paginated(res, [], { page, limit, total: 0 });
+    }
+    if (ownedIds) {
+      const targetIds = hostelId ? [hostelId] : ownedIds;
+      const merged = [];
+      for (const id of targetIds) {
+        const ctx = await getModelsForHostel(id);
+        if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
+        const where = await listWhere(ctx.isolated ? {} : { hostel_id: id }, { ...req.query, hostelId: id });
+        const rows = await ctx.models.Tenant.findAll({
+          where,
+          include: [
+            roomIncludeFor(ctx.models.Room, req.query),
+            { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
+          ],
+          order: getSort(req.query, ['created_at', 'move_in_date']),
+        });
+        const userIds = rows.map((row) => row.user_id).filter(Boolean);
+        const users = userIds.length
+          ? await master.User.findAll({ where: { id: userIds }, attributes: { exclude: ['password'] } })
+          : [];
+        const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+        rows.forEach((row) => {
+          const json = row.toJSON();
+          json.user = userMap[row.user_id] || null;
+          json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
+          if (ctx.isolated) json.source = 'branch';
+          stampMoveInKyc(json);
+          merged.push(json);
+        });
+      }
+      const pageRows = merged.slice(offset, offset + limit);
+      return paginated(res, await stampGateAccess(pageRows), { page, limit, total: merged.length });
+    }
 
     if (hostelId) {
       const ctx = await getModelsForHostel(hostelId);
@@ -440,6 +485,11 @@ const SAFE_USER_ATTRIBUTES = { exclude: ['password'] };
 exports.getById = async (req, res, next) => {
   try {
     const master = require('../models');
+    const { foreignHostel } = require('../helpers/hostelAccess');
+    const requestedHostel = Number(req.query.hostelId || req.body?.hostel_id) || null;
+    if (requestedHostel && await foreignHostel(req, requestedHostel)) {
+      return error(res, 'Tenant not found', 404);
+    }
     const db = await resolveTenantDb(req);
 
     if (db === master) {
@@ -450,6 +500,7 @@ exports.getById = async (req, res, next) => {
         ],
       });
       if (!tenant) return error(res, 'Tenant not found', 404);
+      if (await foreignHostel(req, tenant.hostel_id)) return error(res, 'Tenant not found', 404);
       return success(res, sanitizeTenantPayload(tenant));
     }
 
@@ -461,6 +512,9 @@ exports.getById = async (req, res, next) => {
       ],
     });
     if (!tenant) return error(res, 'Tenant not found', 404);
+    if (await foreignHostel(req, tenant.hostel_id || requestedHostel)) {
+      return error(res, 'Tenant not found', 404);
+    }
     const json = sanitizeTenantPayload(tenant);
     json.user = await master.User.findByPk(tenant.user_id, { attributes: SAFE_USER_ATTRIBUTES });
     json.hostel = await master.Hostel.findByPk(tenant.hostel_id, { attributes: HOSTEL_BILL_ATTRIBUTES });
@@ -557,6 +611,15 @@ exports.create = async (req, res, next) => {
     if (!fullName || !hostel_id || !phone) {
       await t.rollback();
       return error(res, 'Full name, mobile and hostel are required', 400);
+    }
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (ownedIds && !ownedIds.includes(hostel_id)) {
+      await t.rollback();
+      return error(res, 'This PG is not yours', 403);
+    }
+    if (!FULL_NAME.test(String(fullName).trim())) {
+      await t.rollback();
+      return error(res, 'Full name must contain letters only', 400);
     }
 
     const mobileError = validateMobileFields(body);
@@ -841,6 +904,10 @@ exports.update = async (req, res, next) => {
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
     const fullName = body.full_name || tenant.full_name;
+    if (body.full_name && !FULL_NAME.test(String(body.full_name).trim())) {
+      await t.rollback();
+      return error(res, 'Full name must contain letters only', 400);
+    }
     const names = splitFullName(fullName, body.first_name, body.last_name);
     const identities = parseMaybeJson(body.identities, []);
     const idError = normalizeAndValidateIdentities(identities);
@@ -1023,6 +1090,14 @@ exports.moveOut = async (req, res, next) => {
 
 exports.getDues = async (req, res, next) => {
   try {
+    const src = { ...req.query, ...req.body };
+    if (src.source === 'rds') {
+      const { liveHostelsFor, tenantDues } = require('../services/liveScope');
+      const scope = await liveHostelsFor(req);
+      const dues = scope && await tenantDues(scope, src.hostelId || src.hostel_id, req.params.id);
+      if (!dues) return error(res, 'Tenant not found', 404);
+      return success(res, dues);
+    }
     const db = await resolveTenantDb(req);
     const tenant = await db.Tenant.findByPk(req.params.id, {
       include: [
@@ -1050,6 +1125,22 @@ exports.getDues = async (req, res, next) => {
 exports.deactivate = async (req, res, next) => {
   let t = null;
   try {
+    const src = { ...req.query, ...req.body };
+    if (src.source === 'rds') {
+      const { liveHostelsFor, tenantDues } = require('../services/liveScope');
+      const scope = await liveHostelsFor(req);
+      const dues = scope && await tenantDues(scope, src.hostelId || src.hostel_id, req.params.id);
+      if (!dues) return error(res, 'Tenant not found', 404);
+      if (dues.pending_amount > 0) {
+        return error(
+          res,
+          `Tenant has pending dues of ₹${dues.pending_amount}. Collect the pending amount before marking inactive.`,
+          409,
+          { pending_amount: dues.pending_amount, pending_items: dues.pending_items },
+        );
+      }
+      return error(res, 'This stay is on the live database and cannot be removed from this desk.', 403);
+    }
     const db = await resolveTenantDb(req);
     t = await db.sequelize.transaction();
 

@@ -227,7 +227,6 @@ export const ROUTE_ACCESS = {
 };
 
 export const NAV_ITEMS = [
-  { label: 'Today', path: '/dashboard/owner/today', icon: 'Dashboard', roles: ['owner'] },
   { label: 'Dashboard', path: '/dashboard', icon: 'Dashboard', roles: ['super_admin', 'owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Hostels', path: '/hostels', icon: 'Business', roles: ['super_admin', 'owner', 'supervisor'] },
   { label: 'Bookings', path: '/booking-requests', icon: 'EventNote', roles: ['super_admin', 'owner', 'supervisor'], entitlement: 'online_booking' },

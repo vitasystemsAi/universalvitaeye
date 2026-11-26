@@ -20,6 +20,9 @@ router.use('/:id/vita-eye', authorize('super_admin', 'owner', 'supervisor', 'sta
 router.use('/:id', visitOwnerRoutes); // only /visit-slots and /visits — no GET /
 router.get('/', authorize('super_admin', 'owner', 'supervisor'), hostelController.getAll);
 router.get('/locate', authorize('super_admin', 'owner', 'supervisor'), hostelController.locate);
+router.get('/places/states', authorize('super_admin', 'owner', 'supervisor'), hostelController.placeStates);
+router.get('/places/cities', authorize('super_admin', 'owner', 'supervisor'), hostelController.placeCities);
+router.get('/places/pincode/:pin', authorize('super_admin', 'owner', 'supervisor'), hostelController.placeFromPincode);
 router.get('/:id/blueprint', authorize('super_admin', 'owner', 'supervisor'), hostelController.blueprint);
 router.get('/:id/beds/:bedId', authorize('super_admin', 'owner', 'supervisor'), hostelController.bedOccupant);
 router.post('/:id/beds/:bedId/book', authorize('super_admin', 'owner', 'supervisor'), hostelController.bookBed);

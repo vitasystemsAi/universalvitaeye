@@ -29,7 +29,7 @@ const buildTemplateHtml = ({ hostel, booking, tenant, seeker }) => {
     ? Number(booking.deposit_due)
     : Number(hostel?.security_deposit) || Number(tenant?.deposit_amount) || 0;
   const moveIn = booking?.move_in_date || tenant?.move_in_date || dayjs().format('YYYY-MM-DD');
-  const notice = hostel?.notice_period_months != null ? Number(hostel.notice_period_months) : 1;
+  const notice = require('./noticePeriod').noticePeriodOf(hostel).label;
   const gender = hostel?.gender_policy || 'unisex';
 
   return `<!DOCTYPE html>
@@ -47,7 +47,7 @@ const buildTemplateHtml = ({ hostel, booking, tenant, seeker }) => {
     <li>Move-in date: <strong>${esc(moveIn)}</strong>.</li>
     <li>Monthly rent: <strong>₹${Math.round(rent).toLocaleString('en-IN')}</strong>.</li>
     <li>Security deposit: <strong>₹${Math.round(deposit).toLocaleString('en-IN')}</strong>.</li>
-    <li>Notice period: <strong>${notice} month(s)</strong>.</li>
+    <li>Notice period: <strong>${esc(notice)}</strong>.</li>
     <li>Guest gender policy for this PG: <strong>${esc(gender)}</strong>.</li>
     <li>The resident will follow house rules posted by the PG and applicable law.</li>
     <li>This document may be signed digitally (Aadhaar eSign / Digio). The signed PDF is the record of agreement.</li>

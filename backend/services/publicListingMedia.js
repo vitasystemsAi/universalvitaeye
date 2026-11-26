@@ -206,6 +206,8 @@ const publicHostel = (hostel) => ({
   amenities: asList(hostel.amenities),
   security_deposit: hostel.security_deposit == null ? null : Number(hostel.security_deposit),
   notice_period_months: hostel.notice_period_months == null ? null : Number(hostel.notice_period_months),
+  notice_period_days: hostel.notice_period_days == null ? null : Number(hostel.notice_period_days),
+  notice_period_unit: hostel.notice_period_unit || 'months',
   electricity_charge: hostel.electricity_charge == null ? 0 : Number(hostel.electricity_charge),
   water_charge: hostel.water_charge == null ? 0 : Number(hostel.water_charge),
   ...require('./bookingModel').publicMeta(hostel),

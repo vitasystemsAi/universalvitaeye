@@ -7,13 +7,24 @@ const base = createCrudController(InventoryItem, {
   searchFields: ['name', 'location'],
   filterBuilder: (req) => {
     const where = {};
-    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    const clause = require('../helpers/hostelAccess').hostelIdClause(req.pgHostelIds, req.query.hostelId);
+    if (clause !== undefined) where.hostel_id = clause;
     if (req.query.category) where.category = req.query.category;
     return where;
   },
 });
 
-exports.getAll = base.getAll;
+exports.getAll = async (req, res, next) => {
+  const { liveHostelsFor, listPlain } = require('../services/liveScope');
+  const { paginated } = require('../utils/response');
+  const scope = await liveHostelsFor(req);
+  if (scope) {
+    const listed = await listPlain(scope, req.query, 'inventory_items', ['name', 'location']);
+    return paginated(res, listed.rows, listed);
+  }
+  await require('../helpers/hostelAccess').rememberHostelScope(req);
+  return base.getAll(req, res, next);
+};
 exports.getById = base.getById;
 exports.create = base.create;
 exports.update = base.update;

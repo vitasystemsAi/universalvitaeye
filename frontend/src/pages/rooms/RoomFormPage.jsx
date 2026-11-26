@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import {
   Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent, FormControlLabel, Checkbox,
-  Chip, Typography, alpha,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { brand } from '../../styles/theme';
+
+const ROOM_NUMBER = /^(?:[A-Z]\d{3}|\d{3})$/;
+const roomNumberOf = (value) => String(value || '').trim().toUpperCase();
 
 const RoomFormPage = () => {
   const { id } = useParams();
@@ -21,7 +22,6 @@ const RoomFormPage = () => {
   const [loading, setLoading] = useState(isEdit);
   const [submitting, setSubmitting] = useState(false);
   const [hostels, setHostels] = useState([]);
-  const [existingRooms, setExistingRooms] = useState([]);
   const [original, setOriginal] = useState(null);
 
   const { register, handleSubmit, control, reset, watch, setValue, formState: { errors } } = useForm({
@@ -71,7 +71,6 @@ const RoomFormPage = () => {
   const roomType = watch('room_type');
   const hostelId = watch('hostel_id');
   const selectedFloor = watch('floor');
-  const roomNumber = watch('room_number');
   const sharingByType = { single: 1, double: 2, triple: 3 };
   const selectedHostel = hostels.find((hostel) => String(hostel.id) === String(hostelId));
   const hostelFloors = Math.max(Number(selectedHostel?.total_floors) || 1, 1);
@@ -83,48 +82,12 @@ const RoomFormPage = () => {
     if (Number(selectedFloor) > floorLimit) setValue('floor', floorLimit);
   }, [selectedHostel, selectedFloor, floorLimit, setValue]);
 
-  useEffect(() => {
-    if (!hostelId) {
-      setExistingRooms([]);
-      return;
-    }
-    api.get('/rooms', { params: { hostelId, limit: 100, active: 'all' } })
-      .then(({ data }) => setExistingRooms(extractPaginated(data).data))
-      .catch(() => setExistingRooms([]));
-  }, [hostelId]);
-
-  const availableNumbers = useMemo(() => {
-    const floor = Number(selectedFloor) || 1;
-    const taken = new Set(
-      existingRooms
-        .filter((room) => Number(room.floor) === floor && !(isEdit && String(room.id) === String(id)))
-        .map((room) => String(room.room_number))
-    );
-    const numbers = [];
-    let sequence = 1;
-    while (numbers.length < 12 && sequence < 80) {
-      const value = String(floor * 100 + sequence);
-      if (!taken.has(value)) numbers.push(value);
-      sequence += 1;
-    }
-    if (original && original.floor === floor && !numbers.includes(original.room_number)) {
-      numbers.unshift(original.room_number);
-    }
-    return numbers;
-  }, [existingRooms, selectedFloor, isEdit, id, original]);
-
-  useEffect(() => {
-    if (!availableNumbers.length) return;
-    if (!availableNumbers.includes(String(roomNumber))) {
-      setValue('room_number', availableNumbers[0], { shouldValidate: true });
-    }
-  }, [availableNumbers, roomNumber, setValue]);
-
   const onSubmit = async (formData) => {
     setSubmitting(true);
     try {
       const payload = {
         ...formData,
+        room_number: roomNumberOf(formData.room_number),
         hostel_id: Number(formData.hostel_id),
         sharing_type: formData.room_type === 'dormitory'
           ? Number(formData.sharing_type) || 1
@@ -225,39 +188,22 @@ const RoomFormPage = () => {
                   )}
                 />
               </Grid>
-              <Grid item xs={12}>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
-                  Room number · floor {selectedFloor || 1}
-                </Typography>
-                <input type="hidden" {...register('room_number', { required: 'Choose a room number' })} />
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-                  {availableNumbers.map((number) => {
-                    const selected = String(roomNumber) === String(number);
-                    return (
-                      <Chip
-                        key={number}
-                        label={number}
-                        size="small"
-                        onClick={() => setValue('room_number', number, { shouldValidate: true })}
-                        sx={{
-                          height: 26,
-                          fontWeight: 700,
-                          fontSize: '0.75rem',
-                          bgcolor: selected ? brand.navy : '#fff',
-                          color: selected ? '#fff' : brand.navy,
-                          border: `1px solid ${alpha(brand.navy, 0.22)}`,
-                          '& .MuiChip-label': { color: 'inherit', px: 1 },
-                        }}
-                      />
-                    );
+              <Grid item xs={12} md={4}>
+                <TextField
+                  fullWidth
+                  label={`Room number · floor ${selectedFloor || 1}`}
+                  placeholder="101 or A101"
+                  inputProps={{ maxLength: 4 }}
+                  {...register('room_number', {
+                    required: 'Enter a room number',
+                    onChange: (event) => {
+                      event.target.value = roomNumberOf(event.target.value).replace(/[^A-Z0-9]/g, '').slice(0, 4);
+                    },
+                    validate: (value) => ROOM_NUMBER.test(roomNumberOf(value)) || 'Use 3 digits, or one letter A-Z and 3 digits',
                   })}
-                  {!selectedHostel && (
-                    <Typography variant="caption" color="text.secondary">Select a hostel and floor first.</Typography>
-                  )}
-                </Box>
-                {errors.room_number && (
-                  <Typography variant="caption" color="error">{errors.room_number.message}</Typography>
-                )}
+                  error={!!errors.room_number}
+                  helperText={errors.room_number?.message || '3 digits, or one letter A-Z and 3 digits'}
+                />
               </Grid>
               {roomType === 'dormitory' && (
                 <Grid item xs={12} md={4}>

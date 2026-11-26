@@ -104,6 +104,24 @@ const applyPlanToHostel = async (hostel, {
     plan_expires_at: expiresAt,
     plan_grace_ends_at: graceEndsAt,
   }, { transaction });
+  if (transaction) return;
+  if (!hostel.database_name) return;
+  try {
+    const { getHostelConnection } = require('./hostelDatabase');
+    const conn = await getHostelConnection(hostel.database_name);
+    const copy = await conn.models.Hostel.findByPk(hostel.id);
+    if (!copy) return;
+    await copy.update({
+      plan: hostel.plan,
+      plan_period: hostel.plan_period,
+      plan_status: hostel.plan_status,
+      plan_starts_at: hostel.plan_starts_at,
+      plan_expires_at: hostel.plan_expires_at,
+      plan_grace_ends_at: hostel.plan_grace_ends_at,
+    });
+  } catch (err) {
+    logger.warn(`Plan copy to ${hostel.database_name} skipped: ${err.message}`);
+  }
 };
 
 const notifyOwner = async (hostel, { title, message, kind }) => {

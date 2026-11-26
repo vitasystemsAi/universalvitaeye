@@ -15,6 +15,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
+import { bindPhone } from '../../utils/phoneInput';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const VisitorListPage = () => {
@@ -204,7 +205,7 @@ const VisitorListPage = () => {
                 <TextField fullWidth label="Visitor Name" {...register('visitor_name', { required: true })} error={!!errors.visitor_name} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Phone" {...register('visitor_phone', { required: true })} />
+                <TextField fullWidth label="Phone" {...bindPhone(register, 'visitor_phone', errors, { required: true })} />
               </Grid>
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="ID Type" {...register('visitor_id_type')} />

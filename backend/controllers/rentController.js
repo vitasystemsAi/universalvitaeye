@@ -55,8 +55,81 @@ const invoiceInfo = (p) => ({
   room_number: p?.room?.room_number || '—',
 });
 
+const rentFilters = (query, isolated, hostelId) => {
+  const where = {};
+  if (!isolated) where.hostel_id = hostelId;
+  if (query.tenantId) where.tenant_id = query.tenantId;
+  if (query.status) where.status = query.status;
+  if (query.monthYear) where.month_year = query.monthYear;
+  const dateField = DATE_FILTER_FIELDS.includes(query.dateField) ? query.dateField : 'due_date';
+  const range = {};
+  if (query.from && dayjs(query.from).isValid()) range[Op.gte] = dayjs(query.from).format('YYYY-MM-DD');
+  if (query.to && dayjs(query.to).isValid()) range[Op.lte] = dayjs(query.to).format('YYYY-MM-DD');
+  if (Object.getOwnPropertySymbols(range).length) where[dateField] = range;
+  return where;
+};
+
+const listOwnedRent = async (req, res, ownedIds) => {
+  const { page, limit, offset } = getPagination(req.query);
+  const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
+  if (hostelId && !ownedIds.includes(hostelId)) {
+    return paginated(res, [], { page, limit, total: 0 });
+  }
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const master = require('../models');
+  const search = String(req.query.search || '').trim().toLowerCase();
+  const merged = [];
+  for (const id of (hostelId ? [hostelId] : ownedIds)) {
+    const ctx = await getModelsForHostel(id);
+    if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
+    const rows = await ctx.models.RentPayment.findAll({
+      where: rentFilters(req.query, ctx.isolated, id),
+      include: [
+        { model: ctx.models.Tenant, as: 'tenant', required: false },
+        { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+      ],
+      order: [['due_date', 'DESC'], ['id', 'DESC']],
+    });
+    const userIds = rows.map((row) => row.tenant?.user_id).filter(Boolean);
+    const users = userIds.length
+      ? await master.User.findAll({
+        where: { id: userIds },
+        attributes: ['id', 'first_name', 'last_name', 'email', 'phone'],
+      })
+      : [];
+    const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+    rows.forEach((row) => {
+      const json = row.toJSON();
+      if (json.tenant) json.tenant.user = userMap[json.tenant.user_id] || null;
+      json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name };
+      const haystack = [
+        json.invoice_number,
+        json.month_year,
+        json.tenant?.full_name,
+        json.tenant?.user?.first_name,
+        json.tenant?.user?.last_name,
+        json.tenant?.user?.phone,
+        json.room?.room_number,
+      ].join(' ').toLowerCase();
+      if (search && !haystack.includes(search)) return;
+      merged.push(json);
+    });
+  }
+  return paginated(res, merged.slice(offset, offset + limit), { page, limit, total: merged.length });
+};
+
 exports.getAll = async (req, res, next) => {
   try {
+    const { liveHostelsFor, listRent } = require('../services/liveScope');
+    const scope = await liveHostelsFor(req);
+    if (scope) {
+      const listed = await listRent(scope, req.query);
+      return paginated(res, listed.rows, listed);
+    }
+
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (ownedIds) return listOwnedRent(req, res, ownedIds);
+
     await runRentCycle().catch(() => {});
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
@@ -87,7 +160,7 @@ exports.getAll = async (req, res, next) => {
 
     const scoped = await applyTenantScope(req, res, where);
     if (scoped.forbidden) return scoped.response;
-    where = scoped.where;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, scoped.where);
 
     const { count, rows } = await RentPayment.findAndCountAll({
       where,
@@ -122,6 +195,9 @@ exports.getById = async (req, res, next) => {
       order: RentPaymentLine ? [[{ model: RentPaymentLine, as: 'lines' }, 'sort_order', 'ASC']] : undefined,
     });
     if (!payment) return error(res, 'Payment not found', 404);
+    if (await require('../helpers/hostelAccess').foreignHostel(req, payment.hostel_id)) {
+      return error(res, 'Payment not found', 404);
+    }
 
     const ownership = await assertTenantOwnsRecord(req, res, payment.tenant_id);
     if (ownership.forbidden) return ownership.response;

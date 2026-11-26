@@ -58,6 +58,8 @@ const listingRules = (hostel) => ({
   gender_policy: hostel.gender_policy || 'unisex',
   security_deposit: num(hostel.security_deposit),
   notice_period_months: hostel.notice_period_months == null ? null : Number(hostel.notice_period_months),
+  notice_period_days: hostel.notice_period_days == null ? null : Number(hostel.notice_period_days),
+  notice_period_unit: hostel.notice_period_unit || 'months',
   electricity_charge: num(hostel.electricity_charge) || 0,
   water_charge: num(hostel.water_charge) || 0,
 });

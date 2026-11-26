@@ -36,7 +36,9 @@ const startServer = async () => {
     }
   }
   try {
-    logger.info('Local database connection established');
+      logger.info(process.env.RDS_HOST
+        ? `Database connection established at ${process.env.RDS_HOST}`
+        : 'Local database connection established');
     if (process.env.NODE_ENV !== 'test') {
       require('./services/rdsConnection').connectRds().catch((err) => {
         logger.warn(`AWS RDS connection skipped: ${err.message}`);

@@ -21,8 +21,17 @@ const buildDateFilter = (query, field = 'created_at') => {
 exports.occupancyReport = async (req, res, next) => {
   try {
     const { loadHostelStats } = require('../services/occupancySnapshot');
+    const { hostelIdsFor } = require('../helpers/hostelAccess');
+    const ids = await hostelIdsFor(req);
     let hostels;
-    if (req.query.hostelId) {
+    if (ids) {
+      const requested = req.query.hostelId ? Number(req.query.hostelId) : null;
+      const target = requested ? (ids.includes(requested) ? [requested] : []) : ids;
+      hostels = await Hostel.findAll({
+        where: { id: target.length ? target : [0] },
+        attributes: ['id', 'name', 'database_name'],
+      });
+    } else if (req.query.hostelId) {
       const hostel = await Hostel.findByPk(req.query.hostelId, {
         attributes: ['id', 'name', 'database_name'],
       });
@@ -69,6 +78,7 @@ exports.rentCollectionReport = async (req, res, next) => {
     const where = { status: 'paid', ...buildDateFilter(req.query, 'paid_date') };
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.monthYear) where.month_year = req.query.monthYear;
+    await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
     const payments = await RentPayment.findAll({
       where,
@@ -95,6 +105,7 @@ exports.pendingRentReport = async (req, res, next) => {
   try {
     const where = { status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
     const payments = await RentPayment.findAll({
       where,
@@ -114,6 +125,7 @@ exports.expenseReport = async (req, res, next) => {
     const where = buildDateFilter(req.query, 'expense_date');
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.category) where.category = req.query.category;
+    await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
     const expenses = await Expense.findAll({
       where,
@@ -152,6 +164,8 @@ exports.financeSummary = async (req, res, next) => {
       incomeWhere.hostel_id = hostelId;
       expenseWhere.hostel_id = hostelId;
     }
+    await require('../helpers/hostelAccess').applyHostelScope(req, incomeWhere);
+    await require('../helpers/hostelAccess').applyHostelScope(req, expenseWhere);
     if (monthYear) {
       incomeWhere.month_year = monthYear;
       expenseWhere.expense_date = {
@@ -211,7 +225,10 @@ exports.exportExcel = async (req, res, next) => {
         { header: 'Due Date', key: 'due_date', width: 15 },
       ];
       const payments = await RentPayment.findAll({
-        where: req.query.hostelId ? { hostel_id: req.query.hostelId } : {},
+        where: await require('../helpers/hostelAccess').applyHostelScope(
+          req,
+          req.query.hostelId ? { hostel_id: req.query.hostelId } : {},
+        ),
         include: [{ model: Tenant, as: 'tenant', include: [{ model: User, as: 'user' }] }],
         limit: 1000,
       });
@@ -242,18 +259,21 @@ exports.globalSearch = async (req, res, next) => {
     if (!q || q.length < 2) return success(res, { tenants: [], rooms: [], visitors: [], staff: [], complaints: [] });
 
     const like = { [Op.like]: `%${q}%` };
+    const hostelWhere = await require('../helpers/hostelAccess').applyHostelScope(req, {});
     const [tenants, rooms, visitors, staff, complaints] = await Promise.all([
       Tenant.findAll({
+        where: hostelWhere,
         limit: 5,
         include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }, { email: like }] } }],
       }),
-      Room.findAll({ where: { room_number: like }, limit: 5, include: ['hostel'] }),
-      Visitor.findAll({ where: { [Op.or]: [{ name: like }, { phone: like }] }, limit: 5 }),
+      Room.findAll({ where: { ...hostelWhere, room_number: like }, limit: 5, include: ['hostel'] }),
+      Visitor.findAll({ where: { ...hostelWhere, [Op.or]: [{ name: like }, { phone: like }] }, limit: 5 }),
       Staff.findAll({
+        where: hostelWhere,
         limit: 5,
         include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }] } }],
       }),
-      Complaint.findAll({ where: { title: like }, limit: 5 }),
+      Complaint.findAll({ where: { ...hostelWhere, title: like }, limit: 5 }),
     ]);
 
     return success(res, { tenants, rooms, visitors, staff, complaints });

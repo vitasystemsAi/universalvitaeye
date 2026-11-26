@@ -1,5 +1,6 @@
 const { Op } = require('sequelize');
-const { Hostel, SupervisorHostel, Staff } = require('../models');
+const { Hostel, SupervisorHostel, Staff, Tenant } = require('../models');
+const { isDemoListing } = require('../services/demoCatalog');
 
 const accessibleHostelWhere = async (user) => {
   if (!user) return { id: { [Op.in]: [] } };
@@ -80,6 +81,76 @@ const guardHostelRecord = async (req, record, label = 'Record') => {
   return { ok: true, record, hostel: access.hostel };
 };
 
+/** null means every hostel. Demo listings stay off the normal desk. */
+const hostelIdsFor = async (req) => {
+  if (!req?.user || req.user.role === 'super_admin') return null;
+  const demo = req.get('x-vita-demo') === '1';
+  let hostels = [];
+
+  if (req.user.role === 'owner') {
+    hostels = await Hostel.findAll({
+      where: { owner_id: req.user.id },
+      attributes: ['id', 'code', 'name'],
+    });
+  } else if (req.user.role === 'supervisor') {
+    const links = await SupervisorHostel.findAll({
+      where: { supervisor_id: req.user.id },
+      attributes: ['hostel_id'],
+    });
+    hostels = await Hostel.findAll({
+      where: { id: links.map((row) => row.hostel_id) },
+      attributes: ['id', 'code', 'name'],
+    });
+  } else if (req.user.role === 'staff') {
+    const staff = await Staff.findOne({ where: { user_id: req.user.id }, attributes: ['hostel_id'] });
+    if (staff?.hostel_id) {
+      hostels = await Hostel.findAll({
+        where: { id: staff.hostel_id },
+        attributes: ['id', 'code', 'name'],
+      });
+    }
+  } else if (req.user.role === 'tenant') {
+    const tenant = await Tenant.findOne({ where: { user_id: req.user.id }, attributes: ['hostel_id'] });
+    if (tenant?.hostel_id) {
+      hostels = await Hostel.findAll({
+        where: { id: tenant.hostel_id },
+        attributes: ['id', 'code', 'name'],
+      });
+    }
+  }
+
+  if (!demo) hostels = hostels.filter((hostel) => !isDemoListing(hostel.code, hostel.name));
+  return hostels.map((hostel) => Number(hostel.id));
+};
+
+const hostelIdClause = (ids, requested) => {
+  if (!ids) return requested != null && requested !== '' ? Number(requested) : undefined;
+  const wanted = requested != null && requested !== '' ? Number(requested) : null;
+  if (wanted) return ids.map(Number).includes(wanted) ? wanted : 0;
+  return { [Op.in]: ids.length ? ids : [0] };
+};
+
+const applyHostelScope = async (req, where = {}, field = 'hostel_id') => {
+  const ids = req.pgHostelIds || await hostelIdsFor(req);
+  if (!ids) return where;
+  const requested = where[field] != null ? where[field] : req.query.hostelId;
+  const clause = hostelIdClause(ids, requested);
+  if (clause !== undefined) where[field] = clause;
+  return where;
+};
+
+const rememberHostelScope = async (req) => {
+  const ids = await hostelIdsFor(req);
+  if (ids) req.pgHostelIds = ids;
+  return ids;
+};
+
+const foreignHostel = async (req, hostelId) => {
+  const ids = await hostelIdsFor(req);
+  if (!ids) return false;
+  return !ids.includes(Number(hostelId));
+};
+
 module.exports = {
   accessibleHostelWhere,
   listAccessibleHostelIds,
@@ -87,4 +158,9 @@ module.exports = {
   scopeList,
   enforceHostel,
   guardHostelRecord,
+  hostelIdsFor,
+  hostelIdClause,
+  applyHostelScope,
+  rememberHostelScope,
+  foreignHostel,
 };
