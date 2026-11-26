@@ -1,0 +1,66 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+
+            DEPLOY_PATH="${{ secrets.DEPLOY_PATH || '/var/www/nivas' }}"
+            cd "$DEPLOY_PATH"
+
+            echo ">>> Pulling latest code..."
+            git fetch origin main
+            git reset --hard origin/main
+
+            echo ">>> Installing backend dependencies..."
+            cd backend
+            npm install --omit=dev
+            mkdir -p uploads logs
+            chmod 755 uploads logs
+
+            if [ -f ../frontend/package.json ]; then
+              echo ">>> Building frontend..."
+              cd ../frontend
+              npm install
+              VITE_API_URL=/api npm run build
+              cd ..
+            else
+              echo ">>> Frontend not found, skipping build"
+            fi
+
+            echo ">>> Reloading API..."
+            cd backend
+            pm2 reload nivas-api --update-env || pm2 start ecosystem.config.js
+            pm2 save
+
+            echo ">>> Running health check..."
+            sleep 5
+            curl -sf http://127.0.0.1:5000/api/health
+
+            echo ">>> Deployment completed successfully."
+
+      - name: Notify on failure
+        if: failure()
+        run: echo "Deployment failed — check SSH logs and server PM2 status"
