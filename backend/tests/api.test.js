@@ -20,7 +20,7 @@ describe('Auth', () => {
       email: 'invalid@test.com',
       password: 'wrongpassword',
     });
-    expect([401, 500]).toContain(res.statusCode);
+    expect(res.statusCode).toBe(401);
   });
 });
 
@@ -28,5 +28,10 @@ describe('Protected Routes', () => {
   it('should reject unauthenticated access', async () => {
     const res = await request(app).get('/api/hostels');
     expect(res.statusCode).toBe(401);
+  });
+
+  it('does not expose tenant leave requests', async () => {
+    const res = await request(app).get('/api/leave');
+    expect(res.statusCode).toBe(404);
   });
 });

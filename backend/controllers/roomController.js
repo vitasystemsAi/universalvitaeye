@@ -1,13 +1,13 @@
 const { Op, literal } = require('sequelize');
 const {
-  Room, Bed, Hostel, HostelBlock, User, SupervisorHostel,
+  Room, Bed, Hostel, HostelBlock, User, SupervisorHostel, PropertyMedia,
 } = require('../models');
 const { success, created, paginated, error } = require('../utils/response');
 const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
 const { getModelsForHostel } = require('../helpers/hostelContext');
-const { assertHostelAccess } = require('../helpers/hostelAccess');
 const { createAuditLog } = require('../helpers/audit');
 const masterDb = require('../models');
+const { syncRoomJsonImagesSafe } = require('../services/legacyMedia');
 
 const capacityFor = (roomType, sharingType) => {
   const fixed = { single: 1, double: 2, triple: 3 };
@@ -45,7 +45,7 @@ const resolveRoom = async (req, roomId, include = () => []) => {
   const room = await Room.findByPk(roomId, { include: include(masterDb) });
   if (!room) return { status: 404, message: 'Room not found' };
   const hostel = await Hostel.findByPk(room.hostel_id);
-  if (!(await canAccessHostel(req, hostel))) return { status: 404, message: 'Room not found' };
+  if (!(await canAccessHostel(req, hostel))) return { status: 403, message: 'Forbidden' };
   return { ctx: { models: masterDb, isolated: false, hostel }, room, hostel };
 };
 
@@ -73,7 +73,7 @@ const userNames = async (ids) => {
 };
 
 const withDeactivatedBy = async (rows) => {
-  const users = await userNames(rows.map((r) => r.deactivated_by));
+  const users = new Map();
   return rows.map((row) => {
     const user = users.get(row.deactivated_by);
     return {
@@ -127,8 +127,6 @@ const createBedsForRoom = async (BedModel, room, sharingType) => {
 const ROOM_ORDER = [['floor', 'ASC'], ['room_number', 'ASC']];
 
 const applyRoomFilters = (where, query) => {
-  if (query.active === 'false') where.is_active = false;
-  else if (query.active !== 'all') where.is_active = true;
   if (query.status) where.status = query.status;
   if (query.floor) where.floor = Number(query.floor);
   if (query.roomType) where.room_type = query.roomType;
@@ -147,9 +145,6 @@ exports.getAll = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
-    if (!hostelId) return error(res, 'Select a hostel. Each hostel keeps its own records.', 400);
-    const access = await assertHostelAccess(req.user, hostelId);
-    if (!access.ok) return error(res, access.message, access.status);
 
     // Branch-isolated read: never mix rooms across branch databases
     if (hostelId) {
@@ -160,56 +155,49 @@ exports.getAll = async (req, res, next) => {
       }
 
       const where = applyRoomFilters(ctx.isolated ? {} : { hostel_id: hostelId }, req.query);
-      const includeFor = (models) => {
-        const include = [];
-        if (models.Room.associations?.beds && models.Bed) {
-          include.push({ model: models.Bed, as: 'beds', required: false });
-        }
-        if (models.Room.associations?.block && models.HostelBlock) {
-          include.push({ model: models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false });
-        }
-        return include;
-      };
-      const stamp = (row, source) => {
-        const json = row.toJSON();
-        json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
-        if (source) json.source = source;
-        return json;
-      };
 
-      if (!ctx.isolated) {
-        const { count, rows } = await ctx.models.Room.findAndCountAll({
-          where,
-          include: includeFor(ctx.models),
-          order: roomOrder(req.query),
-          distinct: true,
-          limit,
-          offset,
-        });
-        return paginated(res, await withDeactivatedBy(rows.map((row) => stamp(row))), { page, limit, total: count });
-      }
+      const RoomModel = ctx.models.Room;
+      const BedModel = ctx.models.Bed;
+      const BlockModel = ctx.models.HostelBlock;
 
-      const branchRows = await ctx.models.Room.findAll({
+      const { count, rows } = await RoomModel.findAndCountAll({
         where,
-        include: includeFor(ctx.models),
+        include: [
+          { model: BedModel, as: 'beds', required: false },
+          { model: BlockModel, as: 'block', attributes: ['id', 'name'], required: false },
+        ],
         order: roomOrder(req.query),
+        distinct: true,
+        limit,
+        offset,
       });
-      const legacyRows = await Room.findAll({
-        where: applyRoomFilters({ hostel_id: hostelId }, req.query),
-        include: includeFor(masterDb),
-        order: roomOrder(req.query),
+
+      const withHostel = rows.map((r) => {
+        const json = r.toJSON();
+        json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
+        return json;
       });
-      const seen = new Set(branchRows.map((row) => row.room_number));
-      const combined = [
-        ...branchRows.map((row) => stamp(row, 'branch')),
-        ...legacyRows.filter((row) => !seen.has(row.room_number)).map((row) => stamp(row)),
-      ];
-      return paginated(
-        res,
-        await withDeactivatedBy(combined.slice(offset, offset + limit)),
-        { page, limit, total: combined.length },
-      );
+
+      return paginated(res, await withDeactivatedBy(withHostel), { page, limit, total: count });
     }
+
+    // Fallback: master DB (legacy hostels without dedicated DB)
+    const where = applyRoomFilters({}, req.query);
+
+    const { count, rows } = await Room.findAndCountAll({
+      where,
+      include: [
+        { model: Hostel, as: 'hostel', attributes: ['id', 'name', 'database_name'] },
+        { model: Bed, as: 'beds' },
+        { model: HostelBlock, as: 'block', attributes: ['id', 'name'] },
+      ],
+      order: roomOrder(req.query),
+      distinct: true,
+      limit,
+      offset,
+    });
+
+    return paginated(res, await withDeactivatedBy(rows.map((r) => r.toJSON())), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
@@ -235,8 +223,6 @@ exports.create = async (req, res, next) => {
 
     const catalogHostel = await masterDb.Hostel.findByPk(hostelId);
     if (!catalogHostel) return error(res, 'Hostel not found', 404);
-    const access = await assertHostelAccess(req.user, catalogHostel.id);
-    if (!access.ok) return error(res, access.message, access.status);
     if (catalogHostel.status === 'pending_approval') {
       return error(res, 'Hostel/branch is awaiting Super Admin approval', 403);
     }
@@ -264,10 +250,13 @@ exports.create = async (req, res, next) => {
     };
 
     const room = await ctx.models.Room.create(payload);
+    await syncRoomJsonImagesSafe(catalogHostel, room, { uploadedBy: req.user.id });
     await createBedsForRoom(ctx.models.Bed, room, sharingType);
     const result = await ctx.models.Room.findByPk(room.id, {
       include: [{ model: ctx.models.Bed, as: 'beds', required: false }],
     });
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostelId);
+    require('../services/listingProjection').scheduleListingRefresh(hostelId);
     return created(res, result, ctx.isolated
       ? `Room created in branch database "${ctx.databaseName}"`
       : 'Room created successfully');
@@ -283,7 +272,7 @@ exports.update = async (req, res, next) => {
     const { ctx, room, hostel } = found;
 
     const payload = { ...req.body };
-    ['id', 'hostel_id', 'is_active', 'deactivated_at', 'deactivation_reason', 'deactivated_by', 'beds', 'block', 'hostel']
+    ['id', 'hostel_id', 'beds', 'block', 'hostel']
       .forEach((key) => delete payload[key]);
 
     if (payload.floor !== undefined && Number(payload.floor) !== Number(room.floor)) {
@@ -318,9 +307,12 @@ exports.update = async (req, res, next) => {
       payload.images = [...(room.images || []), ...req.files.map((f) => `/uploads/rooms/${f.filename}`)];
     }
     await room.update(payload);
+    await syncRoomJsonImagesSafe(hostel, room, { uploadedBy: req.user.id });
     const result = await ctx.models.Room.findByPk(room.id, {
       include: [{ model: ctx.models.Bed, as: 'beds', required: false }],
     });
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(room.hostel_id);
+    require('../services/listingProjection').scheduleListingRefresh(room.hostel_id);
     return success(res, result, 'Room updated successfully');
   } catch (err) {
     next(err);
@@ -442,7 +434,10 @@ exports.remove = async (req, res, next) => {
       room = await Room.findByPk(req.params.id);
     }
     if (!room) return error(res, 'Room not found', 404);
+    const hostelIdForMedia = room.hostel_id;
+    const roomId = room.id;
     await room.destroy();
+    await PropertyMedia.destroy({ where: { hostel_id: hostelIdForMedia, room_id: roomId } });
     return success(res, null, 'Room deleted successfully');
   } catch (err) {
     next(err);
@@ -452,30 +447,63 @@ exports.remove = async (req, res, next) => {
 exports.getVacant = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
-    if (!hostelId) return error(res, 'Select a hostel. Each hostel keeps its own records.', 400);
-    const access = await assertHostelAccess(req.user, hostelId);
-    if (!access.ok) return error(res, access.message, access.status);
 
     if (hostelId) {
       const ctx = await getModelsForHostel(hostelId);
       if (!ctx.hostel) return error(res, 'Hostel not found', 404);
 
-      const where = { status: 'vacant', is_active: true, ...(ctx.isolated ? {} : { hostel_id: hostelId }) };
+      const where = { status: 'vacant', ...(ctx.isolated ? {} : { hostel_id: hostelId }) };
       const rooms = await ctx.models.Room.findAll({
         where,
         include: [{ model: ctx.models.Bed, as: 'beds', required: false }],
         order: [['room_number', 'ASC']],
       });
-      if (!ctx.isolated) return success(res, rooms);
-      const legacy = await Room.findAll({
-        where: { status: 'vacant', is_active: true, hostel_id: hostelId },
-        include: [{ model: Bed, as: 'beds', required: false }],
-        order: [['room_number', 'ASC']],
-      });
-      const seen = new Set(rooms.map((room) => room.room_number));
-      return success(res, [...rooms, ...legacy.filter((room) => !seen.has(room.room_number))]);
+      return success(res, rooms);
     }
+
+    const where = { status: 'vacant' };
+    if (req.query.floor) where.floor = req.query.floor;
+    const rooms = await Room.findAll({
+      where,
+      include: [
+        { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
+        { model: Bed, as: 'beds' },
+      ],
+      order: [['room_number', 'ASC']],
+    });
+    return success(res, rooms);
   } catch (err) {
     next(err);
   }
+};
+
+exports.listAssets = async (req, res, next) => {
+  try {
+    const room = await Room.findByPk(req.params.id);
+    if (!room) return error(res, 'Room not found', 404);
+    const rows = await require('../models').RoomAsset.findAll({
+      where: { room_id: room.id },
+      order: [['name', 'ASC']],
+    });
+    return success(res, rows);
+  } catch (err) { next(err); }
+};
+
+exports.addAsset = async (req, res, next) => {
+  try {
+    const room = await Room.findByPk(req.params.id);
+    if (!room) return error(res, 'Room not found', 404);
+    const name = String(req.body.name || '').trim();
+    if (!name) return error(res, 'name is required', 422);
+    const row = await require('../models').RoomAsset.create({
+      hostel_id: room.hostel_id,
+      room_id: room.id,
+      name: name.slice(0, 120),
+      category: String(req.body.category || 'other').slice(0, 40),
+      serial_no: req.body.serial_no || null,
+      warranty_until: req.body.warranty_until || null,
+      notes: req.body.notes || null,
+    });
+    return created(res, row, 'Asset saved');
+  } catch (err) { next(err); }
 };

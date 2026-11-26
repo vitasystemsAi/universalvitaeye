@@ -23,10 +23,14 @@ router.use(authenticate);
 
 router.get('/', authorize('owner', 'supervisor'), tenantController.getAll);
 router.get('/:id/dues', authorize('owner', 'supervisor'), tenantController.getDues);
+router.get('/:id/access-log', authorize('owner', 'supervisor'), tenantController.getAccessLog);
 router.get('/:id/payments', authorize('owner', 'supervisor'), tenantController.getPayments);
+router.get('/:id/deposit', authorize('owner', 'supervisor', 'tenant'), require('../controllers/depositLedgerController').get);
+router.post('/:id/deposit', authorize('owner', 'supervisor'), require('../controllers/depositLedgerController').post);
 router.get('/:id', authorize('owner', 'supervisor', 'tenant'), tenantController.getById);
 router.post('/', authorize('owner', 'supervisor'), tenantUpload, tenantController.create);
 router.put('/:id', authorize('owner', 'supervisor'), tenantUpload, tenantController.update);
+router.post('/:id/check-in', authorize('owner', 'supervisor', 'super_admin'), tenantController.checkIn);
 router.post('/:id/move-out', authorize('owner', 'supervisor'), tenantController.moveOut);
 router.post('/:id/deactivate', authorize('owner', 'supervisor'), tenantController.deactivate);
 

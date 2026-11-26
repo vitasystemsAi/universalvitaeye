@@ -15,7 +15,7 @@ CREATE TABLE users (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(255) NOT NULL UNIQUE,
   password VARCHAR(255) NOT NULL,
-  role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff') NOT NULL DEFAULT 'tenant',
+  role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff', 'seeker') NOT NULL DEFAULT 'tenant',
   first_name VARCHAR(100) NOT NULL,
   last_name VARCHAR(100) NOT NULL,
   phone VARCHAR(20),
@@ -66,12 +66,14 @@ CREATE TABLE login_history (
 CREATE TABLE otp_verifications (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(255) NOT NULL,
+  phone VARCHAR(20) NULL,
   otp VARCHAR(10) NOT NULL,
-  type ENUM('password_reset', 'email_verify', 'login') NOT NULL,
+  type ENUM('password_reset', 'email_verify', 'login', 'phone_verify') NOT NULL,
   expires_at DATETIME NOT NULL,
   is_used BOOLEAN DEFAULT FALSE,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_otp_email (email),
+  INDEX idx_otp_phone (phone),
   INDEX idx_otp_expires (expires_at)
 ) ENGINE=InnoDB;
 
@@ -90,7 +92,7 @@ CREATE TABLE permissions (
 
 CREATE TABLE role_permissions (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff') NOT NULL,
+  role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff', 'seeker') NOT NULL,
   permission_id INT UNSIGNED NOT NULL,
   FOREIGN KEY (permission_id) REFERENCES permissions(id) ON DELETE CASCADE,
   UNIQUE KEY uk_role_permission (role, permission_id)
@@ -108,6 +110,7 @@ CREATE TABLE hostels (
   description TEXT,
   address TEXT NOT NULL,
   city VARCHAR(100) NOT NULL,
+  area VARCHAR(120),
   state VARCHAR(100) NOT NULL,
   pincode VARCHAR(10) NOT NULL,
   country VARCHAR(100) DEFAULT 'India',
@@ -125,6 +128,7 @@ CREATE TABLE hostels (
   contact_phone VARCHAR(20),
   contact_email VARCHAR(255),
   database_name VARCHAR(64),
+  gender_policy ENUM('male', 'female', 'unisex') NOT NULL DEFAULT 'unisex',
   status ENUM('pending_approval', 'active', 'inactive', 'maintenance', 'on_hold', 'rejected') DEFAULT 'pending_approval',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -145,6 +149,50 @@ CREATE TABLE hostel_blocks (
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (hostel_id) REFERENCES hostels(id) ON DELETE CASCADE,
   INDEX idx_block_hostel (hostel_id)
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- PROPERTY MEDIA (master DB listing gallery)
+-- =====================================================
+-- room_id is not a FK: occupancy rooms may live only in isolated hostel DBs.
+-- room_number is denormalised for public listing cards.
+-- cover_flag is a stand-in for a partial unique index (one live cover per hostel).
+-- It does not reference hostel_id: MariaDB forbids FK columns in GENERATED ALWAYS AS.
+
+CREATE TABLE property_media (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  hostel_id INT UNSIGNED NOT NULL,
+  category ENUM('exterior','interior_common','room','floor','panorama_360') NOT NULL,
+  capture_kind ENUM('photo','panorama_360') NOT NULL DEFAULT 'photo',
+  room_id INT UNSIGNED NULL,
+  room_number VARCHAR(20) NULL,
+  floor_number INT NULL,
+  title VARCHAR(150) NULL,
+  caption VARCHAR(200) NULL,
+  file_path VARCHAR(500) NOT NULL,
+  thumb_path VARCHAR(500) NULL,
+  mime_type VARCHAR(100) NOT NULL,
+  file_size INT UNSIGNED NOT NULL,
+  width INT UNSIGNED NULL,
+  height INT UNSIGNED NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  is_cover BOOLEAN NOT NULL DEFAULT FALSE,
+  is_published BOOLEAN NOT NULL DEFAULT TRUE,
+  uploaded_by INT UNSIGNED NOT NULL,
+  deleted_at DATETIME NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  cover_flag TINYINT UNSIGNED GENERATED ALWAYS AS (
+    IF(is_cover = 1 AND deleted_at IS NULL, 1, NULL)
+  ) VIRTUAL,
+  INDEX idx_media_hostel_cat (hostel_id, category, deleted_at),
+  INDEX idx_media_room (room_id),
+  UNIQUE KEY uk_property_media_one_cover (hostel_id, cover_flag),
+  UNIQUE KEY uk_property_media_hostel_path (hostel_id, file_path),
+  CONSTRAINT fk_media_hostel FOREIGN KEY (hostel_id) REFERENCES hostels(id),
+  CONSTRAINT chk_property_media_room CHECK (category <> 'room' OR room_id IS NOT NULL),
+  CONSTRAINT chk_property_media_floor CHECK (category <> 'floor' OR floor_number IS NOT NULL),
+  CONSTRAINT chk_property_media_360 CHECK (category <> 'panorama_360' OR capture_kind = 'panorama_360')
 ) ENGINE=InnoDB;
 
 -- =====================================================
@@ -286,22 +334,8 @@ CREATE TABLE tenant_documents (
   INDEX idx_tdoc_tenant (tenant_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE leave_requests (
-  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  tenant_id INT UNSIGNED NOT NULL,
-  start_date DATE NOT NULL,
-  end_date DATE NOT NULL,
-  reason TEXT NOT NULL,
-  status ENUM('pending', 'approved', 'rejected', 'cancelled') DEFAULT 'pending',
-  approved_by INT UNSIGNED,
-  approved_at DATETIME,
-  rejection_reason TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
-  INDEX idx_leave_tenant (tenant_id),
-  INDEX idx_leave_status (status)
-) ENGINE=InnoDB;
+-- Tenant holiday leave_requests was removed from the product (IMP-007 / most PGs do not use it).
+-- Do not confuse with staff_leaves below.
 
 -- =====================================================
 -- STAFF
@@ -393,6 +427,36 @@ CREATE TABLE rent_payments (
   INDEX idx_rent_status (status),
   INDEX idx_rent_due_date (due_date),
   INDEX idx_rent_month (month_year)
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_orders (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  rent_payment_id INT UNSIGNED NOT NULL,
+  tenant_id INT UNSIGNED NOT NULL,
+  hostel_id INT UNSIGNED NOT NULL,
+  provider VARCHAR(32) NOT NULL,
+  gateway_order_id VARCHAR(64) NOT NULL,
+  amount DECIMAL(10, 2) NOT NULL,
+  currency VARCHAR(8) DEFAULT 'INR',
+  status ENUM('created', 'paid', 'failed', 'cancelled') DEFAULT 'created',
+  gateway_payment_id VARCHAR(64) NULL,
+  payment_method VARCHAR(32) NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_payment_orders_gateway (gateway_order_id),
+  INDEX idx_payment_orders_invoice (rent_payment_id),
+  INDEX idx_payment_orders_status (status)
+) ENGINE=InnoDB;
+
+CREATE TABLE payment_events (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  provider VARCHAR(32) NOT NULL,
+  provider_event_id VARCHAR(128) NOT NULL,
+  event_type VARCHAR(64) NULL,
+  rent_payment_id INT UNSIGNED NULL,
+  payload TEXT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_payment_events_provider (provider, provider_event_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE expenses (
@@ -680,6 +744,39 @@ CREATE TABLE supervisor_hostels (
   FOREIGN KEY (supervisor_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (hostel_id) REFERENCES hostels(id) ON DELETE CASCADE,
   UNIQUE KEY uk_supervisor_hostel (supervisor_id, hostel_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE listing_projections (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  hostel_id INT UNSIGNED NOT NULL,
+  code VARCHAR(50),
+  name VARCHAR(255) NOT NULL,
+  city VARCHAR(100) NOT NULL,
+  area VARCHAR(120),
+  state VARCHAR(100),
+  amenities JSON,
+  occupancy_types JSON,
+  gender_policy ENUM('male', 'female', 'unisex') NOT NULL DEFAULT 'unisex',
+  stay_modes JSON,
+  min_rent DECIMAL(10, 2),
+  max_rent DECIMAL(10, 2),
+  daily_rent DECIMAL(10, 2),
+  beds_available INT UNSIGNED NOT NULL DEFAULT 0,
+  rating_avg DECIMAL(3, 2),
+  rating_count INT UNSIGNED NOT NULL DEFAULT 0,
+  cover_url VARCHAR(500),
+  cover_thumb_url VARCHAR(500),
+  plan ENUM('regular', 'silver', 'gold') NOT NULL DEFAULT 'regular',
+  marketplace_ok TINYINT(1) NOT NULL DEFAULT 0,
+  is_public TINYINT(1) NOT NULL DEFAULT 0,
+  refreshed_at DATETIME,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_listing_projections_hostel (hostel_id),
+  INDEX idx_listing_public_city (is_public, city),
+  INDEX idx_listing_public_rent (is_public, min_rent),
+  INDEX idx_listing_market_city (marketplace_ok, is_public, city),
+  INDEX idx_listing_city (city)
 ) ENGINE=InnoDB;
 
 SET FOREIGN_KEY_CHECKS = 1;

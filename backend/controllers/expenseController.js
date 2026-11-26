@@ -2,8 +2,6 @@ const { Expense, Hostel } = require('../models');
 const createCrudController = require('../utils/crudController');
 const { FinanceTransaction } = require('../models');
 const dayjs = require('dayjs');
-const { assertHostelAccess } = require('../helpers/hostelAccess');
-const { error } = require('../utils/response');
 
 const base = createCrudController(Expense, {
   includes: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
@@ -28,11 +26,8 @@ exports.remove = base.remove;
 
 exports.create = async (req, res, next) => {
   try {
-    const access = await assertHostelAccess(req.user, req.body.hostel_id);
-    if (!access.ok) return error(res, access.message, access.status);
     const data = {
       ...req.body,
-      hostel_id: access.hostel.id,
       created_by: req.user.id,
       bill_path: req.file ? `/uploads/expenses/${req.file.filename}` : null,
     };
@@ -56,3 +51,73 @@ exports.create = async (req, res, next) => {
 };
 
 exports.update = base.update;
+
+const fs = require('fs');
+const { Op } = require('sequelize');
+const { error, success } = require('../utils/response');
+
+exports.scanBill = async (req, res, next) => {
+  try {
+    if (!req.file) return error(res, 'Bill file is required', 422);
+    const buf = fs.readFileSync(req.file.path);
+    const parsed = require('../services/billScan').scanBuffer(buf);
+    return success(res, {
+      ...parsed,
+      bill_path: `/uploads/expenses/${req.file.filename}`,
+    });
+  } catch (err) { next(err); }
+};
+
+exports.upsertBudget = async (req, res, next) => {
+  try {
+    const { ExpenseBudget } = require('../models');
+    const hostelId = Number(req.body.hostel_id);
+    const category = String(req.body.category || '').trim();
+    const month = String(req.body.month_year || '').trim();
+    const cap = Number(req.body.cap_amount);
+    if (!hostelId || !category || !/^\d{4}-\d{2}$/.test(month) || !(cap >= 0)) {
+      return error(res, 'hostel_id, category, month_year, and cap_amount are required', 422);
+    }
+    const [row] = await ExpenseBudget.findOrCreate({
+      where: { hostel_id: hostelId, category, month_year: month },
+      defaults: { cap_amount: cap },
+    });
+    if (Number(row.cap_amount) !== cap) await row.update({ cap_amount: cap });
+    return success(res, row, 'Budget saved');
+  } catch (err) { next(err); }
+};
+
+exports.budgetStatus = async (req, res, next) => {
+  try {
+    const { ExpenseBudget } = require('../models');
+    const hostelId = Number(req.query.hostelId);
+    const month = String(req.query.month || require('dayjs')().format('YYYY-MM'));
+    if (!hostelId) return error(res, 'hostelId is required', 422);
+    const caps = await ExpenseBudget.findAll({ where: { hostel_id: hostelId, month_year: month } });
+    const start = `${month}-01`;
+    const end = require('dayjs')(`${month}-01`).endOf('month').format('YYYY-MM-DD');
+    const spentRows = await Expense.findAll({
+      where: {
+        hostel_id: hostelId,
+        expense_date: { [Op.between]: [start, end] },
+        status: { [Op.ne]: 'rejected' },
+      },
+      attributes: ['category', 'amount'],
+    });
+    const spent = {};
+    spentRows.forEach((row) => {
+      spent[row.category] = (spent[row.category] || 0) + Number(row.amount);
+    });
+    const items = caps.map((cap) => {
+      const used = Math.round((spent[cap.category] || 0) * 100) / 100;
+      const limit = Number(cap.cap_amount);
+      return {
+        category: cap.category,
+        cap: limit,
+        spent: used,
+        alert: limit > 0 && used >= limit * 0.8,
+      };
+    });
+    return success(res, { month, items });
+  } catch (err) { next(err); }
+};

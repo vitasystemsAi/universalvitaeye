@@ -7,7 +7,7 @@ import {
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
-import api, { getErrorMessage } from '../../services/api';
+import api, { extractData, getErrorMessage } from '../../services/api';
 import {
   HOSTEL_FEATURES,
   DEFAULT_HOSTEL_FEATURES,
@@ -33,6 +33,8 @@ const RegisterHostelPage = () => {
       description: '',
       address: '',
       city: '',
+      area: '',
+      gender_policy: 'unisex',
       state: '',
       pincode: '',
       country: 'India',
@@ -59,7 +61,7 @@ const RegisterHostelPage = () => {
   const onSubmit = async (formData) => {
     setSubmitting(true);
     try {
-      await api.post('/super-admin/hostels', {
+      const res = await api.post('/super-admin/hostels', {
         owner: {
           first_name: formData.owner_first_name,
           last_name: formData.owner_last_name,
@@ -73,6 +75,8 @@ const RegisterHostelPage = () => {
           description: formData.description || undefined,
           address: formData.address,
           city: formData.city,
+          area: formData.area || undefined,
+          gender_policy: formData.gender_policy,
           state: formData.state,
           pincode: formData.pincode,
           country: formData.country,
@@ -87,8 +91,10 @@ const RegisterHostelPage = () => {
           features,
         },
       });
-      enqueueSnackbar('Hostel registered with owner account', { variant: 'success' });
-      navigate('/hostels');
+      const hostel = extractData(res);
+      enqueueSnackbar('Hostel registered. Complete the photo pack — tech often uploads the 360.', { variant: 'success' });
+      if (hostel?.id) navigate(`/hostels/${hostel.id}/media`);
+      else navigate('/hostels');
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -152,6 +158,22 @@ const RegisterHostelPage = () => {
               </Grid>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth label="City" {...register('city', { required: 'Required' })} error={!!errors.city} helperText={errors.city?.message} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth label="Area" {...register('area')} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <Controller
+                  name="gender_policy"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField select fullWidth label="Guest gender" {...field}>
+                      <MenuItem value="unisex">Unisex / co-ed</MenuItem>
+                      <MenuItem value="male">Men</MenuItem>
+                      <MenuItem value="female">Women</MenuItem>
+                    </TextField>
+                  )}
+                />
               </Grid>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth label="State" {...register('state', { required: 'Required' })} error={!!errors.state} helperText={errors.state?.message} />

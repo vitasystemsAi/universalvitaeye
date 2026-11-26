@@ -12,7 +12,9 @@ import PrintIcon from '@mui/icons-material/Print';
 import { useSnackbar } from 'notistack';
 import StatusChip from '../../components/common/StatusChip';
 import api, { extractData, getErrorMessage } from '../../services/api';
+import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import { displayEmail, formatCurrency, getMediaUrl } from '../../utils/constants';
+import { personPhotoSrc } from '../../utils/demoImages';
 import { printRentInvoice, viewRentInvoice } from '../../utils/printRentInvoice';
 
 const METHOD_LABELS = {
@@ -52,27 +54,33 @@ const SummaryCard = ({ label, value, color }) => (
   </Paper>
 );
 
-const TenantViewDialog = ({ tenant, onClose, onEdit }) => {
+const TenantViewDialog = ({ tenant, onClose, onEdit, onCheckedIn }) => {
   const { enqueueSnackbar } = useSnackbar();
   const [tab, setTab] = useState('details');
   const [details, setDetails] = useState(null);
   const [history, setHistory] = useState(null);
+  const [deposit, setDeposit] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [askKyc, setAskKyc] = useState(false);
 
   useEffect(() => {
     if (!tenant) return;
     setTab('details');
     setDetails(null);
     setHistory(null);
+    setDeposit(null);
     setLoading(true);
     const params = scopeParams(tenant);
     Promise.all([
       api.get(`/tenants/${tenant.id}`, { params }),
       api.get(`/tenants/${tenant.id}/payments`, { params }),
+      api.get(`/tenants/${tenant.id}/deposit`, { params }).catch(() => null),
     ])
-      .then(([detailRes, paymentRes]) => {
+      .then(([detailRes, paymentRes, depositRes]) => {
         setDetails(extractData(detailRes.data));
         setHistory(extractData(paymentRes.data));
+        setDeposit(depositRes ? extractData(depositRes.data) : null);
       })
       .catch((err) => {
         enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
@@ -104,11 +112,34 @@ const TenantViewDialog = ({ tenant, onClose, onEdit }) => {
     return '—';
   };
 
+  const kycOnFile = Boolean(details?.move_in_kyc || details?.aadhar_masked || details?.pan_masked);
+
+  const checkIn = async (idFields = {}) => {
+    if (!details?.id) return;
+    setCheckingIn(true);
+    try {
+      const { data } = await api.post(`/tenants/${details.id}/check-in`, {
+        hostel_id: details.hostel_id || details.hostel?.id || tenant?.hostel_id || tenant?.hostel?.id,
+        ...idFields,
+      }, { params: scopeParams(tenant) });
+      const updated = extractData(data);
+      setDetails((current) => ({ ...current, ...updated, status: 'active', move_in_kyc: true }));
+      setAskKyc(false);
+      enqueueSnackbar('Resident checked in', { variant: 'success' });
+      onCheckedIn?.(updated);
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+
   return (
+    <>
     <Dialog open={Boolean(tenant)} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3, minHeight: '70vh' } }}>
       <DialogTitle sx={{ pb: 1 }}>
         <Stack direction="row" spacing={2} alignItems="center">
-          <Avatar src={getMediaUrl(details?.photo) || undefined} sx={{ width: 56, height: 56, bgcolor: 'primary.main' }}>
+          <Avatar src={personPhotoSrc(details?.photo || details?.user?.avatar, details?.id || tenant?.id)} sx={{ width: 56, height: 56, bgcolor: 'primary.main' }}>
             {name.charAt(0)}
           </Avatar>
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -175,6 +206,9 @@ const TenantViewDialog = ({ tenant, onClose, onEdit }) => {
               {details.move_out_date && <Field label="Move-out Date" value={fmtDate(details.move_out_date)} />}
               <Field label="Monthly Rent" value={formatCurrency(details.monthly_rent)} />
               <Field label="Security Deposit" value={formatCurrency(details.deposit_amount)} />
+              {deposit && (
+                <Field label="Deposit held" value={`${formatCurrency(deposit.held)} · ${deposit.status}`} />
+              )}
             </Block>
 
             <Block title="Emergency Contact">
@@ -297,8 +331,13 @@ const TenantViewDialog = ({ tenant, onClose, onEdit }) => {
 
       <DialogActions sx={{ px: 3, py: 1.5 }}>
         <Button onClick={onClose}>Close</Button>
+        {tab === 'details' && details?.status === 'pending' && (
+          <Button variant="contained" color="success" disabled={checkingIn} onClick={() => (kycOnFile ? checkIn() : setAskKyc(true))}>
+            {checkingIn ? 'Checking in…' : 'Check in'}
+          </Button>
+        )}
         {tab === 'details' && (
-          <Tooltip title={isBranch ? 'This tenant is stored only in that hostel’s private database' : ''}>
+          <Tooltip title={isBranch ? 'Switch the hostel filter to "All Hostels" to edit this tenant' : ''}>
             <span>
               <Button
                 variant="contained"
@@ -313,6 +352,14 @@ const TenantViewDialog = ({ tenant, onClose, onEdit }) => {
         )}
       </DialogActions>
     </Dialog>
+    <MoveInKycDialog
+      open={askKyc}
+      saving={checkingIn}
+      residentName={name}
+      onClose={() => setAskKyc(false)}
+      onConfirm={checkIn}
+    />
+    </>
   );
 };
 

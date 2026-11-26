@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Grid, Box, Card, CardContent, Typography, Button, Stack } from '@mui/material';
+import { Box, Card, CardContent, Typography, Button, Stack } from '@mui/material';
 import BusinessIcon from '@mui/icons-material/Business';
 import PeopleIcon from '@mui/icons-material/People';
 import PauseCircleIcon from '@mui/icons-material/PauseCircle';
@@ -45,40 +45,31 @@ const SuperAdminDashboard = () => {
   return (
     <Box>
       <PageHeader
-        title="Super Admin Dashboard"
-        subtitle="Platform control — approve hostels, manage owners, features and holds"
+        title="Platform"
+        subtitle="PGs waiting for approval, listing photos, and owner accounts."
         actionLabel="Register Hostel"
         actionTo="/super-admin/register-hostel"
       />
 
-      <Grid container spacing={2.5} sx={{ mb: 3 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Total Hostels" value={stats.totalHostels || 0} icon={BusinessIcon} color="primary" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Active Hostels" value={stats.activeHostels || 0} icon={CheckCircleIcon} color="success" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Pending Approval" value={stats.pendingApprovalHostels || 0} icon={HourglassTopIcon} color="warning" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="On Hold" value={stats.onHoldHostels || 0} icon={PauseCircleIcon} color="warning" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Users" value={stats.totalUsers || 0} icon={PeopleIcon} color="primary" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Active Tenants" value={stats.totalTenants || 0} icon={HotelIcon} color="success" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Pending Rent" value={formatCurrency(stats.pendingRent)} icon={PaymentsIcon} color="warning" />
-        </Grid>
-      </Grid>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
+          gap: 1.5,
+          mb: 2,
+        }}
+      >
+        <StatCard title="Total Hostels" value={stats.totalHostels || 0} icon={BusinessIcon} color="primary" />
+        <StatCard title="Active Hostels" value={stats.activeHostels || 0} icon={CheckCircleIcon} color="success" />
+        <StatCard title="Pending Approval" value={stats.pendingApprovalHostels || 0} icon={HourglassTopIcon} color="warning" />
+        <StatCard title="On Hold" value={stats.onHoldHostels || 0} icon={PauseCircleIcon} color="warning" />
+        <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" />
+        <StatCard title="Users" value={stats.totalUsers || 0} icon={PeopleIcon} color="primary" />
+        <StatCard title="Active Tenants" value={stats.totalTenants || 0} icon={HotelIcon} color="success" />
+        <StatCard title="Pending Rent" value={formatCurrency(stats.pendingRent)} icon={PaymentsIcon} color="warning" />
+      </Box>
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, flexWrap: 'wrap' }}>
         <Button variant="contained" onClick={() => navigate('/super-admin/register-hostel')}>
           Register New Hostel
         </Button>
@@ -90,6 +81,15 @@ const SuperAdminDashboard = () => {
         </Button>
         <Button variant="outlined" onClick={() => navigate('/super-admin/users')} sx={atmosphereOutlinedBtnSx}>
           Users & Password Reset
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/listing-analytics')} sx={atmosphereOutlinedBtnSx}>
+          Listing stats
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/super-admin/plans')} sx={atmosphereOutlinedBtnSx}>
+          Owner packages
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/super-admin/vita-eye')} sx={atmosphereOutlinedBtnSx}>
+          Vita Eye support
         </Button>
       </Stack>
 
@@ -121,7 +121,15 @@ const SuperAdminDashboard = () => {
                     {hostel.city} · Owner: {hostel.owner?.first_name} {hostel.owner?.last_name} ({hostel.owner?.email})
                   </Typography>
                 </Box>
-                <StatusChip status={hostel.status} />
+                <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <StatusChip status={hostel.status} />
+                  <Button size="small" variant="contained" onClick={() => navigate(`/hostels/${hostel.id}/media`)}>
+                    Media
+                  </Button>
+                  <Button size="small" variant="outlined" onClick={() => navigate(`/hostels/${hostel.id}`)}>
+                    Hostel
+                  </Button>
+                </Box>
               </Box>
             ))
           )}

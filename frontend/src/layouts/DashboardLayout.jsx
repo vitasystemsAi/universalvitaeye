@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
-import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router-dom';
+import { useState, useEffect, useMemo } from 'react';
+import { Outlet, useNavigate, useLocation, Link as RouterLink, NavLink, Navigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   Box, Drawer, AppBar, Toolbar, ListItemButton, ListItemIcon, ListItemText,
-  IconButton, Avatar, Typography, Badge, Menu, MenuItem, Divider, Tooltip,
-  useMediaQuery, useTheme, alpha,
+  IconButton, Avatar, Typography, Menu, MenuItem, Divider, Tooltip, Button,
+  ThemeProvider, useMediaQuery, useTheme,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -21,30 +21,57 @@ import CampaignIcon from '@mui/icons-material/Campaign';
 import GroupsIcon from '@mui/icons-material/Groups';
 import EventAvailableIcon from '@mui/icons-material/EventAvailable';
 import InventoryIcon from '@mui/icons-material/Inventory';
+import SensorDoorIcon from '@mui/icons-material/SensorDoor';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import SettingsIcon from '@mui/icons-material/Settings';
-import NotificationsIcon from '@mui/icons-material/Notifications';
+import EventNoteIcon from '@mui/icons-material/EventNote';
+import InsightsIcon from '@mui/icons-material/Insights';
+import CardMembershipIcon from '@mui/icons-material/CardMembership';
+import SupportAgentIcon from '@mui/icons-material/SupportAgent';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonIcon from '@mui/icons-material/Person';
 import useAuth from '../hooks/useAuth';
+import { useEntitlements } from '../hooks/useEntitlements';
 import useThemeHook from '../hooks/useTheme';
 import SearchBar from '../components/common/SearchBar';
-import { NAV_ITEMS, getInitials, getDashboardPath, getMediaUrl } from '../utils/constants';
-import { setSidebarOpen, setNotifications, toggleSidebarCollapsed } from '../redux/slices/uiSlice';
+import { NAV_ITEMS, ROLE_LABELS, getInitials, getDashboardPath, getMediaUrl, withDemo, bareAppPath } from '../utils/constants';
+import { setSidebarOpen, toggleSidebarCollapsed } from '../redux/slices/uiSlice';
 import api, { extractData } from '../services/api';
-import { brand } from '../styles/theme';
+import NotificationBell from '../components/notifications/NotificationBell';
+import { brand, createAppTheme } from '../styles/theme';
+import DemoRoleList from '../components/demo/DemoRoleList';
 import {
-  atmosphereRootSx,
-  atmosphereGridSx,
-  atmosphereOrbPrimarySx,
-  atmosphereOrbSecondarySx,
-} from '../styles/atmosphere';
+  clearDemoSession,
+  enterDemoRole,
+  isDemoSession,
+  readDemoHostel,
+  readDemoPeople,
+  rememberDemoPack,
+} from '../utils/demoSession';
 
-const DRAWER_WIDTH = 220;
-const DRAWER_COLLAPSED = 64;
+const pageTheme = createAppTheme('light');
+import BrandLockup from '../components/common/BrandLockup';
+
+const DRAWER_COLLAPSED = 56;
+const LABEL_CHAR_PX = 7.6;
+const NAV_CHROME_PX = 12 + 20 + 8 + 14;
+const BRAND_SIZE = 40;
+
+const brandLockupWidth = (size) => {
+  const mark = Math.round((1054 / 734) * size);
+  const name = size >= 36 ? 128 : 112;
+  return mark + 10 + name;
+};
+
+const drawerWidthForLabels = (labels) => {
+  const longest = labels.reduce((max, label) => Math.max(max, String(label || '').length), 8);
+  const fromLabels = Math.ceil(NAV_CHROME_PX + longest * LABEL_CHAR_PX);
+  const fromBrand = Math.ceil(20 + brandLockupWidth(BRAND_SIZE));
+  return Math.min(220, Math.max(148, fromLabels, fromBrand));
+};
 
 const NAV_SECTIONS = [
   { id: 'home', label: 'Home' },
@@ -56,12 +83,12 @@ const NAV_SECTIONS = [
 
 const sectionForPath = (path) => {
   if (path.startsWith('/dashboard')) return 'home';
-  if (path.startsWith('/hostels') || path.startsWith('/rooms') || path.startsWith('/tenants') || path.startsWith('/super-admin')) return 'property';
+  if (path.startsWith('/hostels') || path.startsWith('/booking-requests') || path.startsWith('/listing-analytics') || path.startsWith('/rooms') || path.startsWith('/tenants') || path.startsWith('/super-admin')) return 'property';
   if (path.startsWith('/rent') || path.startsWith('/revenue') || path.startsWith('/expenses')) return 'finance';
   if (
     path.startsWith('/visitors') || path.startsWith('/complaints') || path.startsWith('/maintenance')
     || path.startsWith('/notices') || path.startsWith('/staff') || path.startsWith('/attendance')
-    || path.startsWith('/inventory')
+    || path.startsWith('/inventory') || path.startsWith('/gate')
   ) return 'ops';
   return 'admin';
 };
@@ -80,9 +107,14 @@ const ICON_MAP = {
   Groups: GroupsIcon,
   EventAvailable: EventAvailableIcon,
   Inventory: InventoryIcon,
+  SensorDoor: SensorDoorIcon,
   Assessment: AssessmentIcon,
   TrendingUp: TrendingUpIcon,
   Settings: SettingsIcon,
+  EventNote: EventNoteIcon,
+  Insights: InsightsIcon,
+  CardMembership: CardMembershipIcon,
+  SupportAgent: SupportAgentIcon,
 };
 
 const DashboardLayout = () => {
@@ -91,89 +123,166 @@ const DashboardLayout = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useDispatch();
-  const { user, logout } = useAuth();
+  const { user, logout, isSuperAdmin } = useAuth();
+  const { ready: entitlementsReady, flags: entitlementFlags } = useEntitlements();
   const { mode, toggleTheme } = useThemeHook();
-  const { sidebarOpen, sidebarCollapsed, unreadCount } = useSelector((state) => state.ui);
+  const { sidebarOpen, sidebarCollapsed } = useSelector((state) => state.ui);
   const [anchorEl, setAnchorEl] = useState(null);
-
-  const drawerWidth = sidebarCollapsed ? DRAWER_COLLAPSED : DRAWER_WIDTH;
+  const [quickEl, setQuickEl] = useState(null);
+  const [demoOn] = useState(() => isDemoSession());
+  const [demoPeople, setDemoPeople] = useState(() => readDemoPeople());
+  const [demoHostel, setDemoHostel] = useState(() => readDemoHostel());
+  const [switching, setSwitching] = useState('');
+  const [switchError, setSwitchError] = useState('');
 
   useEffect(() => {
     dispatch(setSidebarOpen(!isMobile));
   }, [isMobile, dispatch]);
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      try {
-        const { data } = await api.get('/settings/notifications', { params: { limit: 5 } });
-        const notifications = extractData(data) || data.data || [];
-        dispatch(setNotifications(Array.isArray(notifications) ? notifications : []));
-      } catch {
-        // Silently fail
-      }
+    if (!demoOn) return undefined;
+    let cancelled = false;
+    api.get('/public/demo')
+      .then(({ data }) => {
+        if (cancelled) return;
+        rememberDemoPack(extractData(data));
+        setDemoPeople(readDemoPeople());
+        setDemoHostel(readDemoHostel());
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [demoOn, user?.id]);
+
+  const switchDemoRole = async (person) => {
+    if (!person || person.role === user?.role) {
+      setAnchorEl(null);
+      return;
+    }
+    setSwitching(person.role);
+    setSwitchError('');
+    try {
+      await enterDemoRole(person.role, { dispatch, navigate });
+      setAnchorEl(null);
+    } catch (err) {
+      setSwitchError(err.response?.data?.message || 'Could not switch that desk');
+    } finally {
+      setSwitching('');
+    }
+  };
+
+  const navLabel = (item) => {
+    const labels = {
+      tenant: {
+        '/dashboard': 'My stay',
+        '/rent': 'Pay rent',
+        '/complaints': 'Requests',
+        '/visitors': 'Guests',
+        '/notices': 'Notices',
+      },
+      owner: {
+        '/dashboard': 'Today',
+        '/hostels': 'PGs',
+        '/tenants': 'Tenants',
+        '/complaints': 'Requests',
+        '/visitors': 'Guests',
+        '/booking-requests': 'Booking requests',
+      },
+      supervisor: {
+        '/dashboard': 'Today',
+        '/hostels': 'PGs',
+        '/tenants': 'Tenants',
+        '/complaints': 'Requests',
+        '/visitors': 'Guests',
+      },
+      staff: {
+        '/dashboard': 'Today',
+        '/complaints': 'Requests',
+      },
     };
-    if (user) fetchNotifications();
-  }, [user, dispatch]);
+    return labels[user?.role]?.[item.path] || item.label;
+  };
 
-  const navItems = NAV_ITEMS.filter((item) => item.roles.includes(user?.role));
-  const navSections = NAV_SECTIONS
-    .map((section) => ({
-      ...section,
-      items: navItems.filter((item) => sectionForPath(item.path) === section.id),
-    }))
-    .filter((section) => section.items.length > 0);
+  const navSections = useMemo(() => {
+    const navItems = NAV_ITEMS.filter((item) => {
+      if (!item.roles.includes(user?.role)) return false;
+      if (isSuperAdmin || !item.entitlement) return true;
+      if (!entitlementsReady) return false;
+      return Boolean(entitlementFlags[item.entitlement]);
+    }).map((item) => ({ ...item, label: navLabel(item) }));
+    return NAV_SECTIONS
+      .map((section) => ({
+        ...section,
+        items: navItems.filter((item) => sectionForPath(item.path) === section.id),
+      }))
+      .filter((section) => section.items.length > 0);
+  }, [user?.role, isSuperAdmin, entitlementsReady, entitlementFlags]);
 
-  const handleNavClick = (path) => {
-    navigate(path);
+  const expandedDrawerWidth = useMemo(
+    () => drawerWidthForLabels(navSections.flatMap((section) => [
+      section.label,
+      ...section.items.map((item) => item.label),
+    ])),
+    [navSections],
+  );
+  const quickItems = navSections.flatMap((section) => section.items);
+  const demoTitle = demoPeople.find((person) => person.role === user?.role)?.title;
+  const drawerWidth = sidebarCollapsed ? DRAWER_COLLAPSED : expandedDrawerWidth;
+
+  const closeMobileNav = () => {
     if (isMobile) dispatch(setSidebarOpen(false));
   };
 
+  const here = bareAppPath(location.pathname);
+  const onDemoUrl = location.pathname.startsWith('/demo/');
+  if (isDemoSession() && !onDemoUrl) {
+    return <Navigate to={`/demo${location.pathname}${location.search}`} replace />;
+  }
+  if (!isDemoSession() && onDemoUrl) {
+    return <Navigate to={`${here}${location.search}`} replace />;
+  }
+
   const drawerContent = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, color: '#fff' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, color: brand.ink }}>
       <Box
         sx={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
           px: sidebarCollapsed ? 0.75 : 1.25,
-          py: sidebarCollapsed ? 1 : 1.25,
-          minHeight: sidebarCollapsed ? 52 : 60,
+          py: 1.25,
+          minHeight: 56,
           width: '100%',
-          maxWidth: '100%',
           overflow: 'hidden',
           boxSizing: 'border-box',
         }}
       >
-        <Box
-          component="img"
-          src="/images/logo.png"
-          alt="Vita Stay"
-          sx={{
-            width: sidebarCollapsed ? 36 : '100%',
-            maxWidth: sidebarCollapsed ? 36 : '100%',
-            maxHeight: sidebarCollapsed ? 32 : 48,
-            height: 'auto',
-            objectFit: 'contain',
-            display: 'block',
-            borderRadius: 1.5,
-          }}
-        />
+        <BrandLockup size={BRAND_SIZE} showName={!sidebarCollapsed} nameColor={brand.ink} />
       </Box>
-      <Divider sx={{ borderColor: alpha('#fff', 0.12) }} />
-      <Box sx={{ flex: 1, px: 0.75, py: 0.75, overflowY: 'auto' }}>
+      {demoOn && !sidebarCollapsed && (
+        <Box sx={{ px: 1.5, pb: 1.25 }}>
+          <Typography sx={{ fontWeight: 750, fontSize: '0.92rem', lineHeight: 1.2, color: brand.ink }}>
+            {user?.first_name} {user?.last_name}
+          </Typography>
+          <Typography sx={{ fontSize: '0.75rem', color: brand.parrot, fontWeight: 700 }}>
+            {demoTitle || user?.role}
+          </Typography>
+        </Box>
+      )}
+      <Divider sx={{ borderColor: '#E6E8EF' }} />
+      <Box sx={{ flex: 1, px: 0.5, py: 0.75, overflowY: 'auto' }}>
         {navSections.map((section) => (
           <Box key={section.id} sx={{ mb: 0.25 }}>
             {!sidebarCollapsed && (
               <Typography
                 sx={{
-                  px: 1.25,
+                  px: 1,
                   pt: 1,
                   pb: 0.25,
                   fontSize: '0.62rem',
                   fontWeight: 700,
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
-                  color: alpha('#fff', 0.42),
+                  color: '#8B93A7',
                 }}
               >
                 {section.label}
@@ -181,25 +290,29 @@ const DashboardLayout = () => {
             )}
             {section.items.map((item) => {
               const Icon = ICON_MAP[item.icon] || DashboardIcon;
-              const isActive = location.pathname.startsWith(item.path);
+              const to = item.path === '/dashboard' ? getDashboardPath(user?.role) : withDemo(item.path);
+              const isActive = here === item.path || here.startsWith(`${item.path}/`);
               return (
                 <Tooltip key={item.path} title={sidebarCollapsed ? item.label : ''} placement="right">
                   <ListItemButton
-                    onClick={() => handleNavClick(item.path === '/dashboard' ? getDashboardPath(user?.role) : item.path)}
+                    component={NavLink}
+                    to={to}
+                    onClick={closeMobileNav}
                     selected={isActive}
+                    disableRipple
                     sx={{
-                      borderRadius: 1.5,
+                      borderRadius: 2,
                       mb: 0.25,
-                      minHeight: 34,
-                      py: 0.4,
+                      minHeight: 38,
+                      py: 0.5,
                       justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-                      px: sidebarCollapsed ? 0.75 : 1.25,
-                      color: alpha('#fff', 0.85),
-                      '&:hover': { bgcolor: alpha('#fff', 0.08) },
+                      px: sidebarCollapsed ? 0.5 : 1.25,
+                      color: '#3C4458',
+                      '&:hover': { bgcolor: '#EEF0F6' },
                       '&.Mui-selected': {
-                        bgcolor: alpha(brand.teal, 0.22),
-                        color: '#fff',
-                        '&:hover': { bgcolor: alpha(brand.teal, 0.3) },
+                        bgcolor: '#EEF0FF',
+                        color: '#2F2B8F',
+                        '&:hover': { bgcolor: '#E4E7FF', color: '#2F2B8F' },
                       },
                     }}
                   >
@@ -207,7 +320,7 @@ const DashboardLayout = () => {
                       sx={{
                         minWidth: sidebarCollapsed ? 0 : 28,
                         justifyContent: 'center',
-                        color: isActive ? brand.tealLight : alpha('#fff', 0.75),
+                        color: isActive ? '#5B56D6' : '#6B7288',
                       }}
                     >
                       <Icon sx={{ fontSize: 18 }} />
@@ -215,7 +328,13 @@ const DashboardLayout = () => {
                     {!sidebarCollapsed && (
                       <ListItemText
                         primary={item.label}
-                        primaryTypographyProps={{ fontSize: '0.8125rem', fontWeight: isActive ? 600 : 400, lineHeight: 1.2 }}
+                        sx={{ flex: '0 1 auto', m: 0 }}
+                        primaryTypographyProps={{
+                          fontSize: '0.8125rem',
+                          fontWeight: isActive ? 600 : 400,
+                          lineHeight: 1.2,
+                          noWrap: true,
+                        }}
                       />
                     )}
                   </ListItemButton>
@@ -229,77 +348,138 @@ const DashboardLayout = () => {
   );
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', ...atmosphereRootSx }}>
-      <Box sx={atmosphereGridSx} />
-      <Box sx={atmosphereOrbPrimarySx} />
-      <Box sx={atmosphereOrbSecondarySx} />
-
+    <Box data-surface="canvas" sx={{ display: 'flex', minHeight: '100dvh', position: 'relative', bgcolor: '#F4F6FA' }}>
       <AppBar
         position="fixed"
         color="inherit"
         sx={{
           width: { md: sidebarOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
           ml: { md: sidebarOpen ? `${drawerWidth}px` : 0 },
-          transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.standard }),
-          bgcolor: alpha(brand.navyDark, 0.82),
-          backdropFilter: 'blur(20px)',
-          borderBottom: `1px solid ${alpha(brand.teal, 0.2)}`,
-          color: '#fff',
+          transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.shorter }),
+          bgcolor: '#fff',
+          borderBottom: '1px solid #E6E8EF',
+          color: brand.ink,
           boxShadow: 'none',
+          pt: 'env(safe-area-inset-top)',
         }}
       >
         <Toolbar sx={{ gap: 1, minHeight: '52px !important', px: { xs: 1.5, sm: 2 } }}>
           {isMobile && (
-            <IconButton edge="start" onClick={() => dispatch(setSidebarOpen(!sidebarOpen))} sx={{ color: '#fff' }}>
+            <IconButton edge="start" onClick={() => dispatch(setSidebarOpen(!sidebarOpen))} sx={{ color: brand.ink }}>
               <MenuIcon />
             </IconButton>
           )}
-          <Box sx={{ width: '100%', maxWidth: 480, display: { xs: 'none', sm: 'block' } }}>
+          {demoOn && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+              <Box sx={{ px: 1.25, py: 0.45, borderRadius: 999, bgcolor: brand.cream, color: brand.navy, fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                Demo · sample locked
+              </Box>
+              {demoHostel?.name && (
+                <Box sx={{ display: { xs: 'none', lg: 'block' }, px: 1.25, py: 0.45, borderRadius: 999, border: '1px solid #E6E8EF', color: brand.ink, fontSize: '0.75rem', fontWeight: 700, whiteSpace: 'nowrap', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {demoHostel.name}
+                </Box>
+              )}
+            </Box>
+          )}
+          <Box sx={{ width: '100%', maxWidth: demoOn ? 320 : 480, display: { xs: 'none', md: 'block' } }}>
             <SearchBar placeholder="Search tenants, rooms, hostels..." globalSearch />
           </Box>
           <Box sx={{ flex: 1 }} />
+          {demoOn && (
+            <Button
+              onClick={(event) => setQuickEl(event.currentTarget)}
+              sx={{ display: { xs: 'none', sm: 'inline-flex' }, bgcolor: brand.parrot, color: brand.ink, borderRadius: '10px', px: 1.5, minHeight: 36, '&:hover': { bgcolor: brand.parrotHover } }}
+            >
+              Quick action
+            </Button>
+          )}
           <Tooltip title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>
-            <IconButton onClick={toggleTheme} sx={{ color: '#fff' }}>
+            <IconButton onClick={toggleTheme} sx={{ color: brand.ink }}>
               {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
             </IconButton>
           </Tooltip>
-          <Tooltip title="Notifications">
-            <IconButton onClick={() => navigate('/notifications')} sx={{ color: '#fff' }}>
-              <Badge badgeContent={unreadCount} color="error">
-                <NotificationsIcon />
-              </Badge>
-            </IconButton>
-          </Tooltip>
-          <IconButton onClick={(e) => setAnchorEl(e.currentTarget)}>
+          <NotificationBell iconColor={brand.ink} />
+          <IconButton
+            onClick={(e) => setAnchorEl(e.currentTarget)}
+            aria-label={demoOn ? 'Switch demo role' : 'Account'}
+            sx={{ borderRadius: '12px', gap: 1, px: demoOn ? 0.75 : 0.5, color: brand.ink }}
+          >
             <Avatar
               src={getMediaUrl(user?.avatar) || undefined}
-              sx={{ width: 36, height: 36, bgcolor: brand.teal, fontSize: '0.875rem' }}
+              sx={{ width: 36, height: 36, bgcolor: brand.parrot, color: brand.ink, fontSize: '0.875rem' }}
             >
               {getInitials(user?.first_name, user?.last_name)}
             </Avatar>
+            {demoOn && (
+              <Box sx={{ display: { xs: 'none', sm: 'block' }, textAlign: 'left' }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 750, lineHeight: 1.15, color: brand.ink }}>
+                  {user?.first_name} {user?.last_name}
+                </Typography>
+                <Typography sx={{ fontSize: '0.7rem', color: brand.parrot, fontWeight: 700, lineHeight: 1.2 }}>
+                  {demoTitle || user?.role}
+                </Typography>
+              </Box>
+            )}
           </IconButton>
+          <Menu
+            anchorEl={quickEl}
+            open={Boolean(quickEl)}
+            onClose={() => setQuickEl(null)}
+            transformOrigin={{ horizontal: 'right', vertical: 'top' }}
+            anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
+            PaperProps={{ sx: { minWidth: 220, borderRadius: 2, mt: 1, bgcolor: '#fff', color: brand.ink } }}
+          >
+            {quickItems.map((item) => (
+              <MenuItem
+                key={item.path}
+                onClick={() => { setQuickEl(null); navigate(item.path === '/dashboard' ? getDashboardPath(user?.role) : withDemo(item.path)); }}
+              >
+                {item.label}
+              </MenuItem>
+            ))}
+          </Menu>
           <Menu
             anchorEl={anchorEl}
             open={Boolean(anchorEl)}
             onClose={() => setAnchorEl(null)}
             transformOrigin={{ horizontal: 'right', vertical: 'top' }}
             anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
-            PaperProps={{ sx: { minWidth: 200, borderRadius: 2, mt: 1 } }}
+            PaperProps={{ sx: { minWidth: demoOn ? 300 : 200, borderRadius: 2, mt: 1, p: demoOn ? 0.5 : 0, bgcolor: '#fff', color: brand.ink } }}
           >
-            <Box sx={{ px: 2, py: 1.5 }}>
-              <Typography variant="subtitle2" fontWeight={600}>
-                {user?.first_name} {user?.last_name}
-              </Typography>
-              <Typography variant="caption" color="text.secondary" textTransform="capitalize">
-                {user?.role}
-              </Typography>
-            </Box>
-            <Divider />
-            <MenuItem component={RouterLink} to="/profile" onClick={() => setAnchorEl(null)}>
+            {demoOn ? (
+              <Box>
+                <Typography sx={{ px: 1.5, pt: 1, pb: 0.5, fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: brand.greenText }}>
+                  Switch demo role
+                </Typography>
+                <DemoRoleList
+                  people={demoPeople}
+                  currentRole={user?.role}
+                  busy={switching}
+                  onPick={switchDemoRole}
+                />
+                {switchError && (
+                  <Typography role="alert" sx={{ px: 1.5, py: 0.5, color: '#9B1C1C', fontSize: '0.8rem', fontWeight: 700 }}>
+                    {switchError}
+                  </Typography>
+                )}
+                <Divider sx={{ my: 0.5 }} />
+              </Box>
+            ) : (
+              <Box sx={{ px: 2, py: 1.5 }}>
+                <Typography variant="subtitle2" fontWeight={600}>
+                  {user?.first_name} {user?.last_name}
+                </Typography>
+                <Typography variant="caption" sx={{ display: 'block', color: 'rgba(11, 29, 58, 0.62)', userSelect: 'none' }}>
+                  {ROLE_LABELS[user?.role] || user?.role}
+                </Typography>
+              </Box>
+            )}
+            {!demoOn && <Divider />}
+            <MenuItem component={RouterLink} to={withDemo('/profile')} onClick={() => setAnchorEl(null)}>
               <ListItemIcon><PersonIcon fontSize="small" /></ListItemIcon>
               Profile
             </MenuItem>
-            <MenuItem onClick={() => { setAnchorEl(null); logout(); }}>
+            <MenuItem onClick={() => { setAnchorEl(null); clearDemoSession(); logout(); }}>
               <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
               Logout
             </MenuItem>
@@ -317,12 +497,11 @@ const DashboardLayout = () => {
           '& .MuiDrawer-paper': {
             width: drawerWidth,
             boxSizing: 'border-box',
-            transition: theme.transitions.create('width'),
+            transition: theme.transitions.create('width', { duration: theme.transitions.duration.shorter }),
             overflowX: 'hidden',
-            bgcolor: alpha(brand.navyDark, 0.88),
-            backdropFilter: 'blur(24px)',
-            borderRight: `1px solid ${alpha(brand.teal, 0.2)}`,
-            color: '#fff',
+            bgcolor: '#F7F8FC',
+            borderRight: '1px solid #E6E8EF',
+            color: brand.ink,
             backgroundImage: 'none',
             display: 'flex',
             flexDirection: 'column',
@@ -331,10 +510,10 @@ const DashboardLayout = () => {
       >
         {drawerContent}
         {!isMobile && (
-          <Box sx={{ p: 1, borderTop: `1px solid ${alpha('#fff', 0.12)}` }}>
+          <Box sx={{ p: 1, borderTop: '1px solid #E6E8EF' }}>
             <IconButton
               onClick={() => dispatch(toggleSidebarCollapsed())}
-              sx={{ width: '100%', borderRadius: 2, color: alpha('#fff', 0.8) }}
+              sx={{ width: '100%', borderRadius: 2, color: brand.ink }}
             >
               <ChevronLeftIcon sx={{ transform: sidebarCollapsed ? 'rotate(180deg)' : 'none', transition: '0.2s' }} />
             </IconButton>
@@ -342,23 +521,28 @@ const DashboardLayout = () => {
         )}
       </Drawer>
 
+      <ThemeProvider theme={pageTheme}>
       <Box
         component="main"
         sx={{
           position: 'relative',
           zIndex: 1,
           flexGrow: 1,
+          minWidth: 0,
+          maxWidth: '100%',
           p: { xs: 1.5, sm: 2 },
           mt: '52px',
           width: { md: sidebarOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
-          transition: theme.transitions.create(['width', 'margin']),
-          bgcolor: 'transparent',
-          minHeight: '100vh',
+          transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.shorter }),
+          bgcolor: '#F4F6FA',
+          color: brand.ink,
+          minHeight: 'calc(100dvh - 52px)',
         }}
         className="page-container"
       >
         <Outlet />
       </Box>
+      </ThemeProvider>
     </Box>
   );
 };

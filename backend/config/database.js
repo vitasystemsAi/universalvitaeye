@@ -24,6 +24,11 @@ module.exports = {
     port: process.env.DB_PORT || 3306,
     dialect: 'mysql',
     logging: false,
+    define: {
+      timestamps: true,
+      underscored: true,
+      paranoid: true,
+    },
   },
   production: {
     username: process.env.DB_USER,

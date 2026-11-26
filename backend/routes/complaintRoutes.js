@@ -7,8 +7,8 @@ const upload = require('../middleware/upload');
 
 router.use(authenticate);
 
-router.get('/', authorize('owner', 'supervisor', 'tenant'), complaintController.getAll);
-router.get('/:id', authorize('owner', 'supervisor', 'tenant'), complaintController.getById);
+router.get('/', authorize('owner', 'supervisor', 'tenant', 'staff'), complaintController.getAll);
+router.get('/:id', authorize('owner', 'supervisor', 'tenant', 'staff'), complaintController.getById);
 router.post('/', authorize('owner', 'supervisor', 'tenant'), (req, res, next) => { req.uploadFolder = 'complaints'; next(); }, upload.array('images', 5), complaintController.create);
 router.put('/:id', authorize('owner', 'supervisor'), complaintController.update);
 router.post('/:id/assign', authorize('owner', 'supervisor'), complaintController.assign);

@@ -46,10 +46,23 @@ module.exports = (sequelize, DataTypes) => {
     move_in_date: DataTypes.DATEONLY,
     move_out_date: DataTypes.DATEONLY,
     deposit_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    deposit_balance: DataTypes.DECIMAL(10, 2),
     advance_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     monthly_rent: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     rent_due_day: { type: DataTypes.TINYINT.UNSIGNED, allowNull: true },
     next_rent_due_date: { type: DataTypes.DATEONLY, allowNull: true },
+    rent_mandate_id: DataTypes.STRING(64),
+    rent_mandate_status: {
+      type: DataTypes.ENUM('none', 'pending', 'active', 'paused', 'revoked', 'failed'),
+      allowNull: false,
+      defaultValue: 'none',
+    },
+    rent_mandate_max_amount: DataTypes.DECIMAL(10, 2),
+    rent_mandate_provider: DataTypes.STRING(32),
+    rent_mandate_consent_at: DataTypes.DATE,
+    rent_mandate_next_debit_at: DataTypes.DATEONLY,
+    rent_mandate_last_debit_at: DataTypes.DATE,
+    rent_mandate_fail_count: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
     status: { type: DataTypes.ENUM('active', 'inactive', 'moved_out', 'pending'), defaultValue: 'pending' },
   }, { tableName: 'tenants' });
 
@@ -62,7 +75,6 @@ module.exports = (sequelize, DataTypes) => {
     Tenant.hasMany(models.RentPayment, { foreignKey: 'tenant_id', as: 'rentPayments' });
     Tenant.hasMany(models.Visitor, { foreignKey: 'tenant_id', as: 'visitors' });
     Tenant.hasMany(models.Complaint, { foreignKey: 'tenant_id', as: 'complaints' });
-    Tenant.hasMany(models.LeaveRequest, { foreignKey: 'tenant_id', as: 'leaveRequests' });
     Tenant.hasMany(models.BedAssignment, { foreignKey: 'tenant_id', as: 'bedAssignments' });
   };
 

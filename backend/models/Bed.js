@@ -4,6 +4,7 @@ module.exports = (sequelize, DataTypes) => {
     room_id: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
     bed_number: { type: DataTypes.STRING(10), allowNull: false },
     status: { type: DataTypes.ENUM('vacant', 'occupied', 'reserved', 'maintenance'), defaultValue: 'vacant' },
+    hold_expires_at: DataTypes.DATE,
   }, { tableName: 'beds' });
 
   Bed.associate = (models) => {

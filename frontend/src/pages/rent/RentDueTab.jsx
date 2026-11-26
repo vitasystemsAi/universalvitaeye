@@ -348,7 +348,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate }
           <IconButton
             size="small"
             onClick={() => navigate(`/rent/collect/${invoiceId}`)}
-            sx={{ color: brand.teal, '&:hover': { bgcolor: alpha(brand.teal, 0.12) } }}
+            sx={{ color: brand.greenText, '&:hover': { bgcolor: alpha(brand.greenText, 0.12) } }}
           >
             <PaymentsIcon fontSize="small" />
           </IconButton>
@@ -373,11 +373,12 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate }
             onChange={(_, v) => { if (v) { setView(v); setPage(0); } }}
             sx={{
               '& .MuiToggleButton-root': {
-                color: alpha('#fff', 0.75),
-                borderColor: alpha('#fff', 0.35),
+                color: brand.navy,
+                borderColor: alpha(brand.navy, 0.2),
+                bgcolor: '#fff',
                 textTransform: 'none',
                 px: 1.5,
-                '&.Mui-selected': { color: brand.navyDark, bgcolor: '#fff', '&:hover': { bgcolor: alpha('#fff', 0.9) } },
+                '&.Mui-selected': { color: '#fff', bgcolor: brand.navy, '&:hover': { bgcolor: brand.navyMid } },
               },
             }}
           >

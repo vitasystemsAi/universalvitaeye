@@ -1,8 +1,7 @@
 const { Op, fn, col } = require('sequelize');
 const dayjs = require('dayjs');
 const { RentPayment, Tenant, Hostel, Room, User, FinanceTransaction, Expense } = require('../models');
-const { success } = require('../utils/response');
-const { enforceHostel } = require('../helpers/hostelAccess');
+const { success, error } = require('../utils/response');
 const { getPagination, getSort } = require('../utils/pagination');
 
 /**
@@ -16,6 +15,9 @@ exports.getRevenue = async (req, res, next) => {
       status: { [Op.in]: ['paid', 'partial'] },
     };
 
+    let hostelScope = null;
+
+    if (req.query.hostelId) where.hostel_id = Number(req.query.hostelId);
     if (req.query.monthYear) where.month_year = req.query.monthYear;
 
     if (req.query.date) {
@@ -26,8 +28,39 @@ exports.getRevenue = async (req, res, next) => {
       if (req.query.endDate) where.paid_date[Op.lte] = req.query.endDate;
     }
 
-    const scoped = await enforceHostel(req, res, where);
-    if (!scoped) return undefined;
+    if (req.user.role === 'owner') {
+      const owned = await Hostel.findAll({
+        where: { owner_id: req.user.id },
+        attributes: ['id'],
+      });
+      const hostelIds = owned.map((h) => h.id);
+      if (hostelIds.length === 0) {
+        return success(res, {
+          items: [],
+          pagination: { page, limit, total: 0, totalPages: 0 },
+          summary: {
+            totalIncome: 0,
+            totalExpenditure: 0,
+            netRevenue: 0,
+            totalRevenue: 0,
+            thisMonthRevenue: 0,
+            todayRevenue: 0,
+            paidInvoices: 0,
+            partialInvoices: 0,
+            bookingRefunds: 0,
+          },
+          monthly: [],
+          ledger: [],
+        });
+      }
+      if (req.query.hostelId && !hostelIds.includes(Number(req.query.hostelId))) {
+        return error(res, 'Forbidden', 403);
+      }
+      if (!req.query.hostelId) where.hostel_id = { [Op.in]: hostelIds };
+      hostelScope = req.query.hostelId ? Number(req.query.hostelId) : { [Op.in]: hostelIds };
+    } else if (req.query.hostelId) {
+      hostelScope = Number(req.query.hostelId);
+    }
 
     const { count, rows } = await RentPayment.findAndCountAll({
       where,
@@ -63,7 +96,8 @@ exports.getRevenue = async (req, res, next) => {
     const partialInvoices = await RentPayment.count({ where: { ...where, status: 'partial' } });
 
     // Expenses / expenditure for same hostel + date scope
-    const expenseWhere = { hostel_id: where.hostel_id };
+    const expenseWhere = {};
+    if (hostelScope) expenseWhere.hostel_id = hostelScope;
     if (req.query.date) {
       expenseWhere.expense_date = req.query.date;
     } else if (req.query.startDate || req.query.endDate) {
@@ -83,6 +117,28 @@ exports.getRevenue = async (req, res, next) => {
     } catch {
       totalExpenditure = 0;
     }
+
+    let bookingRefunds = 0;
+    try {
+      const refundWhere = { type: 'expense', category: 'booking_refund' };
+      if (hostelScope) refundWhere.hostel_id = hostelScope;
+      if (req.query.date) {
+        refundWhere.transaction_date = req.query.date;
+      } else if (req.query.startDate || req.query.endDate) {
+        refundWhere.transaction_date = {};
+        if (req.query.startDate) refundWhere.transaction_date[Op.gte] = req.query.startDate;
+        if (req.query.endDate) refundWhere.transaction_date[Op.lte] = req.query.endDate;
+      }
+      const [refundRow] = await FinanceTransaction.findAll({
+        where: refundWhere,
+        attributes: [[fn('COALESCE', fn('SUM', col('amount')), 0), 'total']],
+        raw: true,
+      });
+      bookingRefunds = parseFloat(refundRow?.total || 0);
+    } catch {
+      bookingRefunds = 0;
+    }
+    totalExpenditure += bookingRefunds;
 
     const netRevenue = totalIncome - totalExpenditure;
 
@@ -134,6 +190,7 @@ exports.getRevenue = async (req, res, next) => {
         todayRevenue,
         paidInvoices,
         partialInvoices,
+        bookingRefunds,
       },
       monthly: monthly.map((m) => ({
         month: m.month_year,

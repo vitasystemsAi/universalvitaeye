@@ -1,89 +1,42 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Grid, Card, CardContent, Typography, Box, Button, ToggleButton, ToggleButtonGroup,
-  alpha, useTheme,
+  Card, Typography, Box, Button, LinearProgress, alpha, useTheme,
 } from '@mui/material';
-import BusinessIcon from '@mui/icons-material/Business';
-import MeetingRoomIcon from '@mui/icons-material/MeetingRoom';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import ReportProblemIcon from '@mui/icons-material/ReportProblem';
 import BuildIcon from '@mui/icons-material/Build';
 import BadgeIcon from '@mui/icons-material/Badge';
 import HotelIcon from '@mui/icons-material/Hotel';
-import PersonAddIcon from '@mui/icons-material/PersonAdd';
-import CampaignIcon from '@mui/icons-material/Campaign';
-import AssessmentIcon from '@mui/icons-material/Assessment';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import PageHeader from '../../components/common/PageHeader';
+import MeetingRoomIcon from '@mui/icons-material/MeetingRoom';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import EventAvailableIcon from '@mui/icons-material/EventAvailable';
+import LogoutIcon from '@mui/icons-material/Logout';
+import LoginIcon from '@mui/icons-material/Login';
+import dayjs from 'dayjs';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import LineChart from '../../components/charts/LineChart';
+import PeriodToolbar from '../../components/common/PeriodToolbar';
+import KpiCard from '../../components/common/KpiCard';
+import StatusChip from '../../components/common/StatusChip';
 import BarChart from '../../components/charts/BarChart';
-import DoughnutChart from '../../components/charts/DoughnutChart';
+import FitChartBox from '../../components/charts/FitChartBox';
+import OccupancyRing from '../../components/charts/OccupancyRing';
+import ChartEmptyState from '../../components/charts/ChartEmptyState';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { useSnackbar } from 'notistack';
-import { atmosphereOutlinedBtnSx } from '../../styles/atmosphere';
+import { brand } from '../../styles/theme';
+import usePeriod from '../../hooks/usePeriod';
+import {
+  fillMonthSeries,
+  formatChartMonth,
+  formatMonthLabel,
+  monthsEndingAt,
+  sumSeries,
+} from '../../utils/periodRange';
 
-const RANGES = [
-  { value: 3, label: '3M' },
-  { value: 6, label: '6M' },
-  { value: 12, label: '12M' },
-];
-
-const Metric = ({ title, value, hint, icon: Icon, color, to }) => {
-  const theme = useTheme();
-  const tone = theme.palette[color]?.main || theme.palette.primary.main;
-
-  return (
-    <Box
-      component={RouterLink}
-      to={to}
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 1,
-        minWidth: 0,
-        px: 1.25,
-        py: 1,
-        textDecoration: 'none',
-        color: 'inherit',
-        borderRadius: 1.5,
-        '&:hover': { bgcolor: alpha(tone, 0.08) },
-      }}
-    >
-      <Box
-        sx={{
-          width: 30,
-          height: 30,
-          borderRadius: 1,
-          flexShrink: 0,
-          display: 'grid',
-          placeItems: 'center',
-          bgcolor: alpha(tone, 0.14),
-          color: tone,
-        }}
-      >
-        <Icon sx={{ fontSize: 16 }} />
-      </Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', lineHeight: 1.2 }}>
-          {title}
-        </Typography>
-        <Typography fontWeight={700} noWrap sx={{ fontSize: '0.95rem', lineHeight: 1.25 }}>
-          {value}
-        </Typography>
-        {hint && (
-          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: '0.68rem', lineHeight: 1.2 }}>
-            {hint}
-          </Typography>
-        )}
-      </Box>
-    </Box>
-  );
-};
-
-const AttentionRow = ({ icon: Icon, label, value, to, tone }) => (
+const AttentionRow = ({ icon: Icon, label, value, to, tone, alert }) => (
   <Box
     component={RouterLink}
     to={to}
@@ -91,22 +44,63 @@ const AttentionRow = ({ icon: Icon, label, value, to, tone }) => (
       display: 'flex',
       alignItems: 'center',
       gap: 1,
-      px: 1,
-      py: 0.75,
+      px: 1.1,
+      py: 0.85,
       borderRadius: 1.5,
       textDecoration: 'none',
       color: 'inherit',
-      '&:hover': { bgcolor: alpha(tone, 0.08) },
+      bgcolor: alert ? alpha(tone, 0.08) : 'transparent',
+      '&:hover': { bgcolor: alpha(tone, 0.12) },
     }}
   >
-    <Icon sx={{ fontSize: 18, color: tone }} />
-    <Typography variant="body2" sx={{ flex: 1 }} noWrap>
+    <Box
+      sx={{
+        width: 28,
+        height: 28,
+        borderRadius: 1,
+        display: 'grid',
+        placeItems: 'center',
+        bgcolor: alpha(tone, 0.14),
+        color: tone,
+        flexShrink: 0,
+      }}
+    >
+      <Icon sx={{ fontSize: 16 }} />
+    </Box>
+    <Typography variant="body2" sx={{ flex: 1, fontWeight: 600 }} noWrap>
       {label}
     </Typography>
-    <Typography variant="body2" fontWeight={700}>
+    <Typography variant="body2" fontWeight={800} sx={{ color: alert ? tone : 'text.primary' }}>
       {value}
     </Typography>
     <ChevronRightIcon sx={{ fontSize: 16, color: 'text.disabled' }} />
+  </Box>
+);
+
+const TodayStat = ({ icon: Icon, label, value, to, tone }) => (
+  <Box
+    component={to ? RouterLink : 'div'}
+    to={to}
+    sx={{
+      flex: 1,
+      minWidth: 0,
+      textDecoration: 'none',
+      color: 'inherit',
+      px: 1,
+      py: 0.75,
+      borderRadius: 1.5,
+      '&:hover': to ? { bgcolor: alpha(tone, 0.08) } : undefined,
+    }}
+  >
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, mb: 0.35 }}>
+      <Icon sx={{ fontSize: 15, color: tone }} />
+      <Typography variant="caption" color="text.secondary" fontWeight={700} noWrap>
+        {label}
+      </Typography>
+    </Box>
+    <Typography fontWeight={800} sx={{ fontSize: '1.2rem', lineHeight: 1.1 }}>
+      {value}
+    </Typography>
   </Box>
 );
 
@@ -115,7 +109,7 @@ const OwnerDashboard = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [range, setRange] = useState(6);
+  const { period, setPeriod, monthKeys } = usePeriod();
 
   useEffect(() => {
     const fetchDashboard = async () => {
@@ -133,159 +127,429 @@ const OwnerDashboard = () => {
 
   const stats = data?.stats || {};
   const charts = data?.charts || {};
+  const dues = data?.dues || [];
   const occupancy = charts.occupancyRate?.[0] || { occupied: 0, vacant: 0 };
 
-  const incomeSeries = useMemo(() => {
-    const items = charts.monthlyIncome || [];
-    return items.slice(-range);
-  }, [charts.monthlyIncome, range]);
+  const chartMonthKeys = useMemo(() => {
+    if (period.kind === 'range') return monthKeys;
+    return monthsEndingAt(period.month, 6);
+  }, [period, monthKeys]);
 
-  const incomeLabels = incomeSeries.map((item) => item.month_year);
-  const incomeValues = incomeSeries.map((item) => parseFloat(item.total || 0));
+  const billedLookup = useMemo(() => {
+    const map = new Map();
+    (charts.monthlyBilled || []).forEach((row) => {
+      map.set(row.month_year, {
+        billed: Number(row.billed || 0),
+        collected: Number(row.collected || 0),
+      });
+    });
+    (charts.monthlyIncome || []).forEach((row) => {
+      const prev = map.get(row.month_year) || { billed: 0, collected: 0 };
+      if (!prev.collected) prev.collected = Number(row.total || 0);
+      map.set(row.month_year, prev);
+    });
+    return map;
+  }, [charts.monthlyBilled, charts.monthlyIncome]);
 
-  const expenseLabels = (charts.expenses || []).map((item) =>
-    item.category?.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  const collectionSeries = useMemo(
+    () => chartMonthKeys.map((month) => {
+      const hit = billedLookup.get(month) || { billed: 0, collected: 0 };
+      return { month_year: month, billed: hit.billed, collected: hit.collected };
+    }),
+    [chartMonthKeys, billedLookup]
   );
-  const expenseValues = (charts.expenses || []).map((item) => parseFloat(item.total || 0));
+
+  const periodBilled = useMemo(
+    () => monthKeys.reduce((sum, month) => sum + Number(billedLookup.get(month)?.billed || 0), 0),
+    [monthKeys, billedLookup]
+  );
+  const periodCollected = useMemo(
+    () => monthKeys.reduce((sum, month) => sum + Number(billedLookup.get(month)?.collected || 0), 0),
+    [monthKeys, billedLookup]
+  );
+  const periodExpenseTotal = useMemo(
+    () => sumSeries(fillMonthSeries(charts.monthlyExpenses, monthKeys)),
+    [charts.monthlyExpenses, monthKeys]
+  );
+
+  const collectionRate = periodBilled > 0 ? Math.round((periodCollected / periodBilled) * 100) : 0;
+  const lastMonthKey = dayjs().subtract(1, 'month').format('YYYY-MM');
+  const lastMonthCollected = Number(billedLookup.get(lastMonthKey)?.collected || 0);
+  const collectedDelta = period.kind === 'month' && period.month === dayjs().format('YYYY-MM')
+    ? periodCollected - lastMonthCollected
+    : null;
+
+  const selectedIndex = period.kind === 'month'
+    ? chartMonthKeys.indexOf(period.month)
+    : -1;
+  const hasCollectionHistory = collectionSeries.some((row) => row.billed || row.collected);
+  const outstanding = Number(stats.outstanding || stats.pendingRent || 0);
+  const overdueAmount = Number(stats.overdueAmount || 0);
+  const openJobs = Number(stats.complaints || 0) + Number(stats.maintenance || 0);
+  const periodCaption = period.kind === 'month'
+    ? formatMonthLabel(period.month)
+    : `Last ${period.months} months`;
 
   if (loading) return <LoadingSkeleton variant="dashboard" />;
 
-  const metrics = [
-    { title: 'Hostels', value: stats.totalHostels || 0, icon: BusinessIcon, color: 'primary', to: '/hostels' },
-    { title: 'Occupied', value: stats.occupiedRooms || 0, hint: `${stats.occupancyRate || 0}% full`, icon: MeetingRoomIcon, color: 'success', to: '/rooms' },
-    { title: 'Vacant', value: stats.vacantRooms || 0, icon: HotelIcon, color: 'info', to: '/rooms' },
-    { title: 'Income', value: formatCurrency(stats.monthlyIncome), icon: PaymentsIcon, color: 'primary', to: '/revenue' },
-    { title: 'Pending', value: formatCurrency(stats.pendingRent), icon: PaymentsIcon, color: 'warning', to: '/rent' },
-    { title: 'Complaints', value: stats.complaints || 0, icon: ReportProblemIcon, color: 'error', to: '/complaints' },
-    { title: 'Maintenance', value: stats.maintenance || 0, icon: BuildIcon, color: 'warning', to: '/maintenance' },
-    { title: 'Visitors', value: stats.visitorsToday || 0, hint: 'today', icon: BadgeIcon, color: 'secondary', to: '/visitors' },
-  ];
+  const selectMonthAt = (index) => {
+    const month = chartMonthKeys[index];
+    if (month) setPeriod({ kind: 'month', month });
+  };
 
   return (
-    <Box>
-      <PageHeader
-        dense
-        title="Owner Dashboard"
-        subtitle="Portfolio, collections, and what needs attention"
+    <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', sm: 'row' },
+          alignItems: { sm: 'center' },
+          justifyContent: 'space-between',
+          gap: 2,
+          p: { xs: 2.5, sm: 3 },
+          borderRadius: '16px',
+          color: '#fff',
+          background: 'linear-gradient(90deg, #2563EB 0%, #4F46E5 55%, #7C3AED 100%)',
+          boxShadow: '0 10px 24px rgba(37, 99, 235, 0.22)',
+        }}
       >
-        <Button size="small" variant="contained" startIcon={<PaymentsIcon />} component={RouterLink} to="/rent/collect">
-          Collect rent
-        </Button>
-        <Button size="small" variant="outlined" startIcon={<PersonAddIcon />} component={RouterLink} to="/tenants/new" sx={atmosphereOutlinedBtnSx}>
-          Tenant
-        </Button>
-        <Button size="small" variant="outlined" startIcon={<CampaignIcon />} component={RouterLink} to="/notices" sx={atmosphereOutlinedBtnSx}>
-          Notice
-        </Button>
-        <Button size="small" variant="outlined" startIcon={<AssessmentIcon />} component={RouterLink} to="/reports" sx={atmosphereOutlinedBtnSx}>
-          Reports
-        </Button>
-      </PageHeader>
-
-      <Card sx={{ mb: 1.5 }}>
-        <Box
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontWeight: 800, fontSize: { xs: '1.25rem', sm: '1.45rem' }, letterSpacing: '-0.03em', lineHeight: 1.15 }}>
+            PG operations overview
+          </Typography>
+          <Typography sx={{ mt: 0.75, maxWidth: 560, fontSize: '0.875rem', lineHeight: 1.45, color: 'rgba(255,255,255,0.88)' }}>
+            Beds filled, rent still due, and the requests waiting on this PG.
+          </Typography>
+        </Box>
+        <Button
+          component={RouterLink}
+          to="/rent/collect"
+          startIcon={<PaymentsIcon />}
           sx={{
-            display: 'grid',
-            gridTemplateColumns: {
-              xs: 'repeat(2, minmax(0, 1fr))',
-              sm: 'repeat(4, minmax(0, 1fr))',
-              lg: 'repeat(8, minmax(0, 1fr))',
-            },
+            flexShrink: 0,
+            bgcolor: '#fff',
+            color: '#1D4ED8',
+            fontWeight: 800,
+            borderRadius: '12px',
+            px: 2,
+            minHeight: 40,
+            boxShadow: '0 4px 12px rgba(15, 23, 42, 0.12)',
+            '&:hover': { bgcolor: '#EFF6FF' },
           }}
         >
-          {metrics.map((metric) => (
-            <Metric key={metric.title} {...metric} />
-          ))}
-        </Box>
-      </Card>
+          Collect rent
+        </Button>
+      </Box>
 
-      <Grid container spacing={1.5}>
-        <Grid item xs={12} lg={8}>
-          <Card>
-            <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.5 } }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-                <Typography variant="subtitle1" fontWeight={700}>
-                  Rent collection
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: {
+            xs: 'repeat(2, minmax(0, 1fr))',
+            md: 'repeat(3, minmax(0, 1fr))',
+            lg: 'repeat(6, minmax(0, 1fr))',
+          },
+          gap: 1.5,
+        }}
+      >
+        <KpiCard
+          label="Occupancy"
+          value={`${stats.occupancyRate || 0}%`}
+          hint={`${stats.occupiedRooms || 0} of ${(stats.occupiedRooms || 0) + (stats.vacantRooms || 0)} rooms filled`}
+          icon={MeetingRoomIcon}
+          color="success"
+          to="/rooms"
+          meter={stats.occupancyRate || 0}
+        />
+        <KpiCard
+          label="Collected"
+          value={formatCurrency(periodCollected)}
+          hint={collectedDelta == null
+            ? periodCaption
+            : `${collectedDelta >= 0 ? '+' : ''}${formatCurrency(collectedDelta)} vs last month`}
+          icon={PaymentsIcon}
+          color="success"
+          to="/revenue"
+          meter={periodBilled > 0 ? collectionRate : undefined}
+        />
+        <KpiCard
+          label="Still due"
+          value={formatCurrency(outstanding)}
+          hint={`${(stats.pendingCount || 0) + (stats.partialCount || 0) + (stats.overdueCount || 0)} open invoices`}
+          icon={PaymentsIcon}
+          color="warning"
+          to="/rent"
+        />
+        <KpiCard
+          label="Overdue"
+          value={formatCurrency(overdueAmount)}
+          hint={`${stats.overdueCount || 0} tenant${stats.overdueCount === 1 ? '' : 's'} past due`}
+          icon={WarningAmberIcon}
+          color="error"
+          to="/rent"
+        />
+        <KpiCard
+          label="Vacant rooms"
+          value={stats.vacantRooms || 0}
+          hint={stats.vacancyLoss ? `${formatCurrency(stats.vacancyLoss)} idle / month` : `${stats.activeTenants || 0} active tenants`}
+          icon={HotelIcon}
+          color="info"
+          to="/rooms"
+        />
+        <KpiCard
+          label="Open jobs"
+          value={openJobs}
+          hint={`${stats.complaints || 0} complaints · ${stats.maintenance || 0} maintenance`}
+          icon={BuildIcon}
+          color="warning"
+          to="/complaints"
+        />
+      </Box>
+
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.55fr) minmax(280px, 1fr)' },
+          gap: 1.5,
+          alignItems: 'stretch',
+        }}
+      >
+        <Card sx={{ p: 2, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap', mb: 1.5 }}>
+            <Box>
+              <Typography fontWeight={800} sx={{ fontSize: '1.05rem', letterSpacing: '-0.02em' }}>
+                Rent collection
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {periodCaption} · billed vs received
+              </Typography>
+            </Box>
+            <PeriodToolbar value={period} onChange={setPeriod} />
+          </Box>
+
+          {periodBilled > 0 ? (
+            <>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 0.75 }}>
+                <Typography fontWeight={800} sx={{ fontSize: '1.15rem' }}>
+                  {formatCurrency(periodCollected)}
+                  <Typography component="span" color="text.secondary" fontWeight={600} sx={{ fontSize: '0.85rem' }}>
+                    {` of ${formatCurrency(periodBilled)}`}
+                  </Typography>
                 </Typography>
-                <ToggleButtonGroup
-                  exclusive
-                  size="small"
-                  value={range}
-                  onChange={(_, value) => value && setRange(value)}
-                  sx={{
-                    '& .MuiToggleButton-root': {
-                      py: 0.15,
-                      px: 1,
-                      fontSize: '0.7rem',
-                      lineHeight: 1.6,
+                <Typography fontWeight={800} sx={{ color: collectionRate >= 80 ? 'success.main' : 'warning.main' }}>
+                  {collectionRate}%
+                </Typography>
+              </Box>
+              <LinearProgress
+                variant="determinate"
+                value={collectionRate}
+                sx={{
+                  height: 10,
+                  borderRadius: 99,
+                  bgcolor: alpha(brand.navy, 0.08),
+                  '& .MuiLinearProgress-bar': { bgcolor: brand.teal, borderRadius: 99 },
+                }}
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: 'block' }}>
+                {formatCurrency(Math.max(0, periodBilled - periodCollected))} still open this period
+                {periodExpenseTotal > 0 ? ` · expenses ${formatCurrency(periodExpenseTotal)}` : ''}
+              </Typography>
+            </>
+          ) : (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              No invoices in {periodCaption}
+              {outstanding > 0 ? ` — ${formatCurrency(outstanding)} is still due from earlier months.` : '.'}
+            </Typography>
+          )}
+
+          <Box sx={{ mt: 2, flex: 1, minWidth: 0 }}>
+            {hasCollectionHistory ? (
+              <FitChartBox min={170} max={220} vh={20}>
+                <BarChart
+                  legend
+                  labels={collectionSeries.map((row) => formatChartMonth(row.month_year, chartMonthKeys))}
+                  onLabelClick={(_, index) => selectMonthAt(index)}
+                  datasets={[
+                    {
+                      label: 'Billed',
+                      data: collectionSeries.map((row) => row.billed),
+                      backgroundColor: collectionSeries.map((_, index) => (
+                        theme.palette.mode === 'dark'
+                          ? alpha(brand.cream, index === selectedIndex ? 0.72 : 0.38)
+                          : alpha(brand.navy, index === selectedIndex ? 0.55 : 0.28)
+                      )),
                     },
+                    {
+                      label: 'Collected',
+                      data: collectionSeries.map((row) => row.collected),
+                      backgroundColor: collectionSeries.map((_, index) => (
+                        index === selectedIndex ? brand.parrotHover : brand.parrot
+                      )),
+                    },
+                  ]}
+                />
+              </FitChartBox>
+            ) : (
+              <ChartEmptyState
+                height={150}
+                title="No rent invoices yet"
+                hint="Generate or collect rent to see billed vs received by month."
+                actionTo="/rent/collect"
+                actionLabel="Collect rent"
+              />
+            )}
+          </Box>
+        </Card>
+
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
+          <Card sx={{ p: 2 }}>
+            <Typography fontWeight={800} sx={{ fontSize: '1.05rem', mb: 1.25, letterSpacing: '-0.02em' }}>
+              Occupancy
+            </Typography>
+            <OccupancyRing
+              occupied={occupancy.occupied || stats.occupiedRooms || 0}
+              vacant={occupancy.vacant || stats.vacantRooms || 0}
+              occupiedBeds={stats.occupiedBeds}
+              vacantBeds={stats.vacantBeds}
+              lossLabel={stats.vacancyLoss ? `${formatCurrency(stats.vacancyLoss)} idle this month` : null}
+              size={140}
+            />
+          </Card>
+          <Card sx={{ p: 1.5 }}>
+            <Typography fontWeight={800} sx={{ fontSize: '1.05rem', px: 0.5, mb: 0.5, letterSpacing: '-0.02em' }}>
+              Today
+            </Typography>
+            <Box sx={{ display: 'flex' }}>
+              <TodayStat icon={LoginIcon} label="Move-ins" value={stats.checkInsToday || 0} to="/tenants" tone={theme.palette.success.main} />
+              <TodayStat icon={LogoutIcon} label="Move-outs" value={stats.checkOutsToday || 0} to="/tenants" tone={theme.palette.warning.main} />
+              <TodayStat icon={BadgeIcon} label="Visitors" value={stats.visitorsToday || 0} to="/visitors" tone={theme.palette.info.main} />
+            </Box>
+          </Card>
+        </Box>
+      </Box>
+
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.55fr) minmax(280px, 1fr)' },
+          gap: 1.5,
+          alignItems: 'stretch',
+        }}
+      >
+        <Card sx={{ p: 2, minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+            <Box>
+              <Typography fontWeight={800} sx={{ fontSize: '1.05rem', letterSpacing: '-0.02em' }}>
+                Who still owes
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Highest outstanding invoices — collect these first
+              </Typography>
+            </Box>
+            <Button size="small" component={RouterLink} to="/rent" endIcon={<ChevronRightIcon />}>
+              All dues
+            </Button>
+          </Box>
+          {dues.length === 0 ? (
+            <ChartEmptyState
+              height={140}
+              title="No open dues"
+              hint="Every invoice is collected. Nice work."
+            />
+          ) : (
+            <Box>
+              {dues.map((row) => (
+                <Box
+                  key={row.id}
+                  component={RouterLink}
+                  to="/rent"
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 0.9fr) auto auto',
+                    gap: 1,
+                    alignItems: 'center',
+                    py: 1,
+                    px: 0.5,
+                    textDecoration: 'none',
+                    color: 'inherit',
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    '&:last-of-type': { borderBottom: 0 },
+                    '&:hover': { bgcolor: alpha(brand.navy, 0.04) },
                   }}
                 >
-                  {RANGES.map((item) => (
-                    <ToggleButton key={item.value} value={item.value}>
-                      {item.label}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              </Box>
-              <LineChart
-                labels={incomeLabels.length ? incomeLabels : ['No data']}
-                datasets={[{
-                  label: 'Income (₹)',
-                  data: incomeValues.length ? incomeValues : [0],
-                  borderColor: theme.palette.primary.main,
-                  backgroundColor: `${theme.palette.primary.main}33`,
-                }]}
-                height={210}
-              />
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} lg={4}>
-          <Card sx={{ height: '100%' }}>
-            <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.25 }, height: '100%', display: 'flex', flexDirection: 'column' }}>
-              <Typography variant="subtitle1" fontWeight={700}>
-                Needs attention
-              </Typography>
-              <Box sx={{ mt: 0.5 }}>
-                <AttentionRow icon={PaymentsIcon} label="Pending rent" value={formatCurrency(stats.pendingRent)} to="/rent" tone={theme.palette.warning.main} />
-                <AttentionRow icon={ReportProblemIcon} label="Open complaints" value={stats.complaints || 0} to="/complaints" tone={theme.palette.error.main} />
-                <AttentionRow icon={BuildIcon} label="Maintenance" value={stats.maintenance || 0} to="/maintenance" tone={theme.palette.warning.dark} />
-                <AttentionRow icon={BadgeIcon} label="Visitors today" value={stats.visitorsToday || 0} to="/visitors" tone={theme.palette.secondary.main} />
-              </Box>
-              <Box sx={{ mt: 'auto', pt: 1 }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                  Rooms · {stats.occupancyRate || 0}% occupied
-                </Typography>
-                <DoughnutChart
-                  compact
-                  labels={['Occupied', 'Vacant']}
-                  data={[occupancy.occupied || 0, occupancy.vacant || 0]}
-                  height={156}
-                />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12}>
-          <Card>
-            <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.5 } }}>
-              <Typography variant="subtitle1" fontWeight={700} gutterBottom>
-                Expenses by category
-              </Typography>
-              <BarChart
-                labels={expenseLabels.length ? expenseLabels : ['No data']}
-                datasets={[{
-                  label: 'Amount (₹)',
-                  data: expenseValues.length ? expenseValues : [0],
-                  backgroundColor: theme.palette.secondary.main,
-                }]}
-                height={180}
-              />
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography fontWeight={700} noWrap>{row.tenantName}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap>
+                      {row.hostelName} · {formatMonthLabel(row.month_year)}
+                    </Typography>
+                  </Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Due {row.due_date ? dayjs(row.due_date).format('DD MMM') : '—'}
+                  </Typography>
+                  <StatusChip status={row.status} />
+                  <Typography fontWeight={800} sx={{ color: row.status === 'overdue' ? 'error.main' : 'text.primary' }}>
+                    {formatCurrency(row.amount)}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Card>
+
+        <Card sx={{ p: 1.5, minWidth: 0 }}>
+          <Typography fontWeight={800} sx={{ fontSize: '1.05rem', px: 0.5, mb: 0.75, letterSpacing: '-0.02em' }}>
+            Act now
+          </Typography>
+          <AttentionRow
+            icon={PaymentsIcon}
+            label="Pending rent"
+            value={formatCurrency(outstanding)}
+            to="/rent"
+            tone={theme.palette.warning.main}
+            alert={outstanding > 0}
+          />
+          <AttentionRow
+            icon={WarningAmberIcon}
+            label="Overdue tenants"
+            value={stats.overdueCount || 0}
+            to="/rent"
+            tone={theme.palette.error.main}
+            alert={Number(stats.overdueCount) > 0}
+          />
+          <AttentionRow
+            icon={ReportProblemIcon}
+            label="Open complaints"
+            value={stats.complaints || 0}
+            to="/complaints"
+            tone={theme.palette.error.main}
+            alert={Number(stats.complaints) > 0}
+          />
+          <AttentionRow
+            icon={BuildIcon}
+            label="Maintenance"
+            value={stats.maintenance || 0}
+            to="/maintenance"
+            tone={theme.palette.warning.dark}
+            alert={Number(stats.maintenance) > 0}
+          />
+          <AttentionRow
+            icon={HotelIcon}
+            label="Vacant rooms"
+            value={stats.vacantRooms || 0}
+            to="/rooms"
+            tone={theme.palette.info.main}
+            alert={Number(stats.vacantRooms) > 0}
+          />
+          <AttentionRow
+            icon={EventAvailableIcon}
+            label="Active tenants"
+            value={stats.activeTenants || 0}
+            to="/tenants"
+            tone={brand.teal}
+          />
+        </Card>
+      </Box>
     </Box>
   );
 };

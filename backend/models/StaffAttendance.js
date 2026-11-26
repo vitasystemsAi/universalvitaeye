@@ -9,6 +9,10 @@ module.exports = (sequelize, DataTypes) => {
     late_minutes: { type: DataTypes.INTEGER, defaultValue: 0 },
     remarks: DataTypes.TEXT,
     marked_by: DataTypes.INTEGER.UNSIGNED,
+    photo_path: DataTypes.STRING(255),
+    latitude: DataTypes.DECIMAL(10, 7),
+    longitude: DataTypes.DECIMAL(11, 7),
+    geo_flag: { type: DataTypes.ENUM('ok', 'outside', 'unknown'), allowNull: true },
   }, { tableName: 'staff_attendance', createdAt: 'created_at', updatedAt: 'updated_at' });
 
   StaffAttendance.associate = (models) => {

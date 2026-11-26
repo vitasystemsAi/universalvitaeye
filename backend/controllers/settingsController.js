@@ -3,16 +3,13 @@ const { success, error } = require('../utils/response');
 const { passwordFields } = require('../helpers/password');
 const { getPagination } = require('../utils/pagination');
 const { paginated } = require('../utils/response');
-const { enforceHostel, assertHostelAccess } = require('../helpers/hostelAccess');
 
 exports.getSettings = async (req, res, next) => {
   try {
     const where = {};
     if (req.query.group) where.group = req.query.group;
-    if (req.query.hostelId) {
-      const scoped = await enforceHostel(req, res, where);
-      if (!scoped) return undefined;
-    } else where.hostel_id = null;
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    else where.hostel_id = null;
 
     const settings = await Setting.findAll({ where });
     const settingsMap = settings.reduce((acc, s) => {
@@ -20,6 +17,12 @@ exports.getSettings = async (req, res, next) => {
       acc[s.group][s.key] = s.value;
       return acc;
     }, {});
+    const { isConfigured: smsConfigured } = require('../services/smsService');
+    const config = require('../config');
+    settingsMap.delivery = {
+      smtp_configured: Boolean(config.smtp.host),
+      sms_available: smsConfigured(),
+    };
     return success(res, settingsMap);
   } catch (err) {
     next(err);
@@ -29,10 +32,6 @@ exports.getSettings = async (req, res, next) => {
 exports.updateSettings = async (req, res, next) => {
   try {
     const { group, settings, hostelId } = req.body;
-    if (hostelId) {
-      const access = await assertHostelAccess(req.user, hostelId);
-      if (!access.ok) return error(res, access.message, access.status);
-    }
     for (const [key, value] of Object.entries(settings)) {
       await Setting.upsert({
         hostel_id: hostelId || null,
@@ -90,6 +89,19 @@ exports.markAllRead = async (req, res, next) => {
   }
 };
 
+exports.sendTestReminder = async (req, res, next) => {
+  try {
+    const { sendTestRentReminder } = require('../services/notifyService');
+    const result = await sendTestRentReminder(req.user);
+    const message = result.smtp_configured
+      ? `Test rent reminder queued to ${result.to}`
+      : `Queued a test to ${result.to}, but SMTP is not configured so it will not leave the server`;
+    return success(res, result, message);
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.createSupervisor = async (req, res, next) => {
   try {
     const { email, password, first_name, last_name, phone, hostelIds } = req.body;
@@ -113,7 +125,6 @@ exports.createSupervisor = async (req, res, next) => {
 
     const safe = user.toJSON();
     delete safe.password;
-    delete safe.password_plain;
     return success(res, safe, 'Supervisor created', 201);
   } catch (err) {
     next(err);
@@ -127,7 +138,6 @@ exports.lockUser = async (req, res, next) => {
     await user.update({ is_locked: req.body.is_locked });
     const safe = user.toJSON();
     delete safe.password;
-    delete safe.password_plain;
     return success(res, safe, user.is_locked ? 'Account locked' : 'Account unlocked');
   } catch (err) {
     next(err);

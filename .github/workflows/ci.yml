@@ -15,7 +15,7 @@ jobs:
       mysql:
         image: mysql:8.0
         env:
-          MYSQL_ROOT_PASSWORD: rootpassword
+          MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: nivas_hostel_test
           MYSQL_USER: nivas_user
           MYSQL_PASSWORD: nivas_pass
@@ -39,25 +39,25 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: npm install
-
-      - name: Apply database schema
-        run: |
-          sed 's/nivas_hostel/nivas_hostel_test/g' database/schema.sql | \
-            mysql -h 127.0.0.1 -u root -prootpassword
+        run: npm ci
 
       - name: Run tests
         env:
           NODE_ENV: test
           DB_HOST: 127.0.0.1
           DB_PORT: 3306
-          DB_NAME: nivas_hostel_test
           DB_USER: nivas_user
           DB_PASSWORD: nivas_pass
-          JWT_SECRET: test-jwt-secret-key-for-ci
-          JWT_REFRESH_SECRET: test-jwt-refresh-secret-key-for-ci
+          DB_NAME_TEST: nivas_hostel_test
+          MYSQL_ROOT_USER: root
+          MYSQL_ROOT_PASSWORD: root
+          JWT_SECRET: test-jwt-secret
+          JWT_REFRESH_SECRET: test-refresh-secret
+          BCRYPT_ROUNDS: '4'
           APP_URL: http://localhost:5173
         run: npm test
 

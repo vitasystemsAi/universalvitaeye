@@ -1,16 +1,93 @@
 const fs = require('fs');
 const path = require('path');
 const { Op } = require('sequelize');
-const { Hostel, User, Room, SupervisorHostel } = require('../models');
+const { Hostel, User, Room, SupervisorHostel, sequelize } = require('../models');
 const { success, created, paginated, error } = require('../utils/response');
 const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
 const { createAuditLog } = require('../helpers/audit');
 const { ensureHostelDatabase } = require('../services/ensureHostelDatabase');
-const { ensureEyeLinkCode } = require('../services/eyeLinkCode');
 const { getModelsForHostel } = require('../helpers/hostelContext');
+const { syncHostelJsonImagesSafe } = require('../services/legacyMedia');
+const { withEntitlements } = require('../services/ownerPlan');
 
 const LOGO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+const GENDER_POLICIES = new Set(['male', 'female', 'unisex']);
+
+const wantsDemoRows = (req) => req.get('x-vita-demo') === '1';
+
+const withoutDemoHostels = (where) => {
+  const clauses = [
+    { [Op.or]: [{ code: null }, { code: { [Op.notLike]: 'VSDEM%' } }] },
+    { [Op.or]: [{ code: null }, { code: { [Op.ne]: 'NPH001' } }] },
+    { [Op.or]: [{ name: null }, { name: { [Op.notLike]: '%Vita Stay Premium Hostel%' } }] },
+  ];
+  where[Op.and] = [...(where[Op.and] || []), ...clauses];
+  return where;
+};
+
+const PLAN_PAYLOAD_KEYS = [
+  'plan', 'plan_period', 'plan_status', 'plan_starts_at', 'plan_expires_at', 'plan_grace_ends_at',
+];
+
+const parseBoolFlag = (value) => {
+  if (value === true || value === 1 || value === '1' || value === 'true') return true;
+  if (value === false || value === 0 || value === '0' || value === 'false') return false;
+  return undefined;
+};
+
+const KYC_PAYLOAD_KEYS = [
+  'owner_kyc_status',
+  'owner_pan_cipher',
+  'owner_gstin_cipher',
+  'owner_upi_cipher',
+  'owner_kyc_reject_reason',
+  'owner_kyc_verified_at',
+  'owner_kyc_verified_by',
+  'owner_kyc_submitted_at',
+  'verified_at',
+  'verified_by',
+  'description_origin',
+  'description_draft',
+  'description_draft_source',
+  'description_draft_at',
+];
+
+const sanitizeListingFields = (payload, role) => {
+  delete payload.eye_link_code;
+  require('../services/listingPublish').stripListingFieldsFromHostelPayload(payload);
+  KYC_PAYLOAD_KEYS.forEach((key) => { delete payload[key]; });
+  PLAN_PAYLOAD_KEYS.forEach((key) => { delete payload[key]; });
+  require('../services/bookingModel').sanitizeHostelPayload(payload);
+  if (payload.gender_policy != null && payload.gender_policy !== '') {
+    const gender = String(payload.gender_policy).toLowerCase();
+    if (GENDER_POLICIES.has(gender)) payload.gender_policy = gender;
+    else delete payload.gender_policy;
+  }
+  if (typeof payload.area === 'string') {
+    payload.area = payload.area.trim().slice(0, 120) || null;
+  }
+  // DEC-05: only owner / Super Admin may change who uploads listing photos.
+  if (role === 'owner' || role === 'super_admin') {
+    if (payload.supervisor_media_upload !== undefined) {
+      const flag = parseBoolFlag(payload.supervisor_media_upload);
+      if (flag === undefined) delete payload.supervisor_media_upload;
+      else payload.supervisor_media_upload = flag;
+    }
+  } else {
+    delete payload.supervisor_media_upload;
+  }
+  if (payload.gstin !== undefined) {
+    payload.gstin = require('../services/rentGst').normalizeGstin(payload.gstin);
+  }
+  if (payload.gst_rate !== undefined && payload.gst_rate !== '') {
+    payload.gst_rate = require('../services/rentGst').normalizeRate(payload.gst_rate);
+  }
+};
+
+const touchListing = (hostelId) => {
+  require('../services/listingProjection').scheduleListingRefresh(hostelId);
+};
 
 const filesFor = (files, field) => {
   if (!files) return [];
@@ -51,6 +128,41 @@ const applyLogo = (req, payload, previousLogo) => {
   return null;
 };
 
+const readCoord = (payload, key, limit) => {
+  if (!Object.prototype.hasOwnProperty.call(payload, key)) return true;
+  const value = payload[key];
+  if (value === '' || value == null) {
+    payload[key] = null;
+    return true;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n) || Math.abs(n) > limit) return false;
+  payload[key] = Number(n.toFixed(6));
+  return true;
+};
+
+const coordsArePaired = (payload) => {
+  const hasLat = Object.prototype.hasOwnProperty.call(payload, 'latitude');
+  const hasLng = Object.prototype.hasOwnProperty.call(payload, 'longitude');
+  if (!hasLat && !hasLng) return true;
+  return (payload.latitude == null) === (payload.longitude == null);
+};
+
+exports.locate = async (req, res, next) => {
+  try {
+    const query = [req.query.address, req.query.area, req.query.city, req.query.state, 'India']
+      .map((part) => String(part || '').trim())
+      .filter(Boolean)
+      .join(', ');
+    if (!query) return error(res, 'Add the address first', 422);
+    const point = await require('../services/devGeocode').lookup(query);
+    if (!point) return error(res, 'No place matched that address. Drop the pin on the map.', 404);
+    return success(res, point);
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.getAll = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
@@ -67,6 +179,7 @@ exports.getAll = async (req, res, next) => {
 
     if (req.query.status) where.status = req.query.status;
     if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'city', 'address']));
+    if (!wantsDemoRows(req)) withoutDemoHostels(where);
 
     const { count, rows } = await Hostel.findAndCountAll({
       where,
@@ -76,11 +189,26 @@ exports.getAll = async (req, res, next) => {
       offset,
     });
 
-    return paginated(res, rows, { page, limit, total: count });
+    return paginated(res, rows.map(withEntitlements), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
 };
+
+async function assertHostelAccess(req, hostel) {
+  if (req.user.role === 'owner' && hostel.owner_id !== req.user.id) return false;
+  if (req.user.role === 'supervisor') {
+    const assigned = await SupervisorHostel.findOne({
+      where: { supervisor_id: req.user.id, hostel_id: hostel.id },
+    });
+    if (!assigned) return false;
+  }
+  return true;
+}
+
+const accessDeniedMessage = (req) => (
+  req.user?.role === 'supervisor' ? 'This hostel is not assigned to you' : 'Forbidden'
+);
 
 exports.getById = async (req, res, next) => {
   try {
@@ -88,7 +216,7 @@ exports.getById = async (req, res, next) => {
       include: [{ model: User, as: 'owner', attributes: ['id', 'first_name', 'last_name', 'email', 'phone'] }],
     });
     if (!hostel) return error(res, 'Hostel not found', 404);
-    await ensureEyeLinkCode(hostel);
+    if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
     let rooms = [];
     try {
@@ -103,7 +231,7 @@ exports.getById = async (req, res, next) => {
       rooms = [];
     }
 
-    const payload = hostel.toJSON();
+    const payload = withEntitlements(hostel);
     payload.rooms = rooms;
     return success(res, payload);
   } catch (err) {
@@ -114,7 +242,7 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const data = { ...req.body, owner_id: req.user.id };
-    delete data.eye_link_code;
+    sanitizeListingFields(data, req.user.role);
     if (req.user.role === 'super_admin' && req.body.owner_id) {
       data.owner_id = req.body.owner_id;
     }
@@ -124,6 +252,9 @@ exports.create = async (req, res, next) => {
     }
     const logoError = applyLogo(req, data, null);
     if (logoError) return error(res, logoError, 400);
+    if (!readCoord(data, 'latitude', 90) || !readCoord(data, 'longitude', 180) || !coordsArePaired(data)) {
+      return error(res, 'Drop the pin on the map to set the PG location', 422);
+    }
 
     // Owner branch → pending (DB created only after Super Admin approval)
     // Super Admin hostel → active + dedicated database immediately
@@ -134,7 +265,8 @@ exports.create = async (req, res, next) => {
     }
 
     const hostel = await Hostel.create(data);
-    await ensureEyeLinkCode(hostel);
+    await require('../services/eyeLinkCode').ensureEyeLinkCode(hostel);
+    await syncHostelJsonImagesSafe(hostel, { uploadedBy: req.user.id });
 
     let message = 'Branch submitted for Super Admin approval';
     if (hostel.status === 'active' || req.user.role === 'super_admin') {
@@ -155,7 +287,8 @@ exports.create = async (req, res, next) => {
       newValues: { ...data, database_name: hostel.database_name },
       req,
     });
-    return created(res, hostel, message);
+    touchListing(hostel.id);
+    return created(res, withEntitlements(hostel), message);
   } catch (err) {
     next(err);
   }
@@ -165,12 +298,10 @@ exports.update = async (req, res, next) => {
   try {
     const hostel = await Hostel.findByPk(req.params.id);
     if (!hostel) return error(res, 'Hostel not found', 404);
-    if (req.user.role === 'owner' && hostel.owner_id !== req.user.id) {
-      return error(res, 'Forbidden', 403);
-    }
+    if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
     const payload = { ...req.body };
-    delete payload.eye_link_code;
+    sanitizeListingFields(payload, req.user.role);
     // Owners may only flip an approved hostel between active and inactive.
     // Approval, rejection, and hold stay with Super Admin.
     if (req.user.role !== 'super_admin') {
@@ -189,6 +320,10 @@ exports.update = async (req, res, next) => {
       }
     }
 
+    if (payload.description != null && String(payload.description) !== String(hostel.description || '')) {
+      payload.description_origin = 'owner';
+    }
+
     const oldValues = hostel.toJSON();
     const imageFiles = filesFor(req.files, 'images');
     if (imageFiles.length) {
@@ -196,9 +331,19 @@ exports.update = async (req, res, next) => {
     }
     const logoError = applyLogo(req, payload, hostel.logo);
     if (logoError) return error(res, logoError, 400);
+    if (!readCoord(payload, 'latitude', 90) || !readCoord(payload, 'longitude', 180) || !coordsArePaired(payload)) {
+      return error(res, 'Drop the pin on the map to set the PG location', 422);
+    }
     await hostel.update(payload);
+    await syncHostelJsonImagesSafe(hostel, { uploadedBy: req.user.id });
     await createAuditLog({ userId: req.user.id, action: 'UPDATE', entityType: 'hostel', entityId: hostel.id, oldValues, newValues: payload, req });
-    return success(res, hostel, 'Hostel updated successfully');
+    await require('../services/listingPublish').unpublishWhenHostelNotOperating(hostel, {
+      user: req.user,
+      req,
+      trigger: 'hostel_status',
+    });
+    touchListing(hostel.id);
+    return success(res, withEntitlements(hostel), 'Hostel updated successfully');
   } catch (err) {
     next(err);
   }
@@ -210,15 +355,7 @@ exports.blueprint = async (req, res, next) => {
       include: [{ model: User, as: 'owner', attributes: ['id', 'first_name', 'last_name', 'email', 'phone'] }],
     });
     if (!hostel) return error(res, 'Hostel not found', 404);
-    if (req.user.role === 'owner' && hostel.owner_id !== req.user.id) {
-      return error(res, 'Forbidden', 403);
-    }
-    if (req.user.role === 'supervisor') {
-      const assigned = await SupervisorHostel.findOne({
-        where: { supervisor_id: req.user.id, hostel_id: hostel.id },
-      });
-      if (!assigned) return error(res, 'Forbidden', 403);
-    }
+    if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
     const ctx = await getModelsForHostel(hostel);
     let rooms = [];
@@ -240,7 +377,7 @@ exports.blueprint = async (req, res, next) => {
         }];
       }
       const loadRooms = (includeBeds) => ctx.models.Room.findAll({
-        where: { ...where, is_active: true },
+        where: where,
         include: [
           includeBeds,
           { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name', 'total_floors'], required: false },
@@ -285,12 +422,14 @@ exports.blueprint = async (req, res, next) => {
         // Floor plan still loads if tenant lookup is unavailable.
       }
     }
+    await require('../services/occupancyService').attachHoldsToRooms(hostel.id, roomJson);
+
     const beds = roomJson.flatMap((room) => room.beds || []);
     const countBy = (items, status) => items.filter((item) => item.status === status).length;
     const floorNumbers = roomJson.map((room) => Number(room.floor) || 1);
 
     return success(res, {
-      hostel,
+      hostel: withEntitlements(hostel),
       blocks: blocks.map((block) => block.toJSON()),
       rooms: roomJson,
       summary: {
@@ -312,22 +451,11 @@ exports.blueprint = async (req, res, next) => {
   }
 };
 
-const assertHostelAccess = async (req, hostel) => {
-  if (req.user.role === 'owner' && hostel.owner_id !== req.user.id) return false;
-  if (req.user.role === 'supervisor') {
-    const assigned = await SupervisorHostel.findOne({
-      where: { supervisor_id: req.user.id, hostel_id: hostel.id },
-    });
-    if (!assigned) return false;
-  }
-  return true;
-};
-
 exports.bedOccupant = async (req, res, next) => {
   try {
     const hostel = await Hostel.findByPk(req.params.id);
     if (!hostel) return error(res, 'Hostel not found', 404);
-    if (!(await assertHostelAccess(req, hostel))) return error(res, 'Forbidden', 403);
+    if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
     const ctx = await getModelsForHostel(hostel);
     const bed = await ctx.models.Bed.findByPk(req.params.bedId, {
@@ -383,14 +511,28 @@ exports.bedOccupant = async (req, res, next) => {
   }
 };
 
+const isUniqueViolation = (err) => {
+  if (!err) return false;
+  if (err.name === 'SequelizeUniqueConstraintError') return true;
+  const code = err.original?.code || err.parent?.code;
+  const errno = Number(err.original?.errno || err.parent?.errno);
+  return code === 'ER_DUP_ENTRY' || errno === 1062 || /Duplicate entry/i.test(err.message || '');
+};
+
 const recordAssignment = async (ctx, transaction, values) => {
   if (!ctx.models.BedAssignment) return;
   const savepoint = await ctx.sequelize.transaction({ transaction });
   try {
     await ctx.models.BedAssignment.create(values, { transaction: savepoint });
     await savepoint.commit();
-  } catch {
-    await savepoint.rollback();
+  } catch (err) {
+    try { await savepoint.rollback(); } catch { /* already rolled back */ }
+    if (isUniqueViolation(err)) {
+      const conflict = new Error('This bed is already occupied');
+      conflict.statusCode = 409;
+      throw conflict;
+    }
+    throw err;
   }
 };
 
@@ -420,17 +562,21 @@ const syncRoomOccupancy = async (models, roomId, transaction) => {
   );
 };
 
-const loadTargetBed = async (ctx, hostel, bedId, transaction) => {
+const loadTargetBed = async (ctx, hostel, bedId, transaction, { allowReserved = false } = {}) => {
   const bed = await ctx.models.Bed.findByPk(bedId, {
     include: [{ model: ctx.models.Room, as: 'room', required: false }],
     transaction,
+    lock: transaction ? transaction.LOCK.UPDATE : undefined,
   });
   if (!bed) return { error: 'Bed not found', status: 404 };
   if (!ctx.isolated && bed.room && Number(bed.room.hostel_id) !== Number(hostel.id)) {
     return { error: 'Bed not found', status: 404 };
   }
-  if (bed.status === 'occupied' || bed.status === 'maintenance') {
-    return { error: 'This bed is not available', status: 400 };
+  const occupiable = bed.status === 'vacant' || (allowReserved && bed.status === 'reserved');
+  if (!occupiable) {
+    if (bed.status === 'occupied') return { error: 'This bed is already occupied', status: 409 };
+    if (bed.status === 'reserved') return { error: 'This bed is held for an online guest', status: 409 };
+    return { error: 'This bed is not available', status: 409 };
   }
   if (bed.room?.is_active === false) {
     return { error: `Room ${bed.room.room_number} is inactive`, status: 400 };
@@ -441,15 +587,26 @@ const loadTargetBed = async (ctx, hostel, bedId, transaction) => {
 exports.bookBed = async (req, res, next) => {
   const hostel = await Hostel.findByPk(req.params.id);
   if (!hostel) return error(res, 'Hostel not found', 404);
-  if (!(await assertHostelAccess(req, hostel))) return error(res, 'Forbidden', 403);
+  if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
+
+  const overrideHold = req.body.override_hold === true
+    || req.body.override_hold === 'true'
+    || req.body.override_hold === 1
+    || req.body.override_hold === '1';
+  const reason = String(req.body.reason || req.body.override_reason || '').trim();
 
   const ctx = await getModelsForHostel(hostel);
   const t = await ctx.sequelize.transaction();
   try {
-    const loaded = await loadTargetBed(ctx, hostel, req.params.bedId, t);
+    const loaded = await loadTargetBed(ctx, hostel, req.params.bedId, t, { allowReserved: overrideHold });
     if (loaded.error) {
       await t.rollback();
       return error(res, loaded.error, loaded.status);
+    }
+    const wasReserved = loaded.bed.status === 'reserved';
+    if (wasReserved && reason.length < 3) {
+      await t.rollback();
+      return error(res, 'A written reason is required to take a held bed', 422);
     }
     const tenant = await ctx.models.Tenant.findByPk(req.body.tenant_id, { transaction: t });
     if (!tenant || tenant.status === 'moved_out') {
@@ -461,23 +618,51 @@ exports.bookBed = async (req, res, next) => {
       return error(res, 'This tenant already has a bed. Use transfer to move them.', 400);
     }
 
-    await loaded.bed.update({ status: 'occupied' }, { transaction: t });
-    await tenant.update({
-      bed_id: loaded.bed.id,
-      room_id: loaded.bed.room_id,
-      status: 'active',
-    }, { transaction: t });
-    await recordAssignment(ctx, t, {
-      bed_id: loaded.bed.id,
-      tenant_id: tenant.id,
-      assigned_by: req.user.id,
-      status: 'active',
+    const occupancyService = require('../services/occupancyService');
+    await require('../services/dailyStay').assertMonthlyClear(
+      loaded.bed.id,
+      tenant.move_in_date || require('dayjs')().format('YYYY-MM-DD'),
+      tenant.move_out_date,
+    );
+    await occupancyService.occupyBed({
+      ctx,
+      bed: loaded.bed,
+      tenant,
+      userId: req.user.id,
+      transaction: t,
+      allowReserved: wasReserved,
+      notes: wasReserved ? `Walk-in override: ${reason}` : null,
     });
-    await syncRoomOccupancy(ctx.models, loaded.bed.room_id, t);
+    if (wasReserved) {
+      const { displaceOpenBookingsForBed } = require('../services/bookingService');
+      await displaceOpenBookingsForBed({
+        hostelId: hostel.id,
+        bedId: loaded.bed.id,
+        reason: `Walk-in override: ${reason}`,
+        actor: req.user,
+        req,
+      });
+    }
     await t.commit();
-    return success(res, { bed_id: loaded.bed.id, tenant_id: tenant.id }, 'Bed booked');
+
+    if (wasReserved) {
+      await createAuditLog({
+        userId: req.user.id,
+        action: 'WALKIN_OVERRIDE',
+        entityType: 'bed',
+        entityId: loaded.bed.id,
+        oldValues: { status: 'reserved' },
+        newValues: { status: 'occupied', tenant_id: tenant.id, reason },
+        req,
+      });
+    }
+
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel.id);
+    await occupancyService.projectHostelAvailability(hostel);
+    return success(res, { bed_id: loaded.bed.id, tenant_id: tenant.id }, wasReserved ? 'Walk-in override booked' : 'Bed booked');
   } catch (err) {
     await t.rollback();
+    if (err.statusCode) return error(res, err.message, err.statusCode);
     next(err);
   }
 };
@@ -485,7 +670,7 @@ exports.bookBed = async (req, res, next) => {
 exports.transferBed = async (req, res, next) => {
   const hostel = await Hostel.findByPk(req.params.id);
   if (!hostel) return error(res, 'Hostel not found', 404);
-  if (!(await assertHostelAccess(req, hostel))) return error(res, 'Forbidden', 403);
+  if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
   const ctx = await getModelsForHostel(hostel);
   const t = await ctx.sequelize.transaction();
@@ -525,6 +710,8 @@ exports.transferBed = async (req, res, next) => {
     await syncRoomOccupancy(ctx.models, previousRoomId, t);
     await syncRoomOccupancy(ctx.models, loaded.bed.room_id, t);
     await t.commit();
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel.id);
+    await require('../services/occupancyService').projectHostelAvailability(hostel);
     return success(res, { bed_id: loaded.bed.id, tenant_id: tenant.id }, 'Bed transferred');
   } catch (err) {
     await t.rollback();
@@ -535,7 +722,7 @@ exports.transferBed = async (req, res, next) => {
 exports.shiftBed = async (req, res, next) => {
   const hostel = await Hostel.findByPk(req.params.id);
   if (!hostel) return error(res, 'Hostel not found', 404);
-  if (!(await assertHostelAccess(req, hostel))) return error(res, 'Forbidden', 403);
+  if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
   const ctx = await getModelsForHostel(hostel);
   const t = await ctx.sequelize.transaction();
@@ -612,6 +799,8 @@ exports.shiftBed = async (req, res, next) => {
     await syncRoomOccupancy(ctx.models, previousRoomId, t);
     await syncRoomOccupancy(ctx.models, destination.id, t);
     await t.commit();
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel.id);
+    await require('../services/occupancyService').projectHostelAvailability(hostel);
     return success(res, { bed_id: bed.id, room_id: destination.id, bed_number: bedNumber }, 'Empty bed shifted');
   } catch (err) {
     await t.rollback();
@@ -619,17 +808,229 @@ exports.shiftBed = async (req, res, next) => {
   }
 };
 
-exports.remove = async (req, res, next) => {
+const SAFE_TABLE = /^[a-z0-9_]+$/;
+
+const missingTable = (err) => {
+  const errno = err?.original?.errno || err?.parent?.errno;
+  return errno === 1146 || errno === 1054;
+};
+
+const CHILD_DELETES = [
+  `DELETE pe FROM payment_events pe
+     INNER JOIN payment_orders po ON po.id = pe.payment_order_id
+     WHERE po.hostel_id = :id`,
+  `DELETE ba FROM bed_assignments ba
+     INNER JOIN beds b ON b.id = ba.bed_id
+     INNER JOIN rooms r ON r.id = b.room_id
+     WHERE r.hostel_id = :id`,
+  `DELETE b FROM beds b INNER JOIN rooms r ON r.id = b.room_id WHERE r.hostel_id = :id`,
+  `DELETE sa FROM staff_attendance sa INNER JOIN staff s ON s.id = sa.staff_id WHERE s.hostel_id = :id`,
+  `DELETE sl FROM staff_leaves sl INNER JOIN staff s ON s.id = sl.staff_id WHERE s.hostel_id = :id`,
+  `DELETE td FROM tenant_documents td INNER JOIN tenants t ON t.id = td.tenant_id WHERE t.hostel_id = :id`,
+  `DELETE lr FROM leave_requests lr INNER JOIN tenants t ON t.id = lr.tenant_id WHERE t.hostel_id = :id`,
+  `DELETE ct FROM complaint_timeline ct INNER JOIN complaints c ON c.id = ct.complaint_id WHERE c.hostel_id = :id`,
+  `DELETE it FROM inventory_transactions it INNER JOIN inventory_items i ON i.id = it.item_id WHERE i.hostel_id = :id`,
+];
+
+const selectIds = async (sql, hostelId, transaction) => {
   try {
-    const hostel = await Hostel.findByPk(req.params.id);
-    if (!hostel) return error(res, 'Hostel not found', 404);
+    const rows = await sequelize.query(sql, {
+      replacements: { id: hostelId },
+      type: sequelize.QueryTypes.SELECT,
+      transaction,
+    });
+    return rows.map((row) => Number(row.user_id)).filter((id) => Number.isFinite(id) && id > 0);
+  } catch (err) {
+    if (missingTable(err)) return [];
+    throw err;
+  }
+};
+
+const collectHostelAccountIds = async (hostel, transaction) => {
+  const hostelId = hostel.id;
+  const [tenants, staff, supervisors] = await Promise.all([
+    selectIds('SELECT user_id FROM tenants WHERE hostel_id = :id', hostelId, transaction),
+    selectIds('SELECT user_id FROM staff WHERE hostel_id = :id', hostelId, transaction),
+    selectIds('SELECT supervisor_id AS user_id FROM supervisor_hostels WHERE hostel_id = :id', hostelId, transaction),
+  ]);
+  return {
+    tied: [...new Set([...tenants, ...staff])],
+    supervisors: [...new Set(supervisors)],
+    ownerId: Number(hostel.owner_id) || null,
+  };
+};
+
+const countRows = async (sql, replacements, transaction) => {
+  const rows = await sequelize.query(sql, {
+    replacements,
+    type: sequelize.QueryTypes.SELECT,
+    transaction,
+  });
+  return Number(rows[0]?.n) || 0;
+};
+
+const runUserSql = async (sql, replacements, transaction) => {
+  try {
+    await sequelize.query(sql, { replacements, transaction });
+  } catch (err) {
+    if (!missingTable(err)) throw err;
+  }
+};
+
+/** Tenant and staff logins belong to this hostel. Supervisors and the owner go only when nothing else still uses them. Seekers stay. */
+const deleteHostelAccounts = async (collected, actorId, transaction) => {
+  const doomed = new Set(collected.tied);
+  for (const supervisorId of collected.supervisors) {
+    const left = await countRows(
+      'SELECT COUNT(*) AS n FROM supervisor_hostels WHERE supervisor_id = :userId',
+      { userId: supervisorId },
+      transaction
+    );
+    if (left === 0) doomed.add(supervisorId);
+  }
+  if (collected.ownerId) {
+    const left = await countRows(
+      'SELECT COUNT(*) AS n FROM hostels WHERE owner_id = :userId',
+      { userId: collected.ownerId },
+      transaction
+    );
+    if (left === 0) doomed.add(collected.ownerId);
+  }
+  const ids = [...doomed];
+  if (!ids.length) return;
+
+  const users = await sequelize.query(
+    'SELECT id, role FROM users WHERE id IN (:ids)',
+    { replacements: { ids }, type: sequelize.QueryTypes.SELECT, transaction }
+  );
+  const removable = users
+    .filter((user) => ['owner', 'supervisor', 'tenant', 'staff'].includes(user.role))
+    .map((user) => Number(user.id))
+    .filter((id) => id !== Number(actorId));
+  if (!removable.length) return;
+
+  const actorKept = !removable.includes(Number(actorId));
+  if (actorKept) {
+    await runUserSql(
+      'UPDATE property_media SET uploaded_by = :actor WHERE uploaded_by IN (:ids)',
+      { actor: actorId, ids: removable },
+      transaction
+    );
+  } else {
+    await runUserSql('DELETE FROM property_media WHERE uploaded_by IN (:ids)', { ids: removable }, transaction);
+  }
+  await runUserSql('UPDATE audit_logs SET user_id = NULL WHERE user_id IN (:ids)', { ids: removable }, transaction);
+  await runUserSql(
+    `DELETE br FROM booking_refunds br
+       INNER JOIN bookings b ON b.id = br.booking_id
+       WHERE b.seeker_user_id IN (:ids)`,
+    { ids: removable },
+    transaction
+  );
+  const byUser = [
+    'DELETE FROM bookings WHERE seeker_user_id IN (:ids)',
+    'DELETE FROM listing_visits WHERE seeker_id IN (:ids)',
+    'DELETE FROM listing_waitlist WHERE user_id IN (:ids)',
+    'DELETE FROM wishlists WHERE user_id IN (:ids)',
+    'DELETE FROM seeker_commute_places WHERE user_id IN (:ids)',
+    'DELETE FROM notifications WHERE user_id IN (:ids)',
+    'DELETE FROM refresh_tokens WHERE user_id IN (:ids)',
+    'DELETE FROM login_history WHERE user_id IN (:ids)',
+    'DELETE FROM users WHERE id IN (:ids)',
+  ];
+  for (const sql of byUser) {
+    await runUserSql(sql, { ids: removable }, transaction);
+  }
+};
+
+const purgeHostelRecords = async (hostelId, transaction) => {
+  const run = async (sql) => {
+    try {
+      await sequelize.query(sql, { replacements: { id: hostelId }, transaction });
+    } catch (err) {
+      if (!missingTable(err)) throw err;
+    }
+  };
+
+  await sequelize.query('SET FOREIGN_KEY_CHECKS = 0', { transaction });
+  try {
+    for (const sql of CHILD_DELETES) {
+      await run(sql);
+    }
+    const tables = await sequelize.query(
+      `SELECT TABLE_NAME AS name
+         FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'hostel_id'`,
+      { type: sequelize.QueryTypes.SELECT, transaction }
+    );
+    for (const table of tables) {
+      const name = String(table.name || '');
+      if (!SAFE_TABLE.test(name) || name === 'hostels') continue;
+      await run(`DELETE FROM \`${name}\` WHERE hostel_id = :id`);
+    }
+  } catch (err) {
+    await sequelize.query('SET FOREIGN_KEY_CHECKS = 1', { transaction });
+    throw err;
+  }
+};
+
+exports.remove = async (req, res, next) => {
+  const transaction = await sequelize.transaction();
+  let databaseName = null;
+  try {
+    const hostel = await Hostel.findByPk(req.params.id, { transaction });
+    if (!hostel) {
+      await transaction.rollback();
+      return error(res, 'Hostel not found', 404);
+    }
     if (req.user.role !== 'super_admin' && hostel.owner_id !== req.user.id) {
+      await transaction.rollback();
       return error(res, 'Forbidden', 403);
     }
-    await hostel.destroy();
-    await createAuditLog({ userId: req.user.id, action: 'DELETE', entityType: 'hostel', entityId: hostel.id, req });
+    if (require('../services/demoShowcase').isDemoLockedHostel(hostel)) {
+      await transaction.rollback();
+      return error(res, 'This hostel is locked for the client demo. Open another hostel if you need to try delete.', 409);
+    }
+
+    const hostelId = hostel.id;
+    databaseName = hostel.database_name;
+    const accounts = await collectHostelAccountIds(hostel, transaction);
+    await purgeHostelRecords(hostelId, transaction);
+    await hostel.destroy({ force: true, transaction });
+    await deleteHostelAccounts(accounts, req.user.id, transaction);
+    await sequelize.query('SET FOREIGN_KEY_CHECKS = 1', { transaction });
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'DELETE',
+      entityType: 'hostel',
+      entityId: hostelId,
+      oldValues: { name: hostel.name, code: hostel.code, database_name: databaseName },
+      req,
+    });
+    await transaction.commit();
+
+    const master = String(process.env.DB_NAME || '').toLowerCase();
+    const branchDb = String(databaseName || '');
+    const branchKey = branchDb.toLowerCase();
+    const protectedDb = new Set(['mysql', 'information_schema', 'performance_schema', 'sys', 'nivas_hostel', 'nivas_hostel_test', master]);
+    if (/^[a-z0-9_]+$/.test(branchKey) && !protectedDb.has(branchKey)) {
+      try {
+        await require('../services/hostelDatabase').dropHostelDatabase(branchDb);
+      } catch (dropErr) {
+        require('../config/logger').error(`Hostel #${hostelId} records removed, database drop failed: ${dropErr.message}`);
+        return error(res, `Hostel records were removed, but database "${branchDb}" could not be dropped. ${dropErr.message}`, 500);
+      }
+    }
+    const mediaDir = path.join(__dirname, '..', 'uploads', 'media', String(hostelId));
+    fs.rmSync(mediaDir, { recursive: true, force: true });
+    try {
+      require('../services/uploadAccess').clearListingVisibilityCache(hostelId);
+    } catch { /* cache is optional */ }
+
     return success(res, null, 'Hostel deleted successfully');
   } catch (err) {
+    try { await sequelize.query('SET FOREIGN_KEY_CHECKS = 1'); } catch { /* already on */ }
+    try { await transaction.rollback(); } catch { /* committed or already rolled back */ }
     next(err);
   }
 };

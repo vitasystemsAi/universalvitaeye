@@ -14,7 +14,6 @@ import StatusChip from '../../components/common/StatusChip';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
@@ -23,7 +22,7 @@ const VisitorListPage = () => {
   const { isTenant, isOwner, isSupervisor } = useAuth();
   const canManage = isOwner || isSupervisor;
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId, setHostelId } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -41,22 +40,19 @@ const VisitorListPage = () => {
     },
   });
 
-  const fetchVisitors = useCallback(async () => {
-    if (!isTenant && !hostelId) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
+  useEffect(() => {
+    if (!isTenant) {
+      api.get('/hostels', { params: { limit: 100 } })
+        .then(({ data }) => setHostels(extractPaginated(data).data))
+        .catch(() => {});
     }
+  }, [isTenant]);
+
+  const fetchVisitors = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get('/visitors', {
-        params: {
-          page: page + 1,
-          limit: rowsPerPage,
-          status: statusFilter || undefined,
-          hostelId: isTenant ? undefined : hostelId,
-        },
+        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
       });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
@@ -66,7 +62,7 @@ const VisitorListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar, hostelId, isTenant]);
+  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchVisitors(); }, [fetchVisitors]);
 
@@ -129,8 +125,8 @@ const VisitorListPage = () => {
   };
 
   const columns = [
-    { field: 'visitor_name', headerName: 'Name' },
-    { field: 'visitor_phone', headerName: 'Phone' },
+    { field: 'visitor_name', headerName: 'Name', renderCell: ({ row, value }) => value || row.name || '—' },
+    { field: 'visitor_phone', headerName: 'Phone', renderCell: ({ row, value }) => value || row.phone || '—' },
     { field: 'purpose', headerName: 'Purpose' },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     {
@@ -157,22 +153,9 @@ const VisitorListPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Visitors" subtitle="Register and manage visitor entries" actionLabel="Register Visitor" onAction={openCreate} />
+      <PageHeader title="Visitors" subtitle="Who is coming in, and when they leave." actionLabel="Register Visitor" onAction={openCreate} />
 
-      <Box sx={{ mb: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-        {!isTenant && (
-          <TextField
-            select
-            size="small"
-            label="Hostel"
-            value={hostelId}
-            onChange={(e) => { setHostelId(e.target.value); setPage(0); }}
-            sx={{ minWidth: 180, ...atmosphereFilterSx }}
-            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-          >
-            {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
-          </TextField>
-        )}
+      <Box sx={{ mb: 2 }}>
         <TextField
           select
           size="small"

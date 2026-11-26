@@ -5,7 +5,10 @@ import { BrowserRouter } from 'react-router-dom';
 import { SnackbarProvider } from 'notistack';
 import App from './App';
 import store from './redux/store';
+import { registerPwa } from './pwa';
 import './styles/global.css';
+
+registerPwa();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

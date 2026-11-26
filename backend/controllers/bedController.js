@@ -2,13 +2,9 @@ const { Bed, BedAssignment, Room, Tenant, User } = require('../models');
 const { success, paginated, error } = require('../utils/response');
 const { getPagination } = require('../utils/pagination');
 const dayjs = require('dayjs');
-const { guardHostelRecord } = require('../helpers/hostelAccess');
 
 exports.getByRoom = async (req, res, next) => {
   try {
-    const room = await Room.findByPk(req.params.roomId);
-    const guard = await guardHostelRecord(req, room, 'Room');
-    if (!guard.ok) return error(res, guard.message, guard.status);
     const beds = await Bed.findAll({
       where: { room_id: req.params.roomId },
       include: [
@@ -27,11 +23,9 @@ exports.assignTenant = async (req, res, next) => {
   const t = await sequelize.transaction();
   try {
     const bed = await Bed.findByPk(req.params.id, { transaction: t });
-    const room = await Room.findByPk(bed?.room_id, { transaction: t });
-    const roomGuard = await guardHostelRecord(req, bed ? room : null, 'Bed');
-    if (!roomGuard.ok) {
+    if (!bed) {
       await t.rollback();
-      return error(res, roomGuard.message, roomGuard.status);
+      return error(res, 'Bed not found', 404);
     }
     if (bed.status === 'occupied') {
       await t.rollback();
@@ -39,14 +33,9 @@ exports.assignTenant = async (req, res, next) => {
     }
 
     const tenant = await Tenant.findByPk(req.body.tenant_id, { transaction: t });
-    const tenantGuard = await guardHostelRecord(req, tenant, 'Tenant');
-    if (!tenantGuard.ok) {
+    if (!tenant) {
       await t.rollback();
-      return error(res, tenantGuard.message, tenantGuard.status);
-    }
-    if (Number(tenant.hostel_id) !== Number(room.hostel_id)) {
-      await t.rollback();
-      return error(res, 'A tenant can only be placed in their own hostel', 400);
+      return error(res, 'Tenant not found', 404);
     }
 
     await bed.update({ status: 'occupied' }, { transaction: t });
@@ -61,6 +50,8 @@ exports.assignTenant = async (req, res, next) => {
     }, { transaction: t });
 
     await t.commit();
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(tenant.hostel_id);
+    await require('../services/occupancyService').projectHostelAvailability(tenant.hostel_id);
     return success(res, assignment, 'Tenant assigned to bed');
   } catch (err) {
     await t.rollback();
@@ -73,11 +64,9 @@ exports.vacate = async (req, res, next) => {
   const t = await sequelize.transaction();
   try {
     const bed = await Bed.findByPk(req.params.id, { transaction: t });
-    const room = await Room.findByPk(bed?.room_id, { transaction: t });
-    const roomGuard = await guardHostelRecord(req, bed ? room : null, 'Bed');
-    if (!roomGuard.ok) {
+    if (!bed) {
       await t.rollback();
-      return error(res, roomGuard.message, roomGuard.status);
+      return error(res, 'Bed not found', 404);
     }
 
     await bed.update({ status: 'vacant' }, { transaction: t });
@@ -98,6 +87,11 @@ exports.vacate = async (req, res, next) => {
     }
 
     await t.commit();
+    const room = await Room.findByPk(bed.room_id);
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(room?.hostel_id);
+    if (room?.hostel_id) {
+      await require('../services/occupancyService').projectHostelAvailability(room.hostel_id);
+    }
     return success(res, bed, 'Bed vacated');
   } catch (err) {
     await t.rollback();

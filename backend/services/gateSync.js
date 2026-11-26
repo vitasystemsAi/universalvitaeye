@@ -1,0 +1,222 @@
+const { Op } = require('sequelize');
+const dayjs = require('dayjs');
+const logger = require('../config/logger');
+const { rentStanding, userCommand, deviceName, normalizePin } = require('./gateRules');
+const { getHostelConnection } = require('./hostelDatabase');
+
+const master = () => require('../models');
+
+const opsFor = async (hostel) => {
+  if (!hostel?.database_name) return master();
+  const conn = await getHostelConnection(hostel.database_name);
+  return conn.models;
+};
+
+const displayName = (person, fallback) => deviceName(
+  person?.full_name
+  || [person?.first_name, person?.last_name].filter(Boolean).join(' ')
+  || fallback
+);
+
+const standingFor = async (ops, hostelId, personType, personId) => {
+  if (personType === 'staff') {
+    const staff = await ops.Staff.findByPk(personId);
+    if (!staff || Number(staff.hostel_id) !== Number(hostelId) || staff.status !== 'active') {
+      return { access: 'removed', reason: 'Staff is not active at this PG', standing: { state: 'clear' }, name: 'Staff' };
+    }
+    const user = await master().User.findByPk(staff.user_id, { attributes: ['first_name', 'last_name'] });
+    return {
+      access: 'open',
+      reason: null,
+      standing: { state: 'clear', due: null, owing: 0, payBy: null },
+      name: displayName(user, 'Staff'),
+    };
+  }
+
+  const tenant = await ops.Tenant.findByPk(personId);
+  if (!tenant || Number(tenant.hostel_id) !== Number(hostelId) || tenant.status !== 'active') {
+    return { access: 'removed', reason: 'Resident is not active at this PG', standing: { state: 'clear' }, name: 'Resident' };
+  }
+  const invoices = await ops.RentPayment.findAll({
+    where: { tenant_id: tenant.id, hostel_id: hostelId, status: { [Op.ne]: 'cancelled' } },
+    attributes: ['status', 'due_date', 'total_amount', 'paid_amount'],
+  });
+  const standing = rentStanding(invoices.map((row) => row.toJSON()));
+  const name = displayName(tenant, 'Resident');
+  if (standing.state === 'hold') {
+    return {
+      access: 'hold',
+      reason: `Rent due ${standing.due} is unpaid after the 3-day grace`,
+      standing,
+      name,
+    };
+  }
+  return { access: 'open', reason: null, standing, name };
+};
+
+const queueCommand = async (pass, kind, body) => {
+  const { GateCommand } = master();
+  const pending = await GateCommand.findOne({ where: { pass_id: pass.id, state: 'pending' } });
+  const acked = await GateCommand.findOne({
+    where: { pass_id: pass.id, state: 'acked' },
+    order: [['id', 'DESC']],
+  });
+  if (pending) {
+    if (pending.body !== body || pending.kind !== kind) {
+      await pending.update({ body, kind });
+    }
+    return;
+  }
+  if (acked && acked.body === body) {
+    if (pass.sync_state !== 'acked') await pass.update({ sync_state: 'acked' });
+    return;
+  }
+  await GateCommand.create({
+    hostel_id: pass.hostel_id,
+    device_id: pass.device_id,
+    pass_id: pass.id,
+    kind,
+    body,
+    state: 'pending',
+  });
+  if (pass.sync_state !== 'pending') await pass.update({ sync_state: 'pending' });
+};
+
+const syncPass = async (pass, decision) => {
+  const access = decision.access;
+  const reason = access === 'hold' ? decision.reason : null;
+  if (pass.access !== access || pass.hold_reason !== reason) {
+    await pass.update({ access, hold_reason: reason, sync_state: 'pending' });
+  }
+  const body = userCommand(pass.pin, decision.name, access);
+  if (!body) return;
+  await queueCommand(pass, access, body);
+};
+
+const syncPerson = async (hostelId, personType, personId) => {
+  const { Hostel, GatePass } = master();
+  const hostel = await Hostel.findByPk(hostelId);
+  if (!hostel) return;
+  const passes = await GatePass.findAll({ where: { hostel_id: hostelId, person_type: personType, person_id: personId } });
+  if (!passes.length) return;
+  const ops = await opsFor(hostel);
+  const decision = await standingFor(ops, hostelId, personType, personId);
+  for (const pass of passes) {
+    await syncPass(pass, decision);
+  }
+};
+
+const syncHostel = async (hostelId) => {
+  const { GatePass } = master();
+  const passes = await GatePass.findAll({ where: { hostel_id: hostelId } });
+  const seen = new Set();
+  for (const pass of passes) {
+    const key = `${pass.person_type}:${pass.person_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    await syncPerson(hostelId, pass.person_type, pass.person_id);
+  }
+};
+
+const syncAll = async () => {
+  const { GateDevice } = master();
+  const devices = await GateDevice.findAll({ attributes: ['hostel_id'] });
+  const hostelIds = [...new Set(devices.map((row) => row.hostel_id))];
+  for (const hostelId of hostelIds) {
+    try {
+      await syncHostel(hostelId);
+    } catch (err) {
+      logger.warn(`Gate sync skipped for hostel ${hostelId}: ${err.message}`);
+    }
+  }
+};
+
+let timer = null;
+const startGateScheduler = () => {
+  const run = () => syncAll().catch((err) => logger.error(`Gate sync failed: ${err.message}`));
+  run();
+  timer = setInterval(run, 5 * 60 * 1000);
+  timer.unref();
+};
+
+const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
+  const { GateDevice, GatePass } = master();
+  const device = await GateDevice.findOne({ where: { id: deviceId, hostel_id: hostelId } });
+  if (!device) {
+    const err = new Error('Reader not found at this PG');
+    err.statusCode = 404;
+    throw err;
+  }
+  const hostel = await master().Hostel.findByPk(hostelId);
+  const ops = await opsFor(hostel);
+  const decision = await standingFor(ops, hostelId, personType, personId);
+  if (decision.access === 'removed') {
+    const err = new Error(decision.reason || 'This person cannot be added to the gate');
+    err.statusCode = 422;
+    throw err;
+  }
+  let pass = await GatePass.findOne({ where: { device_id: device.id, person_type: personType, person_id: personId } });
+  if (!pass) {
+    const pins = await GatePass.findAll({ where: { device_id: device.id }, attributes: ['pin'] });
+    const next = pins.reduce((max, row) => Math.max(max, Number(row.pin) || 0), 1000) + 1;
+    if (next > 999999999) {
+      const err = new Error('This reader has no free face IDs');
+      err.statusCode = 422;
+      throw err;
+    }
+    pass = await GatePass.create({
+      hostel_id: hostelId,
+      device_id: device.id,
+      person_type: personType,
+      person_id: personId,
+      pin: String(next),
+      access: decision.access,
+      sync_state: 'pending',
+      hold_reason: decision.access === 'hold' ? decision.reason : null,
+    });
+  }
+  await syncPass(pass, decision);
+  return pass.reload();
+};
+
+const removePass = async (pass) => {
+  await syncPass(pass, { access: 'removed', reason: 'Removed from the gate', name: 'Resident', standing: { state: 'clear' } });
+  return pass.reload();
+};
+
+const queuePurge = async (device, pin) => {
+  const { GateCommand, GatePass } = master();
+  const id = normalizePin(pin);
+  if (!id) return;
+  const known = await GatePass.findOne({ where: { device_id: device.id, pin: id } });
+  if (known) return;
+  const body = userCommand(id, 'Unknown', 'removed');
+  const pending = await GateCommand.findOne({ where: { device_id: device.id, body, state: 'pending' } });
+  if (pending) return;
+  await GateCommand.create({
+    hostel_id: device.hostel_id,
+    device_id: device.id,
+    pass_id: null,
+    kind: 'purge',
+    body,
+    state: 'pending',
+  });
+};
+
+const scannedAt = (value) => {
+  const parsed = dayjs(value);
+  return parsed.isValid() ? parsed.toDate() : new Date();
+};
+
+module.exports = {
+  opsFor,
+  standingFor,
+  syncPerson,
+  syncHostel,
+  syncAll,
+  startGateScheduler,
+  issuePass,
+  removePass,
+  queuePurge,
+  scannedAt,
+};

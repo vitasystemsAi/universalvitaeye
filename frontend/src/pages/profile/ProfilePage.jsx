@@ -16,6 +16,7 @@ import { updateUser } from '../../redux/slices/authSlice';
 import { getInitials, getMediaUrl, ROLE_LABELS } from '../../utils/constants';
 import { getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
+import ImageSourceBar from '../../components/media/ImageSourceBar';
 
 const ProfilePage = () => {
   const { user, refreshProfile } = useAuth();
@@ -103,9 +104,7 @@ const ProfilePage = () => {
     if (!uploadingAvatar) fileInputRef.current?.click();
   };
 
-  const handleAvatarChange = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
+  const applyAvatarFile = async (file) => {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -144,13 +143,19 @@ const ProfilePage = () => {
     }
   };
 
+  const handleAvatarChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    await applyAvatarFile(file);
+  };
+
   if (!user) return <LoadingSkeleton variant="form" />;
 
   const avatarSrc = previewUrl || getMediaUrl(user.avatar);
 
   return (
     <Box>
-      <PageHeader title="Profile" subtitle="Manage your account settings" />
+      <PageHeader title="Profile" subtitle="Name, phone, and password." />
 
       <Grid container spacing={3}>
         <Grid item xs={12} md={4}>
@@ -195,9 +200,17 @@ const ProfilePage = () => {
                   onChange={handleAvatarChange}
                 />
               </Box>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                Click the camera to upload a photo
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                Use the camera or pick a photo
               </Typography>
+              <ImageSourceBar
+                multiple={false}
+                accept="image/jpeg,image/png,image/gif,image/webp"
+                disabled={uploadingAvatar}
+                libraryLabel="Choose photo"
+                cameraLabel="Use camera"
+                onFiles={(files) => applyAvatarFile(files?.[0])}
+              />
               <Typography variant="h6" fontWeight={600}>
                 {user.first_name} {user.last_name}
               </Typography>

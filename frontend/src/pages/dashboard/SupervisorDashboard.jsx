@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Grid, Card, CardContent, Typography, Box, FormControl, InputLabel, Select, MenuItem,
+  Card, CardContent, Typography, Box, FormControl, InputLabel, Select, MenuItem, alpha,
 } from '@mui/material';
 import LoginIcon from '@mui/icons-material/Login';
 import LogoutIcon from '@mui/icons-material/Logout';
@@ -13,9 +13,12 @@ import PageHeader from '../../components/common/PageHeader';
 import StatCard from '../../components/common/StatCard';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import DoughnutChart from '../../components/charts/DoughnutChart';
+import OccupancyRing from '../../components/charts/OccupancyRing';
+import ChartEmptyState from '../../components/charts/ChartEmptyState';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { useSnackbar } from 'notistack';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import { brand } from '../../styles/theme';
 
 const SupervisorDashboard = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -59,14 +62,23 @@ const SupervisorDashboard = () => {
 
   const stats = data?.stats || {};
   const rooms = data?.rooms || [];
-  const roomLabels = rooms.map((r) => r.status?.replace(/_/g, ' '));
+  const occupied = rooms.filter((r) => r.status === 'occupied').reduce((sum, r) => sum + parseInt(r.count, 10), 0);
+  const vacant = rooms.filter((r) => r.status === 'vacant').reduce((sum, r) => sum + parseInt(r.count, 10), 0);
+  const otherRooms = rooms.filter((r) => r.status !== 'occupied' && r.status !== 'vacant');
+  const roomLabels = rooms.map((r) => String(r.status || 'other').replace(/_/g, ' '));
   const roomCounts = rooms.map((r) => parseInt(r.count, 10));
+  const roomColors = rooms.map((r) => {
+    if (r.status === 'occupied') return brand.teal;
+    if (r.status === 'vacant') return alpha(brand.navy, 0.28);
+    if (r.status === 'maintenance') return '#F5A623';
+    return brand.navyLight;
+  });
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       <PageHeader
-        title="Supervisor Dashboard"
-        subtitle="Daily operations overview for your assigned hostel"
+        title="Today"
+        subtitle="The PG assigned to you: beds, rent, and open requests."
       >
         {hostels.length > 0 && (
           <FormControl size="small" sx={{ minWidth: 200, ...atmosphereFilterSx }}>
@@ -90,48 +102,53 @@ const SupervisorDashboard = () => {
       ) : !hostelId ? (
         <Card><CardContent><Typography color="text.secondary">No hostel assigned yet.</Typography></CardContent></Card>
       ) : (
-        <>
-          <Grid container spacing={2.5} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Check-ins Today" value={stats.checkIns || 0} icon={LoginIcon} color="success" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Check-outs Today" value={stats.checkOuts || 0} icon={LogoutIcon} color="warning" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Pending Rent" value={stats.pendingRent || 0} icon={PaymentsIcon} color="error" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Open Complaints" value={stats.complaints || 0} icon={ReportProblemIcon} color="error" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Maintenance" value={stats.maintenance || 0} icon={BuildIcon} color="warning" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Visitors Today" value={stats.visitors || 0} icon={BadgeIcon} color="info" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <StatCard title="Staff Present" value={stats.attendance || 0} icon={EventAvailableIcon} color="success" />
-            </Grid>
-          </Grid>
-
-          <Grid container spacing={2.5}>
-            <Grid item xs={12} md={6}>
-              <Card>
-                <CardContent>
-                  <Typography variant="h6" fontWeight={600} gutterBottom>
-                    Room Status Distribution
-                  </Typography>
-                  <DoughnutChart
-                    labels={roomLabels.length ? roomLabels : ['No data']}
-                    data={roomCounts.length ? roomCounts : [0]}
-                    height={300}
-                  />
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-        </>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.45fr) minmax(0, 1fr)' },
+            gap: 1.5,
+            alignItems: 'stretch',
+          }}
+        >
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' },
+              gap: 1.5,
+            }}
+          >
+            <StatCard title="Check-ins Today" value={stats.checkIns || 0} icon={LoginIcon} color="success" size="small" />
+            <StatCard title="Check-outs Today" value={stats.checkOuts || 0} icon={LogoutIcon} color="warning" size="small" />
+            <StatCard title="Pending Rent" value={stats.pendingRent || 0} icon={PaymentsIcon} color="error" size="small" />
+            <StatCard title="Open Complaints" value={stats.complaints || 0} icon={ReportProblemIcon} color="error" size="small" />
+            <StatCard title="Maintenance" value={stats.maintenance || 0} icon={BuildIcon} color="warning" size="small" />
+            <StatCard title="Visitors Today" value={stats.visitors || 0} icon={BadgeIcon} color="info" size="small" />
+            <StatCard title="Staff Present" value={stats.attendance || 0} icon={EventAvailableIcon} color="success" size="small" />
+          </Box>
+          <Card sx={{ minWidth: 0, p: 2, display: 'flex', flexDirection: 'column' }}>
+            <Typography fontWeight={800} sx={{ fontSize: '1.05rem', mb: 1.5, letterSpacing: '-0.02em' }}>
+              Room status
+            </Typography>
+            {roomCounts.some((n) => n > 0) ? (
+              <>
+                <OccupancyRing occupied={occupied} vacant={vacant} size={150} />
+                {otherRooms.length > 0 && (
+                  <Box sx={{ mt: 2, height: 140 }}>
+                    <DoughnutChart
+                      compact
+                      legend
+                      labels={roomLabels}
+                      data={roomCounts}
+                      colors={roomColors}
+                    />
+                  </Box>
+                )}
+              </>
+            ) : (
+              <ChartEmptyState title="No rooms yet" hint="Room statuses will show here once the hostel has rooms." />
+            )}
+          </Card>
+        </Box>
       )}
     </Box>
   );

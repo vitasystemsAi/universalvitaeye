@@ -7,7 +7,6 @@ const {
 const { success, created, paginated, error } = require('../utils/response');
 const { getPagination, getSort } = require('../utils/pagination');
 const { passwordFields, hashPassword } = require('../helpers/password');
-const { assertHostelAccess } = require('../helpers/hostelAccess');
 const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
 const { nextCycleAfter } = require('../services/rentCycle');
 
@@ -28,7 +27,7 @@ const SKIP_FIELDS = new Set([
 ]);
 
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
-const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const NO_LOGIN_EMAIL_DOMAIN = 'nologin.vitastay.local';
 const PAYMENT_METHODS = ['cash', 'upi', 'card', 'bank', 'online'];
 const PAYMENT_METHOD_LABELS = {
@@ -43,8 +42,8 @@ const MOBILE_FIELDS = [
 ];
 
 const ID_FORMATS = {
-  aadhar: { label: 'Aadhaar', pattern: /^[2-9]\d{11}$/, hint: '12 digits, cannot start with 0 or 1' },
-  pan: { label: 'PAN', pattern: /^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$/, hint: '10 characters and the 4th letter must be P' },
+  aadhar: { label: 'Aadhaar', pattern: /^\d{12}$/, hint: '12 digits' },
+  pan: { label: 'PAN', pattern: /^[A-Z]{5}[0-9]{4}[A-Z]$/, hint: '5 letters + 4 digits + 1 letter' },
   passport: { label: 'Passport', pattern: /^[A-Z][0-9]{7}$/, hint: '1 letter + 7 digits' },
   driving_license: { label: 'Driving License', pattern: /^[A-Z]{2}[0-9]{2}[0-9A-Z]{6,12}$/, hint: 'state code + RTO code + number' },
   voter_id: { label: 'Voter ID', pattern: /^[A-Z]{3}[0-9]{7}$/, hint: '3 letters + 7 digits' },
@@ -60,19 +59,7 @@ const normalizeAndValidateIdentities = (identities) => {
     if (format && !format.pattern.test(identity.id_number)) {
       return `ID #${i + 1}: invalid ${format.label} number (${format.hint})`;
     }
-    if ((identity.document_type || identity.id_type) === 'aadhar' && /^(\d)\1{11}$/.test(identity.id_number)) {
-      return `ID #${i + 1}: invalid Aadhaar number`;
-    }
-    const type = identity.document_type || identity.id_type;
-    if (type === 'passport' || type === 'driving_license') {
-      if (!identity.expiry_date) return `ID #${i + 1}: expiry date is required`;
-      if (dayjs(identity.expiry_date).endOf('day').isBefore(dayjs())) {
-        return `ID #${i + 1}: document has expired`;
-      }
-    }
   }
-  const numbers = identities.map((identity) => identity?.id_number).filter(Boolean);
-  if (new Set(numbers).size !== numbers.length) return 'Each identity must have a different ID number';
   return null;
 };
 
@@ -81,64 +68,86 @@ const statusFilter = (value) => {
   return list.length > 1 ? { [Op.in]: list } : list[0];
 };
 
+const listWhere = async (base, query) => {
+  const where = { ...base };
+  if (query.status) where.status = statusFilter(query.status);
+  if (query.roomId) where.room_id = Number(query.roomId);
+  const today = dayjs().format('YYYY-MM-DD');
+  if (query.payment === 'due') where.next_rent_due_date = { [Op.lt]: today };
+  if (query.payment === 'clear') {
+    where[Op.and] = [{ [Op.or]: [{ next_rent_due_date: null }, { next_rent_due_date: { [Op.gte]: today } }] }];
+  }
+  const q = String(query.search || '').trim().slice(0, 80);
+  if (q) {
+    const like = { [Op.like]: `%${q}%` };
+    const users = await User.findAll({
+      where: { [Op.or]: [{ phone: like }, { first_name: like }, { last_name: like }] },
+      attributes: ['id'],
+    });
+    const search = { [Op.or]: [{ full_name: like }, { user_id: { [Op.in]: users.map((user) => user.id).concat([0]) } }] };
+    where[Op.and] = [...(where[Op.and] || []), search];
+  }
+  if (query.access === 'active' || query.access === 'restricted') {
+    const { GatePass } = require('../models');
+    const passWhere = { person_type: 'resident', access: 'open' };
+    if (query.hostelId) passWhere.hostel_id = Number(query.hostelId);
+    const open = await GatePass.findAll({ where: passWhere, attributes: ['person_id', 'hostel_id'] });
+    const ids = [...new Set(open.map((pass) => pass.person_id))];
+    const clause = query.access === 'active'
+      ? { [Op.in]: ids.length ? ids : [0] }
+      : { [Op.notIn]: ids.length ? ids : [0] };
+    where[Op.and] = [...(where[Op.and] || []), { id: clause }];
+  }
+  return where;
+};
+
+const roomIncludeFor = (RoomModel, query) => {
+  const floor = query.floor === undefined || query.floor === '' ? null : Number(query.floor);
+  const filtering = Number.isInteger(floor);
+  return {
+    model: RoomModel,
+    as: 'room',
+    attributes: ['id', 'room_number', 'floor', 'rent'],
+    required: filtering,
+    ...(filtering ? { where: { floor } } : {}),
+  };
+};
+
+const stampGateAccess = async (rows) => {
+  const ids = rows.map((row) => row.id).filter(Boolean);
+  if (!ids.length) return rows;
+  const { GatePass } = require('../models');
+  const passes = await GatePass.findAll({
+    where: { person_type: 'resident', person_id: { [Op.in]: ids } },
+    attributes: ['person_id', 'hostel_id', 'access'],
+  });
+  const held = new Set();
+  const open = new Set();
+  passes.forEach((pass) => {
+    const key = `${pass.hostel_id}:${pass.person_id}`;
+    if (pass.access === 'open') open.add(key);
+    else held.add(key);
+  });
+  return rows.map((row) => {
+    const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
+    row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+    return row;
+  });
+};
+
 const INACTIVE_STATUSES = ['inactive', 'moved_out'];
 const DUE_STATUSES = ['pending', 'partial', 'overdue'];
 
-/**
- * Open one hostel's tenant store. Never falls back to a mixed, all-hostel query.
- * A missing or foreign hostel is reported as not found so other hostels' records stay private.
- */
-const openTenantScope = async (req) => {
-  const master = require('../models');
+/** Rows listed from a branch database carry source=branch; everything else lives in the master DB. */
+const resolveTenantDb = async (req) => {
   const src = { ...req.query, ...req.body };
-  const requestedHostelId = Number(src.hostelId || src.hostel_id) || null;
-
-  if (req.user?.role === 'tenant') {
-    return {
-      db: master,
-      where: { id: req.params.id, user_id: req.user.id },
-      isolated: false,
-    };
+  const hostelId = Number(src.hostelId || src.hostel_id) || null;
+  if (hostelId && src.source === 'branch') {
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const ctx = await getModelsForHostel(hostelId);
+    if (ctx.hostel) return ctx.models;
   }
-
-  const hostelId = requestedHostelId;
-  if (!hostelId) {
-    const located = await master.Tenant.findByPk(req.params.id, { attributes: ['id', 'hostel_id'] });
-    if (!located) return { error: { status: 404, message: 'Tenant not found' } };
-    const access = await assertHostelAccess(req.user, located.hostel_id);
-    if (!access.ok) return { error: { status: 404, message: 'Tenant not found' } };
-    return {
-      db: master,
-      hostel: access.hostel,
-      where: { id: located.id, hostel_id: access.hostel.id },
-      isolated: false,
-    };
-  }
-
-  const access = await assertHostelAccess(req.user, hostelId);
-  if (!access.ok) return { error: { status: 404, message: 'Tenant not found' } };
-  const { getModelsForHostel } = require('../helpers/hostelContext');
-  const ctx = await getModelsForHostel(access.hostel);
-  const masterWhere = { id: req.params.id, hostel_id: access.hostel.id };
-  if (!ctx.isolated) {
-    return { db: master, hostel: access.hostel, where: masterWhere, isolated: false };
-  }
-
-  const branchRow = await ctx.models.Tenant.findByPk(req.params.id, { attributes: ['id'] });
-  const masterRow = await master.Tenant.findOne({ where: masterWhere, attributes: ['id'] });
-  const useBranch = src.source === 'branch' ? Boolean(branchRow) : Boolean(branchRow) && !masterRow;
-  if (useBranch) {
-    return {
-      db: ctx.models,
-      hostel: access.hostel,
-      where: { id: req.params.id },
-      isolated: true,
-    };
-  }
-  if (masterRow) {
-    return { db: master, hostel: access.hostel, where: masterWhere, isolated: false };
-  }
-  return { error: { status: 404, message: 'Tenant not found' } };
+  return require('../models');
 };
 
 const getPendingDues = async (db, tenantId, transaction) => {
@@ -166,6 +175,9 @@ const getPendingDues = async (db, tenantId, transaction) => {
   return { items, total: items.reduce((sum, item) => sum + item.balance, 0) };
 };
 
+const PERSON_NAME = /^[A-Za-z][A-Za-z .'-]{1,99}$/;
+const RELATION = /^[A-Za-z][A-Za-z .'-]{1,49}$/;
+
 const validateMobileFields = (body) => {
   for (const [field, label] of MOBILE_FIELDS) {
     const value = body[field];
@@ -173,6 +185,14 @@ const validateMobileFields = (body) => {
     if (!MOBILE_REGEX.test(String(value).trim())) {
       return `${label} must be 10 digits and start with 6, 7, 8 or 9`;
     }
+  }
+  const contactName = String(body.emergency_contact_name || '').trim();
+  const relation = String(body.emergency_contact_relation || '').trim();
+  if (contactName && !PERSON_NAME.test(contactName)) {
+    return 'Emergency contact name must be letters, not a number';
+  }
+  if (relation && !RELATION.test(relation)) {
+    return 'Relationship must be letters, such as Father or Spouse';
   }
   return null;
 };
@@ -201,156 +221,6 @@ const toBool = (value, defaultValue = false) => {
   if (value === undefined || value === null || value === '') return defaultValue;
   if (typeof value === 'boolean') return value;
   return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
-};
-
-const GENDERS = new Set(['male', 'female', 'other']);
-const BLOOD_GROUPS = new Set(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']);
-const MARITAL_STATUSES = new Set(['single', 'married', 'divorced', 'widowed', 'other']);
-const PERSON_NAME_RE = /^[A-Za-z][A-Za-z .'-]*$/;
-
-const tidyText = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
-
-const personNameError = (value, label) => {
-  const v = tidyText(value);
-  if (!v) return null;
-  const letters = (v.match(/[A-Za-z]/g) || []).length;
-  if (/\d/.test(v) || !PERSON_NAME_RE.test(v) || letters < 2 || v.length > 80) {
-    return `${label} must use letters only. Numbers are not allowed`;
-  }
-  return null;
-};
-
-const wordsError = (value, label, pattern, max) => {
-  const v = tidyText(value);
-  if (!v) return null;
-  if (v.length < 2 || v.length > max || !pattern.test(v)) {
-    return `${label} must use letters only. Numbers are not allowed`;
-  }
-  return null;
-};
-
-const addressError = (value, label, required) => {
-  const v = tidyText(value);
-  if (!v) return required ? `${label} is required` : null;
-  if (v.length < 10) return `${label} must be a complete address (at least 10 characters)`;
-  if (v.length > 500) return `${label} is too long`;
-  if (!/[A-Za-z]/.test(v)) return `${label} must include letters, not only numbers`;
-  return null;
-};
-
-const validateTenantAttributes = (body, { creating = false } = {}) => {
-  if (creating && !tidyText(body.full_name)) return 'Full name is required';
-  const fullNameError = personNameError(body.full_name, 'Full name');
-  if (fullNameError) return fullNameError;
-  if (body.full_name) body.full_name = tidyText(body.full_name);
-
-  if (creating && !body.date_of_birth) return 'Date of birth is required';
-  if (body.date_of_birth) {
-    const birth = dayjs(body.date_of_birth);
-    if (!birth.isValid() || birth.isAfter(dayjs(), 'day')) return 'Date of birth must be in the past';
-    const age = dayjs().diff(birth, 'year');
-    if (age < 16 || age > 100) return 'Tenant must be between 16 and 100 years old';
-  }
-
-  if (creating && !body.gender) return 'Gender is required';
-  if (body.gender && !GENDERS.has(String(body.gender))) return 'Select a valid gender';
-  if (body.blood_group && !BLOOD_GROUPS.has(String(body.blood_group))) return 'Select a valid blood group';
-  if (body.marital_status && !MARITAL_STATUSES.has(String(body.marital_status))) return 'Select a valid marital status';
-
-  if (creating && !tidyText(body.nationality)) return 'Nationality is required';
-  const nationalityError = wordsError(body.nationality, 'Nationality', /^[A-Za-z]+(?: [A-Za-z]+)*$/, 40);
-  if (nationalityError) return nationalityError;
-  if (body.nationality) body.nationality = tidyText(body.nationality);
-
-  const permanentError = addressError(body.permanent_address, 'Permanent address', creating);
-  if (permanentError) return permanentError;
-  if (body.permanent_address) body.permanent_address = tidyText(body.permanent_address);
-
-  const sameAddress = toBool(body.same_as_permanent, true);
-  if (!sameAddress) {
-    const currentError = addressError(body.current_address, 'Current address', creating);
-    if (currentError) return currentError;
-    if (body.current_address) body.current_address = tidyText(body.current_address);
-  }
-
-  if (body.email) {
-    const email = String(body.email).trim().toLowerCase();
-    if (!EMAIL_REGEX.test(email)) return 'Enter a valid email address';
-    body.email = email;
-  }
-  if (body.guardian_email) {
-    const email = String(body.guardian_email).trim().toLowerCase();
-    if (!EMAIL_REGEX.test(email)) return 'Enter a valid guardian email address';
-    body.guardian_email = email;
-  }
-
-  const emergencyNameError = personNameError(body.emergency_contact_name, 'Emergency contact name');
-  if (emergencyNameError) return emergencyNameError;
-  if (body.emergency_contact_name) body.emergency_contact_name = tidyText(body.emergency_contact_name);
-
-  const relationError = wordsError(
-    body.emergency_contact_relation,
-    'Relationship',
-    /^[A-Za-z]+(?:[ /-][A-Za-z]+)*$/,
-    40,
-  );
-  if (relationError) return relationError;
-  if (body.emergency_contact_relation) body.emergency_contact_relation = tidyText(body.emergency_contact_relation);
-
-  const emergencyAddressError = addressError(body.emergency_contact_address, 'Emergency contact address', false);
-  if (emergencyAddressError) return emergencyAddressError;
-  if (body.emergency_contact_address) body.emergency_contact_address = tidyText(body.emergency_contact_address);
-
-  const student = toBool(body.is_student, false);
-  if (student && !tidyText(body.guardian_name)) return 'Parent/Guardian details are mandatory for students';
-  if (student && !body.guardian_phone) return 'Guardian mobile number is required for students';
-  const guardianNameError = personNameError(body.guardian_name, 'Guardian name');
-  if (guardianNameError) return guardianNameError;
-  if (body.guardian_name) body.guardian_name = tidyText(body.guardian_name);
-
-  const occupationError = wordsError(
-    body.guardian_occupation,
-    'Occupation',
-    /^[A-Za-z]+(?:[ .'&-][A-Za-z]+)*$/,
-    60,
-  );
-  if (occupationError) return occupationError;
-  if (body.guardian_occupation) body.guardian_occupation = tidyText(body.guardian_occupation);
-
-  if (body.college) {
-    const college = tidyText(body.college);
-    if (
-      college.length < 2
-      || college.length > 120
-      || !/[A-Za-z]/.test(college)
-      || !/^[A-Za-z0-9][A-Za-z0-9 .,'&()-]*$/.test(college)
-    ) {
-      return 'Enter a valid college or institution name';
-    }
-    body.college = college;
-  }
-
-  const guardianAddressError = addressError(body.guardian_address, 'Guardian address', student);
-  if (guardianAddressError) return guardianAddressError;
-  if (body.guardian_address) body.guardian_address = tidyText(body.guardian_address);
-
-  const phone = String(body.phone || '').trim();
-  const pairs = [
-    ['alternate_phone', 'Alternate mobile must be different from the primary mobile number'],
-    ['emergency_contact_phone', 'Emergency contact mobile must be different from the tenant mobile number'],
-    ['guardian_phone', 'Guardian mobile must be different from the tenant mobile number'],
-  ];
-  for (const [field, message] of pairs) {
-    const value = String(body[field] || '').trim();
-    if (phone && value && phone === value) return message;
-  }
-  const emergency = String(body.emergency_contact_phone || '').trim();
-  const emergencyAlt = String(body.emergency_contact_alternate || '').trim();
-  if (emergency && emergencyAlt && emergency === emergencyAlt) {
-    return 'Emergency alternate number must be different from the emergency mobile number';
-  }
-
-  return null;
 };
 
 const splitFullName = (fullName = '', firstName = '', lastName = '') => {
@@ -396,6 +266,19 @@ const pickTenantFields = (body) => {
   return data;
 };
 
+const ID_COLUMNS = ['aadhar', 'pan', 'passport', 'driving_license', 'voter_id'];
+
+const hasMoveInKyc = (row) => {
+  const json = typeof row?.toJSON === 'function' ? row.toJSON() : (row || {});
+  if (ID_COLUMNS.some((key) => String(json[key] || '').trim())) return true;
+  return (json.documents || []).some((doc) => ID_COLUMNS.includes(doc.document_type) && (doc.id_number_cipher || doc.file_path));
+};
+
+const stampMoveInKyc = (json) => {
+  json.move_in_kyc = hasMoveInKyc(json);
+  return json;
+};
+
 const syncIdNumberColumns = (tenantData, identities = []) => {
   identities.forEach((identity) => {
     const type = identity.document_type || identity.id_type;
@@ -407,6 +290,29 @@ const syncIdNumberColumns = (tenantData, identities = []) => {
     if (type === 'driving_license') tenantData.driving_license = number;
     if (type === 'voter_id') tenantData.voter_id = number;
   });
+};
+
+const sanitizeTenantPayload = (tenant) => {
+  const json = typeof tenant?.toJSON === 'function' ? tenant.toJSON() : { ...tenant };
+  const { signPrivateUrl } = require('../services/uploadAccess');
+  const { serializeDocument, maskId } = require('../services/kycAtRest');
+  if (Array.isArray(json.documents)) {
+    json.documents = json.documents.map((doc) => serializeDocument(doc, { signUrl: signPrivateUrl }));
+  }
+  stampMoveInKyc(json);
+  if (json.aadhar) {
+    json.aadhar_masked = maskId(json.aadhar);
+    delete json.aadhar;
+  }
+  if (json.pan) {
+    json.pan_masked = maskId(json.pan);
+    delete json.pan;
+  }
+  delete json.passport;
+  delete json.driving_license;
+  delete json.voter_id;
+  if (json.photo) json.photo = signPrivateUrl(json.photo);
+  return json;
 };
 
 const saveIdentityDocuments = async ({ tenantId, identities, files, userId, transaction, DocumentModel }) => {
@@ -431,17 +337,25 @@ const saveIdentityDocuments = async ({ tenantId, identities, files, userId, tran
       other: 'ID Document',
     };
 
+    const kycAtRest = require('../services/kycAtRest');
+    let frontPath = `/uploads/tenants/${front.filename}`;
+    let backPath = back ? `/uploads/tenants/${back.filename}` : null;
+    frontPath = kycAtRest.encryptFileInPlace(frontPath);
+    if (backPath) backPath = kycAtRest.encryptFileInPlace(backPath);
+
     docs.push({
       tenant_id: tenantId,
       document_type: type,
-      title: `${labels[type] || 'ID'} - ${number}`,
-      id_number: number,
-      file_path: `/uploads/tenants/${front.filename}`,
-      back_file_path: back ? `/uploads/tenants/${back.filename}` : null,
+      title: `${labels[type] || 'ID'} - ****`,
+      id_number: null,
+      id_number_cipher: kycAtRest.encryptIdNumber(number),
+      file_path: frontPath,
+      back_file_path: backPath,
       expiry_date: identity.expiry_date || null,
       file_size: front.size,
       mime_type: front.mimetype,
       uploaded_by: userId,
+      is_encrypted: true,
     });
   }
 
@@ -455,123 +369,101 @@ exports.getAll = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
-    if (!hostelId) {
-      return error(res, 'Select a hostel. Tenant records are kept private to each hostel.', 400);
-    }
-
-    const access = await assertHostelAccess(req.user, hostelId);
-    if (!access.ok) return error(res, access.message, access.status);
-
     const { getModelsForHostel } = require('../helpers/hostelContext');
     const master = require('../models');
-    const ctx = await getModelsForHostel(access.hostel);
-    if (ctx.hostel.status === 'pending_approval') {
-      return paginated(res, [], { page, limit, total: 0 });
-    }
 
-    const filters = {};
-    if (req.query.status) filters.status = statusFilter(req.query.status);
-    if (req.query.roomId) filters.room_id = req.query.roomId;
+    if (hostelId) {
+      const ctx = await getModelsForHostel(hostelId);
+      if (!ctx.hostel) return error(res, 'Hostel not found', 404);
+      if (ctx.hostel.status === 'pending_approval') {
+        return paginated(res, [], { page, limit, total: 0 });
+      }
 
-    const search = String(req.query.search || '').trim();
-    if (search) {
-      const like = { [Op.like]: `%${search}%` };
-      const matchedUsers = await master.User.findAll({
-        where: { [Op.or]: [{ first_name: like }, { last_name: like }, { email: like }, { phone: like }] },
-        attributes: ['id'],
+      const where = await listWhere(ctx.isolated ? {} : { hostel_id: hostelId }, { ...req.query, hostelId });
+
+      const { count, rows } = await ctx.models.Tenant.findAndCountAll({
+        where,
+        include: [
+          roomIncludeFor(ctx.models.Room, req.query),
+          { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
+        ],
+        order: getSort(req.query, ['created_at', 'move_in_date']),
+        limit,
+        offset,
       });
-      const userIds = matchedUsers.map((user) => user.id);
-      filters[Op.or] = [
-        { full_name: like },
-        ...(userIds.length ? [{ user_id: { [Op.in]: userIds } }] : []),
-      ];
+
+      const userIds = rows.map((r) => r.user_id).filter(Boolean);
+      const users = userIds.length
+        ? await master.User.findAll({
+          where: { id: userIds },
+          attributes: { exclude: ['password'] },
+        })
+        : [];
+      const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
+
+      const mapped = rows.map((row) => {
+        const json = row.toJSON();
+        json.user = userMap[row.user_id] || null;
+        json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
+        if (ctx.isolated) json.source = 'branch';
+        stampMoveInKyc(json);
+        return json;
+      });
+
+      return paginated(res, await stampGateAccess(mapped), { page, limit, total: count });
     }
 
-    const order = getSort(req.query, ['created_at', 'move_in_date']);
-    const loadRows = (models, where) => {
-      const include = [];
-      if (models.Tenant.associations?.room && models.Room) {
-        include.push({ model: models.Room, as: 'room', attributes: ['id', 'room_number', 'floor'], required: false });
-      }
-      if (models.Tenant.associations?.bed && models.Bed) {
-        include.push({ model: models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false });
-      }
-      return models.Tenant.findAll({ where, include, order });
-    };
+    const where = await listWhere({}, req.query);
 
-    const masterRows = await loadRows(master, { ...filters, hostel_id: hostelId });
-    const branchRows = ctx.isolated ? await loadRows(ctx.models, filters) : [];
-    const combined = [...branchRows, ...masterRows];
-    const sortField = order[0][0];
-    const sortDir = order[0][1] === 'ASC' ? 1 : -1;
-    combined.sort((a, b) => {
-      const left = a[sortField] ? new Date(a[sortField]).getTime() : 0;
-      const right = b[sortField] ? new Date(b[sortField]).getTime() : 0;
-      return (left - right) * sortDir;
+    const { count, rows } = await Tenant.findAndCountAll({
+      where,
+      include: [
+        { model: User, as: 'user', attributes: { exclude: ['password'] } },
+        { model: Hostel, as: 'hostel', attributes: ['id', 'name', 'database_name', 'capacity'] },
+        roomIncludeFor(Room, req.query),
+        { model: Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
+      ],
+      order: getSort(req.query, ['created_at', 'move_in_date']),
+      limit,
+      offset,
     });
 
-    const pageRows = combined.slice(offset, offset + limit);
-    const userIds = pageRows.map((r) => r.user_id).filter(Boolean);
-    const users = userIds.length
-      ? await master.User.findAll({
-        where: { id: userIds },
-        attributes: { exclude: ['password', 'password_plain'] },
-      })
-      : [];
-    const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
-    const branchIds = new Set(branchRows.map((row) => row.id));
-
-    const mapped = pageRows.map((row) => {
-      const json = row.toJSON();
-      json.user = userMap[row.user_id] || null;
-      json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
-      json.hostel_id = ctx.hostel.id;
-      if (branchIds.has(row.id) && branchRows.includes(row)) json.source = 'branch';
-      return json;
-    });
-
-    return paginated(res, mapped, { page, limit, total: combined.length });
+    return paginated(res, await stampGateAccess(rows.map((row) => stampMoveInKyc(row.toJSON()))), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
 };
 
-const HOSTEL_BILL_ATTRIBUTES = ['id', 'name', 'address', 'city', 'state', 'pincode', 'contact_phone', 'contact_email', 'logo'];
-const SAFE_USER_ATTRIBUTES = { exclude: ['password', 'password_plain'] };
+const HOSTEL_BILL_ATTRIBUTES = ['id', 'name', 'address', 'city', 'state', 'pincode', 'contact_phone', 'contact_email'];
+const SAFE_USER_ATTRIBUTES = { exclude: ['password'] };
 
 exports.getById = async (req, res, next) => {
   try {
     const master = require('../models');
-    const scope = await openTenantScope(req);
-    if (scope.error) return error(res, scope.error.message, scope.error.status);
+    const db = await resolveTenantDb(req);
 
-    if (!scope.isolated) {
-      const tenant = await scope.db.Tenant.findOne({
-        where: scope.where,
+    if (db === master) {
+      const tenant = await Tenant.findByPk(req.params.id, {
         include: [
           { model: User, as: 'user', attributes: SAFE_USER_ATTRIBUTES },
           'hostel', 'room', 'bed', 'documents', 'rentPayments',
         ],
       });
       if (!tenant) return error(res, 'Tenant not found', 404);
-      return success(res, tenant);
+      return success(res, sanitizeTenantPayload(tenant));
     }
 
-    const tenant = await scope.db.Tenant.findOne({
-      where: scope.where,
+    const tenant = await db.Tenant.findByPk(req.params.id, {
       include: [
-        { model: scope.db.Room, as: 'room', required: false },
-        { model: scope.db.Bed, as: 'bed', required: false },
-        { model: scope.db.TenantDocument, as: 'documents', required: false },
+        { model: db.Room, as: 'room', required: false },
+        { model: db.Bed, as: 'bed', required: false },
+        { model: db.TenantDocument, as: 'documents', required: false },
       ],
     });
     if (!tenant) return error(res, 'Tenant not found', 404);
-    const json = tenant.toJSON();
+    const json = sanitizeTenantPayload(tenant);
     json.user = await master.User.findByPk(tenant.user_id, { attributes: SAFE_USER_ATTRIBUTES });
-    json.hostel = scope.hostel
-      ? { id: scope.hostel.id, name: scope.hostel.name }
-      : await master.Hostel.findByPk(tenant.hostel_id, { attributes: HOSTEL_BILL_ATTRIBUTES });
-    json.hostel_id = scope.hostel?.id || tenant.hostel_id;
+    json.hostel = await master.Hostel.findByPk(tenant.hostel_id, { attributes: HOSTEL_BILL_ATTRIBUTES });
     json.source = 'branch';
     return success(res, json);
   } catch (err) {
@@ -598,10 +490,8 @@ const mapTransaction = (ft) => {
 exports.getPayments = async (req, res, next) => {
   try {
     const master = require('../models');
-    const scope = await openTenantScope(req);
-    if (scope.error) return error(res, scope.error.message, scope.error.status);
-    const db = scope.db;
-    const tenant = await db.Tenant.findOne({ where: scope.where });
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id);
     if (!tenant) return error(res, 'Tenant not found', 404);
 
     const payments = await db.RentPayment.findAll({
@@ -655,17 +545,6 @@ exports.create = async (req, res, next) => {
   let hostelTx = null;
   try {
     const body = req.body || {};
-    const mobileError = validateMobileFields(body);
-    if (mobileError) {
-      await t.rollback();
-      return error(res, mobileError, 400);
-    }
-    const attributeError = validateTenantAttributes(body, { creating: true });
-    if (attributeError) {
-      await t.rollback();
-      return error(res, attributeError, 400);
-    }
-
     const email = body.email ? String(body.email).trim().toLowerCase() : '';
     const phone = body.phone ? String(body.phone).trim() : '';
     const fullName = body.full_name;
@@ -678,6 +557,17 @@ exports.create = async (req, res, next) => {
     if (!fullName || !hostel_id || !phone) {
       await t.rollback();
       return error(res, 'Full name, mobile and hostel are required', 400);
+    }
+
+    const mobileError = validateMobileFields(body);
+    if (mobileError) {
+      await t.rollback();
+      return error(res, mobileError, 400);
+    }
+
+    if (email && !EMAIL_REGEX.test(email)) {
+      await t.rollback();
+      return error(res, 'Enter a valid email address', 400);
     }
 
     if (createLogin) {
@@ -700,10 +590,12 @@ exports.create = async (req, res, next) => {
       await t.rollback();
       return error(res, 'Hostel/branch is awaiting Super Admin approval', 403);
     }
-    const hostelAccess = await assertHostelAccess(req.user, catalogHostel.id);
-    if (!hostelAccess.ok) {
-      await t.rollback();
-      return error(res, hostelAccess.message, hostelAccess.status);
+    if (createLogin) {
+      const { entitlementsOf, UPGRADE_COPY } = require('../services/ownerPlan');
+      if (!entitlementsOf(catalogHostel).tenant_portal) {
+        await t.rollback();
+        return error(res, UPGRADE_COPY.tenant_portal, 403);
+      }
     }
 
     const identities = parseMaybeJson(body.identities, []);
@@ -732,6 +624,11 @@ exports.create = async (req, res, next) => {
       }
     }
 
+    if (toBool(body.is_student, false) && !body.guardian_name) {
+      await t.rollback();
+      return error(res, 'Parent/Guardian details are mandatory for students', 400);
+    }
+
     const payments = parsePaymentSplits(body.payments);
     if (payments.some((p) => !PAYMENT_METHODS.includes(p.method))) {
       await t.rollback();
@@ -749,7 +646,7 @@ exports.create = async (req, res, next) => {
     // Tenant rows require a user record; tenants without login get a disabled, password-less profile user.
     const credentialFields = createLogin
       ? await passwordFields(body.password)
-      : { password: await hashPassword(crypto.randomBytes(32).toString('hex')), password_plain: null };
+      : { password: await hashPassword(crypto.randomBytes(32).toString('hex')) };
 
     const user = await User.create({
       email: email || placeholderEmail(),
@@ -886,6 +783,7 @@ exports.create = async (req, res, next) => {
 
     await t.commit();
     if (ctx.isolated && hostelTx) await hostelTx.commit();
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel_id);
 
     const result = await db.Tenant.findByPk(tenant.id, {
       include: [
@@ -931,26 +829,12 @@ exports.update = async (req, res, next) => {
       await t.rollback();
       return error(res, 'Tenant not found', 404);
     }
-    const access = await assertHostelAccess(req.user, tenant.hostel_id);
-    if (!access.ok) {
-      await t.rollback();
-      return error(res, 'Tenant not found', 404);
-    }
 
     const body = req.body || {};
-    if (body.hostel_id && Number(body.hostel_id) !== Number(tenant.hostel_id)) {
-      await t.rollback();
-      return error(res, 'A tenant stays in their own hostel and cannot be moved to another hostel here', 400);
-    }
     const mobileError = validateMobileFields(body);
     if (mobileError) {
       await t.rollback();
       return error(res, mobileError, 400);
-    }
-    const attributeError = validateTenantAttributes(body, { creating: false });
-    if (attributeError) {
-      await t.rollback();
-      return error(res, attributeError, 400);
     }
     if (body.status && INACTIVE_STATUSES.includes(body.status) && !INACTIVE_STATUSES.includes(tenant.status)) {
       await t.rollback();
@@ -982,6 +866,14 @@ exports.update = async (req, res, next) => {
     if (body.hostel_id) tenantData.hostel_id = Number(body.hostel_id);
     if (body.room_id !== undefined) tenantData.room_id = body.room_id ? Number(body.room_id) : null;
     if (body.bed_id !== undefined) tenantData.bed_id = body.bed_id ? Number(body.bed_id) : null;
+    if (body.rent_due_day !== undefined && body.rent_due_day !== '') {
+      const day = Number(body.rent_due_day);
+      if (!Number.isInteger(day) || day < 1 || day > 28) {
+        await t.rollback();
+        return error(res, 'Rent due day must be between 1 and 28', 422);
+      }
+      tenantData.rent_due_day = day;
+    }
     if (body.status) tenantData.status = body.status;
 
     await tenant.update(tenantData, { transaction: t });
@@ -1007,17 +899,90 @@ exports.update = async (req, res, next) => {
   }
 };
 
+/**
+ * DEC-04 — activate a pending online booking resident when they arrive / take keys.
+ * Bed was already occupied on Confirm; this only flips tenant.status pending → active.
+ */
+exports.checkIn = async (req, res, next) => {
+  try {
+    const master = require('../models');
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { createAuditLog } = require('../helpers/audit');
+    const hostelId = Number(req.body.hostel_id || req.body.hostelId || req.query.hostelId || req.query.hostel_id) || null;
+
+    let tenant = null;
+    let ctx = null;
+    if (hostelId) {
+      ctx = await getModelsForHostel(hostelId);
+      tenant = await ctx.models.Tenant.findByPk(req.params.id);
+    }
+    if (!tenant) {
+      tenant = await master.Tenant.findByPk(req.params.id);
+      if (tenant) {
+        ctx = await getModelsForHostel(tenant.hostel_id);
+        if (ctx.isolated) {
+          tenant = await ctx.models.Tenant.findByPk(req.params.id);
+        }
+      }
+    }
+    if (!tenant || !ctx?.hostel) return error(res, 'Tenant not found', 404);
+
+    if (req.user.role === 'owner' && Number(ctx.hostel.owner_id) !== Number(req.user.id)) {
+      return error(res, 'Forbidden', 403);
+    }
+    if (req.user.role === 'supervisor') {
+      const { SupervisorHostel } = master;
+      const assigned = await SupervisorHostel.findOne({
+        where: { supervisor_id: req.user.id, hostel_id: ctx.hostel.id },
+      });
+      if (!assigned) return error(res, 'Forbidden', 403);
+    }
+
+    if (tenant.status === 'active') {
+      return success(res, tenant, 'Already checked in');
+    }
+    if (tenant.status !== 'pending') {
+      return error(res, 'Only pending residents can be checked in', 422);
+    }
+    if (!tenant.bed_id) {
+      return error(res, 'This resident has no bed to check in to', 422);
+    }
+
+    const identities = parseMaybeJson(req.body.identities, []);
+    const incoming = (req.body.id_type && req.body.id_number)
+      ? [{ document_type: req.body.id_type, id_number: req.body.id_number }, ...identities]
+      : identities;
+    const idError = normalizeAndValidateIdentities(incoming);
+    if (idError) return error(res, idError, 422);
+    const idPatch = {};
+    if (incoming.length) syncIdNumberColumns(idPatch, incoming);
+
+    if (!incoming.length && !hasMoveInKyc(tenant)) {
+      return error(res, 'Record this resident’s ID before move-in. The owner or supervisor takes KYC. Check-in stays blocked until an ID is on file.', 422);
+    }
+
+    await tenant.update({ ...idPatch, status: 'active' });
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'TENANT_CHECK_IN',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      oldValues: { status: 'pending' },
+      newValues: { status: 'active', bed_id: tenant.bed_id },
+      req,
+    });
+    return success(res, tenant, 'Resident checked in');
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.moveOut = async (req, res, next) => {
   const { sequelize } = require('../models');
   const t = await sequelize.transaction();
   try {
     const tenant = await Tenant.findByPk(req.params.id, { transaction: t });
     if (!tenant) {
-      await t.rollback();
-      return error(res, 'Tenant not found', 404);
-    }
-    const access = await assertHostelAccess(req.user, tenant.hostel_id);
-    if (!access.ok) {
       await t.rollback();
       return error(res, 'Tenant not found', 404);
     }
@@ -1041,6 +1006,14 @@ exports.moveOut = async (req, res, next) => {
     }
 
     await t.commit();
+    require('../services/occupancySnapshot').scheduleOccupancyRefresh(tenant.hostel_id);
+    require('../services/vitaEyePrivacy').revokeStayForPerson({
+      hostelId: tenant.hostel_id,
+      personType: 'resident',
+      personId: tenant.id,
+      reason: 'moved_out',
+    }).catch(() => {});
+    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
     return success(res, tenant, 'Tenant moved out successfully');
   } catch (err) {
     await t.rollback();
@@ -1050,11 +1023,8 @@ exports.moveOut = async (req, res, next) => {
 
 exports.getDues = async (req, res, next) => {
   try {
-    const scope = await openTenantScope(req);
-    if (scope.error) return error(res, scope.error.message, scope.error.status);
-    const db = scope.db;
-    const tenant = await db.Tenant.findOne({
-      where: scope.where,
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id, {
       include: [
         { model: db.Room, as: 'room', attributes: ['id', 'room_number', 'floor'], required: false },
         { model: db.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
@@ -1080,12 +1050,10 @@ exports.getDues = async (req, res, next) => {
 exports.deactivate = async (req, res, next) => {
   let t = null;
   try {
-    const scope = await openTenantScope(req);
-    if (scope.error) return error(res, scope.error.message, scope.error.status);
-    const db = scope.db;
+    const db = await resolveTenantDb(req);
     t = await db.sequelize.transaction();
 
-    const tenant = await db.Tenant.findOne({ where: scope.where, transaction: t, lock: t.LOCK.UPDATE });
+    const tenant = await db.Tenant.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!tenant) {
       await t.rollback();
       return error(res, 'Tenant not found', 404);
@@ -1144,6 +1112,14 @@ exports.deactivate = async (req, res, next) => {
       await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
     }
 
+    require('../services/vitaEyePrivacy').revokeStayForPerson({
+      hostelId: tenant.hostel_id,
+      personType: 'resident',
+      personId: tenant.id,
+      reason: 'inactive',
+    }).catch(() => {});
+    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
+
     return success(res, { id: tenant.id, status: tenant.status, vacated_bed: vacatedBed }, vacatedBed
       ? `Tenant marked inactive and bed ${vacatedBed.bed_number} is now available`
       : 'Tenant marked inactive');
@@ -1152,5 +1128,44 @@ exports.deactivate = async (req, res, next) => {
       try { await t.rollback(); } catch { /* ignore */ }
     }
     next(err);
+  }
+};
+
+exports.getAccessLog = async (req, res, next) => {
+  try {
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id);
+    if (!tenant) return error(res, 'Tenant not found', 404);
+    const { Hostel, GateDevice, GatePass, GateScan } = require('../models');
+    const { opsFor, standingFor } = require('../services/gateSync');
+    const { groupScansByDay } = require('../services/gateDays');
+    const hostel = await Hostel.findByPk(tenant.hostel_id);
+    const ops = hostel ? await opsFor(hostel) : db;
+    const decision = await standingFor(ops, tenant.hostel_id, 'resident', tenant.id);
+    const devices = await GateDevice.findAll({
+      where: { hostel_id: tenant.hostel_id },
+      order: [['name', 'ASC']],
+    });
+    const pass = await GatePass.findOne({
+      where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
+      order: [['id', 'DESC']],
+    });
+    const scans = await GateScan.findAll({
+      where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
+      include: [{ model: GateDevice, as: 'device', attributes: ['name', 'serial'] }],
+      order: [['scanned_at', 'DESC']],
+      limit: 2000,
+    });
+    const grouped = groupScansByDay(scans.map((row) => row.toJSON()));
+    return success(res, {
+      devices,
+      pass,
+      standing: decision.standing,
+      access: decision.access,
+      reason: decision.reason,
+      ...grouped,
+    });
+  } catch (err) {
+    return next(err);
   }
 };

@@ -7,7 +7,6 @@ const {
   Maintenance, Staff, User,
 } = require('../models');
 const { success } = require('../utils/response');
-const { listAccessibleHostelIds, enforceHostel } = require('../helpers/hostelAccess');
 
 const buildDateFilter = (query, field = 'created_at') => {
   const filter = {};
@@ -21,23 +20,42 @@ const buildDateFilter = (query, field = 'created_at') => {
 
 exports.occupancyReport = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
-    const where = {};
-    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    const { loadHostelStats } = require('../services/occupancySnapshot');
+    let hostels;
+    if (req.query.hostelId) {
+      const hostel = await Hostel.findByPk(req.query.hostelId, {
+        attributes: ['id', 'name', 'database_name'],
+      });
+      hostels = hostel ? [hostel] : [];
+    } else if (req.user.role === 'owner') {
+      hostels = await Hostel.findAll({
+        where: { owner_id: req.user.id },
+        attributes: ['id', 'name', 'database_name'],
+      });
+    } else {
+      const { SupervisorHostel } = require('../models');
+      const assigned = await SupervisorHostel.findAll({ where: { supervisor_id: req.user.id } });
+      hostels = await Hostel.findAll({
+        where: { id: assigned.map((row) => row.hostel_id) },
+        attributes: ['id', 'name', 'database_name'],
+      });
+    }
 
-    const rooms = await Room.findAll({
-      where,
-      attributes: ['status', [fn('COUNT', col('id')), 'count']],
-      group: ['status'],
-      raw: true,
-    });
-
-    const total = rooms.reduce((sum, r) => sum + parseInt(r.count, 10), 0);
-    const occupied = rooms.find((r) => r.status === 'occupied')?.count || 0;
+    let occupied = 0;
+    let vacant = 0;
+    for (const hostel of hostels) {
+      const stats = await loadHostelStats(hostel);
+      if (!stats) continue;
+      occupied += stats.occupiedRooms;
+      vacant += stats.vacantRooms;
+    }
+    const total = occupied + vacant;
 
     return success(res, {
-      rooms,
+      rooms: [
+        { status: 'occupied', count: occupied },
+        { status: 'vacant', count: vacant },
+      ],
       total,
       occupancyRate: total > 0 ? Math.round((occupied / total) * 100) : 0,
     });
@@ -48,8 +66,6 @@ exports.occupancyReport = async (req, res, next) => {
 
 exports.rentCollectionReport = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const where = { status: 'paid', ...buildDateFilter(req.query, 'paid_date') };
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.monthYear) where.month_year = req.query.monthYear;
@@ -61,7 +77,15 @@ exports.rentCollectionReport = async (req, res, next) => {
     });
 
     const total = payments.reduce((sum, p) => sum + parseFloat(p.paid_amount), 0);
-    return success(res, { payments, total });
+    const byMonthMap = new Map();
+    payments.forEach((p) => {
+      const key = p.month_year || (p.paid_date ? dayjs(p.paid_date).format('YYYY-MM') : 'unknown');
+      byMonthMap.set(key, (byMonthMap.get(key) || 0) + parseFloat(p.paid_amount || 0));
+    });
+    const byMonth = [...byMonthMap.entries()]
+      .sort(([a], [b]) => String(a).localeCompare(String(b)))
+      .map(([month_year, amount]) => ({ month_year, total: amount }));
+    return success(res, { payments, total, byMonth });
   } catch (err) {
     next(err);
   }
@@ -69,8 +93,6 @@ exports.rentCollectionReport = async (req, res, next) => {
 
 exports.pendingRentReport = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const where = { status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
 
@@ -89,8 +111,6 @@ exports.pendingRentReport = async (req, res, next) => {
 
 exports.expenseReport = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const where = buildDateFilter(req.query, 'expense_date');
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.category) where.category = req.query.category;
@@ -108,7 +128,15 @@ exports.expenseReport = async (req, res, next) => {
     });
 
     const total = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
-    return success(res, { expenses, byCategory, total });
+    const byMonthMap = new Map();
+    expenses.forEach((row) => {
+      const key = row.expense_date ? dayjs(row.expense_date).format('YYYY-MM') : 'unknown';
+      byMonthMap.set(key, (byMonthMap.get(key) || 0) + parseFloat(row.amount || 0));
+    });
+    const byMonth = [...byMonthMap.entries()]
+      .sort(([a], [b]) => String(a).localeCompare(String(b)))
+      .map(([month_year, amount]) => ({ month_year, total: amount }));
+    return success(res, { expenses, byCategory, byMonth, total });
   } catch (err) {
     next(err);
   }
@@ -116,28 +144,51 @@ exports.expenseReport = async (req, res, next) => {
 
 exports.financeSummary = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const hostelId = req.query.hostelId;
-    const monthYear = req.query.monthYear || dayjs().format('YYYY-MM');
-
-    const incomeWhere = { status: 'paid', month_year: monthYear };
+    const monthYear = req.query.monthYear;
+    const incomeWhere = { status: 'paid' };
     const expenseWhere = {};
     if (hostelId) {
       incomeWhere.hostel_id = hostelId;
       expenseWhere.hostel_id = hostelId;
     }
+    if (monthYear) {
+      incomeWhere.month_year = monthYear;
+      expenseWhere.expense_date = {
+        [Op.gte]: dayjs(`${monthYear}-01`).startOf('month').format('YYYY-MM-DD'),
+        [Op.lte]: dayjs(`${monthYear}-01`).endOf('month').format('YYYY-MM-DD'),
+      };
+    } else if (req.query.startDate || req.query.endDate) {
+      Object.assign(incomeWhere, buildDateFilter(req.query, 'paid_date'));
+      Object.assign(expenseWhere, buildDateFilter(req.query, 'expense_date'));
+    } else {
+      const ym = dayjs().format('YYYY-MM');
+      incomeWhere.month_year = ym;
+      expenseWhere.expense_date = {
+        [Op.gte]: dayjs().startOf('month').format('YYYY-MM-DD'),
+        [Op.lte]: dayjs().endOf('month').format('YYYY-MM-DD'),
+      };
+    }
 
-    const [income, expenses] = await Promise.all([
+    const [income, expenses, monthlyIncome] = await Promise.all([
       RentPayment.sum('paid_amount', { where: incomeWhere }),
       Expense.sum('amount', { where: expenseWhere }),
+      RentPayment.findAll({
+        attributes: ['month_year', [fn('SUM', col('paid_amount')), 'total']],
+        where: incomeWhere,
+        group: ['month_year'],
+        order: [['month_year', 'ASC']],
+        raw: true,
+      }),
     ]);
 
     return success(res, {
       income: income || 0,
       expenses: expenses || 0,
       profit: (income || 0) - (expenses || 0),
-      monthYear,
+      balance: (income || 0) - (expenses || 0),
+      monthYear: monthYear || null,
+      monthlyIncome: monthlyIncome || [],
     });
   } catch (err) {
     next(err);
@@ -146,8 +197,6 @@ exports.financeSummary = async (req, res, next) => {
 
 exports.exportExcel = async (req, res, next) => {
   try {
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const { type } = req.query;
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Report');
@@ -193,22 +242,18 @@ exports.globalSearch = async (req, res, next) => {
     if (!q || q.length < 2) return success(res, { tenants: [], rooms: [], visitors: [], staff: [], complaints: [] });
 
     const like = { [Op.like]: `%${q}%` };
-    const hostelIds = await listAccessibleHostelIds(req.user);
-    const hostelScope = hostelIds ? { hostel_id: { [Op.in]: hostelIds.length ? hostelIds : [0] } } : {};
     const [tenants, rooms, visitors, staff, complaints] = await Promise.all([
       Tenant.findAll({
-        where: hostelScope,
         limit: 5,
         include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }, { email: like }] } }],
       }),
-      Room.findAll({ where: { room_number: like, ...hostelScope }, limit: 5, include: ['hostel'] }),
-      Visitor.findAll({ where: { [Op.or]: [{ name: like }, { phone: like }], ...hostelScope }, limit: 5 }),
+      Room.findAll({ where: { room_number: like }, limit: 5, include: ['hostel'] }),
+      Visitor.findAll({ where: { [Op.or]: [{ name: like }, { phone: like }] }, limit: 5 }),
       Staff.findAll({
-        where: hostelScope,
         limit: 5,
         include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }] } }],
       }),
-      Complaint.findAll({ where: { title: like, ...hostelScope }, limit: 5 }),
+      Complaint.findAll({ where: { title: like }, limit: 5 }),
     ]);
 
     return success(res, { tenants, rooms, visitors, staff, complaints });

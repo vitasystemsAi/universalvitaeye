@@ -1,12 +1,18 @@
-import { Box, Skeleton, Card, CardContent, Grid } from '@mui/material';
+import { Box, Skeleton, Card, CardContent, Grid, alpha } from '@mui/material';
+import { brand } from '../../styles/theme';
+
+/** Skeletons sit on the calm mist surface, so they must be navy-tinted or the page looks blank. */
+const onSurface = {
+  bgcolor: alpha(brand.navy, 0.08),
+};
 
 const LoadingSkeleton = ({ variant = 'card', rows = 5, columns = 4 }) => {
   if (variant === 'table') {
     return (
       <Box>
-        <Skeleton variant="rounded" height={48} sx={{ mb: 1, borderRadius: 2 }} />
+        <Skeleton variant="rounded" height={48} sx={{ mb: 1, borderRadius: 2, ...onSurface }} />
         {Array.from({ length: rows }).map((_, i) => (
-          <Skeleton key={i} variant="rounded" height={52} sx={{ mb: 0.5, borderRadius: 1 }} />
+          <Skeleton key={i} variant="rounded" height={52} sx={{ mb: 0.5, borderRadius: 1, ...onSurface }} />
         ))}
       </Box>
     );
@@ -35,16 +41,29 @@ const LoadingSkeleton = ({ variant = 'card', rows = 5, columns = 4 }) => {
   if (variant === 'dashboard') {
     return (
       <Box>
-        <Skeleton variant="rounded" height={28} width={220} sx={{ mb: 1.5, borderRadius: 1 }} />
-        <Skeleton variant="rounded" height={64} sx={{ mb: 1.5, borderRadius: 2 }} />
-        <Grid container spacing={1.5}>
-          <Grid item xs={12} md={8}>
-            <Skeleton variant="rounded" height={250} sx={{ borderRadius: 2 }} />
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <Skeleton variant="rounded" height={250} sx={{ borderRadius: 2 }} />
-          </Grid>
-        </Grid>
+        <Skeleton variant="rounded" height={28} width={220} sx={{ mb: 1.5, borderRadius: 1, ...onSurface }} />
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
+            gap: 1.5,
+            mb: 1.5,
+          }}
+        >
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} variant="rounded" height={96} sx={{ borderRadius: 2, ...onSurface }} />
+          ))}
+        </Box>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.6fr) minmax(0, 1fr)' },
+            gap: 1.5,
+          }}
+        >
+          <Skeleton variant="rounded" height={220} sx={{ borderRadius: 2, ...onSurface }} />
+          <Skeleton variant="rounded" height={220} sx={{ borderRadius: 2, ...onSurface }} />
+        </Box>
       </Box>
     );
   }

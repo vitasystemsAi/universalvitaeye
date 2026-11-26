@@ -98,7 +98,9 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const balance = Math.max(0, total - paid);
   // A partial payment (or a single installment) gets a receipt for the received amount only.
   const receivedAmount = payment.receipt_amount != null ? parseFloat(payment.receipt_amount) || 0 : paid;
-  const isReceipt = receivedAmount > 0 && receivedAmount + 0.009 < total;
+  const isPartial = receivedAmount > 0 && receivedAmount + 0.009 < total;
+  const isFullyPaid = payment.status === 'paid' || (receivedAmount > 0 && !isPartial);
+  const isReceipt = isPartial || isFullyPaid;
   const statusKey = isReceipt ? 'paid' : (payment.status || 'pending');
   const status = isReceipt ? 'received' : statusKey.replace(/_/g, ' ');
   const statusColor = STATUS_COLORS[statusKey] || STATUS_COLORS.pending;
@@ -127,7 +129,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const extensionLabel = `Due Date Extension${extensionDays > 0 ? ` (${extensionDays} day${extensionDays === 1 ? '' : 's'}`
     + `${payment.original_due_date ? `, from ${dayjs(payment.original_due_date).format('DD MMM')}` : ''})` : ''}`;
 
-  const chargeRows = isReceipt
+  const chargeRows = isPartial
     ? [[`Part payment towards ${towards} — against Invoice ${invoiceRef}`, formatCurrency(receivedAmount)]]
     : [
       [`Monthly Rent (${monthDisplay})`, formatCurrency(payment.amount ?? total)],
@@ -135,6 +137,8 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
       penalty > 0 ? ['Late Fee / Penalty', formatCurrency(penalty)] : null,
       extension > 0 ? [extensionLabel, formatCurrency(extension)] : null,
       discount > 0 ? ['Discount', `- ${formatCurrency(discount)}`] : null,
+      Number(payment.cgst_amount) > 0 ? [`CGST ${Number(payment.gst_rate) / 2}%`, formatCurrency(payment.cgst_amount)] : null,
+      Number(payment.sgst_amount) > 0 ? [`SGST ${Number(payment.gst_rate) / 2}%`, formatCurrency(payment.sgst_amount)] : null,
     ].filter(Boolean);
 
   const e = escapeHtml;
@@ -171,20 +175,20 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
       font-weight: 600;
       cursor: pointer;
     }
-    .print-btn { background: #002D62; color: #fff; }
-    .close-btn { background: #fff; color: #1C2B3A; border: 1px solid #cfd8e1 !important; }
+    .print-btn { background: #77D626; color: #0F172A; }
+    .close-btn { background: #F7F2E2; color: #0F172A; border: 1px solid rgba(11, 29, 58, 0.2) !important; }
 
     .sheet {
       width: 210mm;
       height: 148mm;
       margin: 0 auto 24px;
       padding: 7mm 9mm 5mm;
-      background: #fff;
+      background: #F7F2E2;
       box-shadow: 0 6px 24px rgba(0, 45, 98, 0.15);
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      border-top: 4px solid #002D62;
+      border-top: 4px solid #0B1D3A;
     }
 
     .header {
@@ -193,7 +197,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
       align-items: flex-start;
       gap: 12px;
       padding-bottom: 3mm;
-      border-bottom: 1.5px solid #002D62;
+      border-bottom: 1.5px solid #0B1D3A;
     }
     .brand { display: flex; gap: 10px; align-items: center; min-width: 0; }
     .brand img { width: 40px; height: 40px; object-fit: contain; border-radius: 6px; }
@@ -201,7 +205,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
       margin: 0;
       font-size: 20px;
       font-weight: 800;
-      color: #002D62;
+      color: #0B1D3A;
       letter-spacing: 0.01em;
       line-height: 1.15;
     }
@@ -295,8 +299,8 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
     .totals .paid span:last-child { color: #15803D; font-weight: 600; }
     .totals .due span:last-child { color: ${balance > 0 ? '#B45309' : '#1C2B3A'}; font-weight: 600; }
     .totals .grand {
-      background: #002D62;
-      color: #fff;
+      background: #0B1D3A;
+      color: #F7F2E2;
       font-size: 13px;
       font-weight: 700;
       padding: 6px 9px;
@@ -324,12 +328,12 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
       font-size: 11px;
       font-weight: 600;
       letter-spacing: 0.25em;
-      color: #002D62;
+      color: #0B1D3A;
       opacity: 0.35;
     }
 
     @media print {
-      body { background: #fff; }
+      body { background: #F7F2E2; }
       .actions { display: none !important; }
       .sheet { margin: 0; box-shadow: none; }
     }
@@ -348,6 +352,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
           <h1 class="hostel-name">${e(hostelName)}</h1>
           ${hostelAddress ? `<div class="hostel-sub">${e(hostelAddress)}</div>` : ''}
           ${hostelPhone || hostelEmail ? `<div class="hostel-sub">${[hostelPhone && `Ph: ${e(hostelPhone)}`, e(hostelEmail)].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}
+          ${payment.gstin_snapshot ? `<div class="hostel-sub">GSTIN: ${e(payment.gstin_snapshot)} · Tax invoice (IRN not generated)</div>` : '<div class="hostel-sub">GST not charged — no GSTIN on file</div>'}
         </div>
       </div>
       <div class="bill-meta">

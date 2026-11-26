@@ -9,6 +9,9 @@ router.use(authenticate);
 router.use(authorize('owner', 'supervisor'));
 
 router.get('/', expenseController.getAll);
+router.get('/budget', expenseController.budgetStatus);
+router.put('/budget', expenseController.upsertBudget);
+router.post('/scan', (req, res, next) => { req.uploadFolder = 'expenses'; next(); }, upload.single('bill'), expenseController.scanBill);
 router.get('/:id', expenseController.getById);
 router.post('/', (req, res, next) => { req.uploadFolder = 'expenses'; next(); }, upload.single('bill'), expenseController.create);
 router.put('/:id', expenseController.update);

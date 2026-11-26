@@ -71,20 +71,20 @@ export const exportPdf = ({ title, subtitle, columns, rows, summary = [] }) => {
   @page { size: A4 landscape; margin: 10mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: "Segoe UI", Arial, sans-serif; color: #1C2B3A; margin: 0; padding: 16px; font-size: 11px; }
-  h1 { margin: 0; font-size: 18px; color: #002D62; }
+  h1 { margin: 0; font-size: 18px; color: #0B1D3A; }
   .sub { color: #6B7C8F; margin: 2px 0 12px; }
   .summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .summary div { border: 1px solid #D5DEE6; border-radius: 6px; padding: 6px 10px; }
   .summary b { display: block; font-size: 12px; }
   .summary span { font-size: 9px; color: #6B7C8F; text-transform: uppercase; letter-spacing: 0.05em; }
   table { width: 100%; border-collapse: collapse; }
-  th { background: #002D62; color: #fff; text-align: left; padding: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+  th { background: #0B1D3A; color: #F7F2E2; text-align: left; padding: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
   td { padding: 5px 6px; border-bottom: 1px solid #E8EEF3; }
   tr:nth-child(even) td { background: #F6F9FB; }
   .num { text-align: right; white-space: nowrap; }
-  .foot { margin-top: 12px; text-align: center; color: #002D62; opacity: 0.35; letter-spacing: 0.25em; font-weight: 600; }
+  .foot { margin-top: 12px; text-align: center; color: #0B1D3A; opacity: 0.35; letter-spacing: 0.25em; font-weight: 600; }
   .actions { text-align: right; margin-bottom: 10px; }
-  .actions button { background: #002D62; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  .actions button { background: #0B1D3A; color: #F7F2E2; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
   @media print { .actions { display: none; } body { padding: 0; } }
 </style></head>
 <body>

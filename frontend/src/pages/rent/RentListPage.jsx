@@ -1,21 +1,20 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography,
+  Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography, Button,
 } from '@mui/material';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import PrintIcon from '@mui/icons-material/Print';
-import VisibilityIcon from '@mui/icons-material/Visibility';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useSnackbar } from 'notistack';
 import dayjs from 'dayjs';
 import PageHeader from '../../components/common/PageHeader';
+import FilterToolbar from '../../components/common/FilterToolbar';
 import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
 import ExportMenu from '../../components/common/ExportMenu';
 import useAuth from '../../hooks/useAuth';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE, formatCurrency } from '../../utils/constants';
 import { printRentInvoice, viewRentInvoice, downloadRentInvoice } from '../../utils/printRentInvoice';
 import { brand } from '../../styles/theme';
@@ -25,9 +24,11 @@ import {
 } from '../../styles/atmosphere';
 import SearchBar from '../../components/common/SearchBar';
 import EditCalendarIcon from '@mui/icons-material/EditCalendar';
+import MoneyOffIcon from '@mui/icons-material/MoneyOff';
 import RentHistoryTab from './RentHistoryTab';
 import RentDueTab from './RentDueTab';
 import ChangeDueDateDialog from './ChangeDueDateDialog';
+import PayRentButton from './PayRentButton';
 import { dueIndicator, plural } from './rentUtils';
 
 const UNPAID = ['pending', 'partial', 'overdue'];
@@ -65,7 +66,8 @@ const RentListPage = () => {
   const canCollect = isOwner || isSupervisor;
 
   const [tab, setTab] = useState('invoices');
-  const { hostels, hostelId: hostelFilter, setHostelId: setHostelFilter } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
+  const [hostelFilter, setHostelFilter] = useState('');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -95,22 +97,23 @@ const RentListPage = () => {
 
   const listParams = useCallback(() => ({
     status: statusFilter || undefined,
-    hostelId: canCollect ? hostelFilter || undefined : undefined,
+    hostelId: hostelFilter || undefined,
     search: search || undefined,
     dateField,
     from: fromDate || undefined,
     to: toDate || undefined,
-  }), [statusFilter, hostelFilter, search, dateField, fromDate, toDate, canCollect]);
+  }), [statusFilter, hostelFilter, search, dateField, fromDate, toDate]);
 
   const hostelName = hostels.find((h) => String(h.id) === String(hostelFilter))?.name || '';
 
+  useEffect(() => {
+    if (!canCollect) return;
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, [canCollect]);
+
   const fetchRent = useCallback(async () => {
-    if (canCollect && !hostelFilter) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
       const { data } = await api.get('/rent', {
@@ -127,7 +130,7 @@ const RentListPage = () => {
   }, [page, rowsPerPage, listParams, enqueueSnackbar]);
 
   const fetchDue = useCallback(async () => {
-    if (!canCollect || !hostelFilter) return;
+    if (!canCollect) return;
     setDueLoading(true);
     try {
       const { data } = await api.get('/rent/due-tracker', { params: { hostelId: hostelFilter || undefined } });
@@ -154,6 +157,23 @@ const RentListPage = () => {
     fetchDue();
     if (tab === 'invoices') fetchRent();
   }, [fetchDue, fetchRent, tab]);
+
+  const waiveLateFee = async (row) => {
+    const fee = Number(row.penalty_amount) || 0;
+    if (fee <= 0) return;
+    if (!window.confirm(`Waive late fee of ${formatCurrency(fee)} on this invoice?`)) return;
+    setBusyId(`${row.id}-waive`);
+    try {
+      await api.post(`/rent/${row.id}/waive-late-fee`, { reason: 'Waived from rent list' });
+      enqueueSnackbar('Late fee waived', { variant: 'success' });
+      fetchRent();
+      fetchDue();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const loadInvoice = async (row) => {
     const { data } = await api.get(`/rent/${row.id}`);
@@ -292,8 +312,8 @@ const RentListPage = () => {
               minWidth: 24,
               fontSize: 11,
               fontWeight: 700,
-              bgcolor: count ? def.color : alpha('#fff', 0.18),
-              color: count ? brand.navyDark : '#fff',
+              bgcolor: count ? alpha(def.color, 0.22) : alpha(brand.navy, 0.08),
+              color: brand.navy,
             }}
           />
         )}
@@ -303,11 +323,11 @@ const RentListPage = () => {
 
   const invoicesView = (
     <>
-      <Box sx={{ display: 'flex', gap: 1.5, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+      <FilterToolbar>
         <SearchBar
           placeholder="Search tenant, phone, room, invoice no..."
           onSearch={(v) => { setSearch(v.trim()); setPage(0); }}
-          sx={{ flex: '1 1 260px', minWidth: 220, maxWidth: 380 }}
+          sx={{ flex: '1 1 220px', minWidth: 200, maxWidth: 360 }}
         />
         <TextField
           select
@@ -347,29 +367,33 @@ const RentListPage = () => {
         >
           {Object.entries(DATE_PRESETS).map(([key, p]) => <MenuItem key={key} value={key}>{p.label}</MenuItem>)}
         </TextField>
-        <TextField
-          type="date"
-          size="small"
-          label="From"
-          value={fromDate}
-          onChange={(e) => { setFromDate(e.target.value); setDatePreset('custom'); setPage(0); }}
-          InputLabelProps={{ shrink: true }}
-          inputProps={{ max: toDate || undefined }}
-          sx={{ width: 155, ...atmosphereFilterSx }}
-        />
-        <TextField
-          type="date"
-          size="small"
-          label="To"
-          value={toDate}
-          onChange={(e) => { setToDate(e.target.value); setDatePreset('custom'); setPage(0); }}
-          InputLabelProps={{ shrink: true }}
-          inputProps={{ min: fromDate || undefined }}
-          sx={{ width: 155, ...atmosphereFilterSx }}
-        />
+        {datePreset === 'custom' && (
+          <>
+            <TextField
+              type="date"
+              size="small"
+              label="From"
+              value={fromDate}
+              onChange={(e) => { setFromDate(e.target.value); setPage(0); }}
+              InputLabelProps={{ shrink: true }}
+              inputProps={{ max: toDate || undefined }}
+              sx={{ width: 155, ...atmosphereFilterSx }}
+            />
+            <TextField
+              type="date"
+              size="small"
+              label="To"
+              value={toDate}
+              onChange={(e) => { setToDate(e.target.value); setPage(0); }}
+              InputLabelProps={{ shrink: true }}
+              inputProps={{ min: fromDate || undefined }}
+              sx={{ width: 155, ...atmosphereFilterSx }}
+            />
+          </>
+        )}
         <Box sx={{ flex: 1 }} />
         {canCollect && <ExportMenu getData={getInvoiceExport} disabled={loading} />}
-      </Box>
+      </FilterToolbar>
 
       <DataTable
         columns={columns}
@@ -381,21 +405,54 @@ const RentListPage = () => {
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
         showActions={canCollect || isTenant}
+        primaryAction={(row) => {
+          if (isTenant) {
+            const balance = Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
+            const canPay = UNPAID.includes(row.status) && balance > 0;
+            if (canPay) {
+              return (
+                <PayRentButton
+                  invoiceId={row.id}
+                  amount={balance}
+                  onPaid={() => fetchRent()}
+                />
+              );
+            }
+            return (
+              <Button size="small" variant="outlined" onClick={() => handleInvoiceAction(row, 'view')}>
+                {Number(row.paid_amount) > 0 ? 'Receipt' : 'Invoice'}
+              </Button>
+            );
+          }
+          if (canCollect && UNPAID.includes(row.status)) {
+            return (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<PaymentsIcon />}
+                onClick={() => navigate(`/rent/collect/${row.id}`)}
+              >
+                Collect
+              </Button>
+            );
+          }
+          return (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<PrintIcon />}
+              disabled={busyId === `${row.id}-print`}
+              onClick={() => handleInvoiceAction(row, 'print')}
+            >
+              Print
+            </Button>
+          );
+        }}
         customActions={(row) => {
           if (isTenant) {
             return (
-              <Stack direction="row" spacing={0.25}>
-                <Tooltip title="View invoice">
-                  <IconButton
-                    size="small"
-                    disabled={busyId === `${row.id}-view`}
-                    onClick={() => handleInvoiceAction(row, 'view')}
-                    sx={{ color: brand.teal, '&:hover': { bgcolor: alpha(brand.teal, 0.12) } }}
-                  >
-                    <VisibilityIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Download invoice">
+              <Stack direction="row" spacing={0.5} alignItems="center">
+                <Tooltip title={Number(row.paid_amount) > 0 ? 'Download receipt' : 'Download invoice'}>
                   <IconButton
                     size="small"
                     disabled={busyId === `${row.id}-download`}
@@ -428,27 +485,18 @@ const RentListPage = () => {
                   </IconButton>
                 </Tooltip>
               )}
-              {canCollectRow && (
-                <Tooltip title={`Collect amount for ${row.month_year}`}>
+              {canCollectRow && Number(row.penalty_amount) > 0 && (
+                <Tooltip title={`Waive late fee (${formatCurrency(row.penalty_amount)})`}>
                   <IconButton
                     size="small"
-                    onClick={() => navigate(`/rent/collect/${row.id}`)}
-                    sx={{ color: brand.teal, '&:hover': { bgcolor: alpha(brand.teal, 0.12) } }}
+                    disabled={busyId === `${row.id}-waive`}
+                    onClick={() => waiveLateFee(row)}
+                    sx={{ color: 'error.main', '&:hover': { bgcolor: (t) => alpha(t.palette.error.main, 0.12) } }}
                   >
-                    <PaymentsIcon fontSize="small" />
+                    <MoneyOffIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
               )}
-              <Tooltip title="Print invoice">
-                <IconButton
-                  size="small"
-                  disabled={busyId === `${row.id}-print`}
-                  onClick={() => handleInvoiceAction(row, 'print')}
-                  sx={{ color: 'primary.main', '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.1) } }}
-                >
-                  <PrintIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
             </Stack>
           );
         }}
@@ -459,7 +507,7 @@ const RentListPage = () => {
   if (isTenant) {
     return (
       <Box>
-        <PageHeader title="Rent Payments" subtitle="View your rent payment history" />
+        <PageHeader title="Rent" subtitle="What you owe, what you paid, and the receipt." />
         {invoicesView}
       </Box>
     );
@@ -467,7 +515,7 @@ const RentListPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Rent Payments" subtitle="Manage rent invoices, collections, reminders and dues">
+      <PageHeader title="Rent" subtitle="Invoices, what is paid, and what is still due.">
         <TextField
           select
           size="small"
@@ -477,7 +525,8 @@ const RentListPage = () => {
           sx={{ minWidth: 190, ...atmosphereFilterSx }}
           SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
         >
-          {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
+          <MenuItem value="">All Hostels</MenuItem>
+          {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
         </TextField>
       </PageHeader>
 
@@ -488,7 +537,7 @@ const RentListPage = () => {
         scrollButtons="auto"
         sx={{
           mb: 2,
-          borderBottom: `1px solid ${alpha('#fff', 0.15)}`,
+          borderBottom: `1px solid ${alpha(brand.navy, 0.1)}`,
           ...atmosphereTabsSx,
           '& .MuiTab-root': { ...atmosphereTabsSx['& .MuiTab-root'], fontWeight: 600, textTransform: 'none', fontSize: 14 },
         }}

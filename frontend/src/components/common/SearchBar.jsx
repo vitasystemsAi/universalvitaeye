@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useRef } from 'react';
 import {
   TextField, InputAdornment, IconButton, Paper, List, ListItemButton,
   ListItemText, Popper, ClickAwayListener, Box, CircularProgress, alpha,
@@ -92,7 +92,7 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
               bgcolor: '#fff',
               color: brand.charcoal,
               borderRadius: 3,
-              '& fieldset': { borderColor: 'transparent' },
+              '& fieldset': { borderColor: '#E6E8EF' },
               '&:hover fieldset': { borderColor: alpha(brand.navy, 0.12) },
               '&.Mui-focused fieldset': { borderColor: brand.teal },
             },
@@ -134,4 +134,4 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
   );
 };
 
-export default SearchBar;
+export default memo(SearchBar);

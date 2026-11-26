@@ -22,12 +22,28 @@ const db = { sequelize, Sequelize };
 
 const models = [
   'User', 'RefreshToken', 'LoginHistory', 'OtpVerification', 'Permission', 'RolePermission',
-  'Hostel', 'HostelBlock', 'Room', 'Bed', 'BedAssignment', 'Tenant', 'TenantDocument',
-  'LeaveRequest', 'Staff', 'StaffAttendance', 'StaffLeave', 'RentPayment', 'Expense',
+  'Hostel', 'HostelBlock', 'Room', 'Bed', 'BedAssignment', 'Tenant', 'TenantDocument', 'LeaveRequest',
+  'Staff', 'StaffAttendance', 'StaffLeave', 'RentPayment', 'RentPaymentLine', 'RentMandateDebit', 'DepositLedger', 'PreventivePlan', 'RoomAsset', 'ExpenseBudget', 'Vendor', 'CouponCode', 'CouponRedemption', 'Expense',
   'FinanceTransaction', 'Visitor', 'Complaint', 'ComplaintTimeline', 'Maintenance',
   'Notice', 'InventoryItem', 'InventoryTransaction', 'Document', 'Notification',
-  'Setting', 'AuditLog', 'SupervisorHostel',
+  'Setting', 'AuditLog', 'SupervisorHostel', 'PropertyMedia',
+  'PaymentOrder', 'PaymentEvent', 'OccupancySnapshot', 'ListingProjection', 'ListingAvailability',
+  'Booking', 'BookingRefund', 'SeekerKyc', 'RentAgreement', 'ListingReview', 'ListingReport', 'SosEvent',
+  'ListingEvent', 'Wishlist',
+  'CommuteCache', 'SeekerCommutePlace', 'ListingWaitlist',
+  'ListingVisitSlot', 'ListingVisit',
+  'Plan', 'OwnerSubscription', 'OwnerInvoice', 'FaceEnrollment', 'FaceWatchlist', 'FaceEvent',
+  'GateDevice', 'GatePass', 'GateCommand', 'GateScan', 'DailyStay', 'OwnerPayout',
 ];
+
+const living = require('./LivingOps')(sequelize, Sequelize.DataTypes);
+Object.assign(db, living);
+const comms = require('./Comms')(sequelize, Sequelize.DataTypes);
+Object.assign(db, comms);
+const platform = require('./Platform')(sequelize, Sequelize.DataTypes);
+Object.assign(db, platform);
+const roommates = require('./Roommate')(sequelize, Sequelize.DataTypes);
+Object.assign(db, roommates);
 
 models.forEach((modelName) => {
   const factory = require(`./${modelName}`);

@@ -8,6 +8,8 @@ module.exports = (sequelize, DataTypes) => {
     new_quantity: DataTypes.INTEGER,
     remarks: DataTypes.TEXT,
     performed_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+    reference_type: DataTypes.STRING(40),
+    reference_id: DataTypes.INTEGER.UNSIGNED,
   }, { tableName: 'inventory_transactions', updatedAt: false });
 
   InventoryTransaction.associate = (models) => {

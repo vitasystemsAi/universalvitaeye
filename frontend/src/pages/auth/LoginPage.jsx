@@ -15,42 +15,30 @@ import { useSnackbar } from 'notistack';
 import useAuth from '../../hooks/useAuth';
 import { brand } from '../../styles/theme';
 
-const autofillSx = {
-  WebkitBoxShadow: '0 0 0 1000px #fff inset',
-  WebkitTextFillColor: brand.charcoal,
-  caretColor: brand.charcoal,
-  borderRadius: 'inherit',
-  transition: 'background-color 9999s ease-out 0s',
-};
-
 const fieldSx = {
-  '& .MuiInputLabel-root': { color: alpha(brand.navy, 0.62) },
-  '& .MuiInputLabel-root.Mui-focused': { color: brand.tealDark },
-  '& .MuiInputLabel-root.Mui-error': { color: '#d32f2f' },
-  '& .MuiInputLabel-shrink': {
-    bgcolor: '#fff',
-    px: 0.5,
-    borderRadius: 0.5,
-  },
   '& .MuiOutlinedInput-root': {
     borderRadius: 2,
-    bgcolor: '#fff',
-    color: brand.charcoal,
-    transition: 'box-shadow 0.2s ease, background-color 0.2s ease',
-    '&:hover': { bgcolor: '#fff' },
+    bgcolor: alpha(brand.navy, 0.02),
+    transition: 'background-color 180ms ease, outline-color 180ms ease',
+    '&:hover': { bgcolor: alpha(brand.navy, 0.035) },
     '&.Mui-focused': {
-      bgcolor: '#fff',
-      boxShadow: `0 0 0 3px ${alpha(brand.teal, 0.18)}`,
+      bgcolor: brand.cream,
+      boxShadow: 'none',
+      outline: `2px solid ${brand.parrot}`,
+      outlineOffset: '2px',
     },
-    '& fieldset': { borderColor: alpha(brand.navy, 0.16) },
-    '&:hover fieldset': { borderColor: alpha(brand.navy, 0.32) },
-    '&.Mui-focused fieldset': { borderColor: brand.teal, borderWidth: 1.5 },
+    '& input, & textarea': {
+      color: `${brand.ink} !important`,
+      WebkitTextFillColor: `${brand.ink} !important`,
+      caretColor: brand.ink,
+      colorScheme: 'light',
+    },
+    '& input::placeholder': { color: brand.ink, opacity: 1, WebkitTextFillColor: brand.ink },
+    '& fieldset': { borderColor: alpha(brand.navy, 0.12) },
+    '&:hover fieldset': { borderColor: alpha(brand.navy, 0.28) },
+    '&.Mui-focused fieldset': { borderColor: brand.parrot, borderWidth: 2 },
   },
-  '& .MuiInputBase-input': {
-    color: brand.charcoal,
-    WebkitTextFillColor: brand.charcoal,
-  },
-  '& input:-webkit-autofill, & input:-webkit-autofill:hover, & input:-webkit-autofill:focus': autofillSx,
+  '& .MuiInputLabel-root.Mui-focused': { color: brand.tealDark },
 };
 
 const LoginPage = () => {
@@ -70,7 +58,7 @@ const LoginPage = () => {
     clearError();
     const result = await login(data);
     if (result.success) {
-      enqueueSnackbar('Welcome back!', { variant: 'success' });
+      enqueueSnackbar('Signed in', { variant: 'success' });
     } else {
       enqueueSnackbar(result.error || 'Login failed', { variant: 'error' });
     }
@@ -84,22 +72,22 @@ const LoginPage = () => {
           fontWeight: 700,
           fontSize: '1.75rem',
           letterSpacing: '-0.03em',
-          color: brand.navy,
+          color: brand.ink,
           mb: 0.75,
         }}
       >
-        Sign In
+        Sign in
       </Typography>
       <Typography
         sx={{
           fontFamily: '"DM Sans", sans-serif',
           fontSize: '0.9rem',
-          color: alpha(brand.navy, 0.55),
+          color: brand.ink,
           mb: 3.5,
           lineHeight: 1.5,
         }}
       >
-        Enter your credentials to access your account
+        Email and password for the owner, staff, or resident account.
       </Typography>
 
       {error && (
@@ -123,7 +111,7 @@ const LoginPage = () => {
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
-              <EmailOutlinedIcon sx={{ color: alpha(brand.navy, 0.4), fontSize: 20 }} />
+              <EmailOutlinedIcon sx={{ color: brand.ink, fontSize: 20 }} />
             </InputAdornment>
           ),
         }}
@@ -141,7 +129,7 @@ const LoginPage = () => {
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
-              <LockOutlinedIcon sx={{ color: alpha(brand.navy, 0.4), fontSize: 20 }} />
+              <LockOutlinedIcon sx={{ color: brand.ink, fontSize: 20 }} />
             </InputAdornment>
           ),
           endAdornment: (
@@ -151,6 +139,7 @@ const LoginPage = () => {
                 edge="end"
                 size="small"
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
+                sx={{ color: brand.ink }}
               >
                 {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
               </IconButton>
@@ -182,14 +171,14 @@ const LoginPage = () => {
                   size="small"
                   sx={{
                     color: alpha(brand.navy, 0.35),
-                    '&.Mui-checked': { color: brand.teal },
+                    '&.Mui-checked': { color: brand.greenText },
                   }}
                 />
               )}
             />
           }
           label={
-            <Typography sx={{ fontFamily: '"DM Sans", sans-serif', fontSize: '0.875rem', color: alpha(brand.navy, 0.7) }}>
+            <Typography sx={{ fontFamily: '"DM Sans", sans-serif', fontSize: '0.875rem', color: brand.ink }}>
               Remember me
             </Typography>
           }
@@ -202,7 +191,7 @@ const LoginPage = () => {
             fontFamily: '"DM Sans", sans-serif',
             fontSize: '0.875rem',
             fontWeight: 600,
-            color: brand.tealDark,
+            color: brand.greenText,
           }}
         >
           Forgot password?
@@ -216,28 +205,9 @@ const LoginPage = () => {
         size="large"
         disabled={loading}
         endIcon={!loading && <ArrowForwardRoundedIcon />}
-        sx={{
-          mt: 3,
-          py: 1.6,
-          borderRadius: 2.5,
-          fontFamily: '"DM Sans", sans-serif',
-          fontWeight: 600,
-          fontSize: '0.95rem',
-          letterSpacing: '0.02em',
-          textTransform: 'none',
-          background: `linear-gradient(115deg, ${brand.navy} 0%, ${brand.navyMid} 45%, ${brand.teal} 100%)`,
-          boxShadow: `0 10px 28px ${alpha(brand.navy, 0.35)}`,
-          '&:hover': {
-            background: `linear-gradient(115deg, ${brand.navyDark} 0%, ${brand.navy} 40%, ${brand.tealDark} 100%)`,
-            boxShadow: `0 14px 32px ${alpha(brand.navy, 0.42)}`,
-          },
-          '&.Mui-disabled': {
-            background: alpha(brand.navy, 0.35),
-            color: '#fff',
-          },
-        }}
+        sx={{ mt: 3 }}
       >
-        {loading ? <CircularProgress size={22} color="inherit" /> : 'Sign In'}
+        {loading ? <CircularProgress size={22} color="inherit" /> : 'Sign in'}
       </Button>
 
       <Typography
@@ -248,10 +218,16 @@ const LoginPage = () => {
           fontSize: '0.72rem',
           letterSpacing: '0.06em',
           textTransform: 'uppercase',
-          color: alpha(brand.navy, 0.35),
+          color: brand.ink,
         }}
       >
-        Encrypted session · Role-based access
+        This session stays on this device until you sign out.
+      </Typography>
+      <Typography sx={{ mt: 2, textAlign: 'center', fontSize: '0.875rem', color: brand.ink }}>
+        Looking for a PG?{' '}
+        <Link component={RouterLink} to="/account/register" underline="hover" sx={{ fontWeight: 600, color: brand.greenText }}>
+          Create a guest account
+        </Link>
       </Typography>
     </Box>
   );

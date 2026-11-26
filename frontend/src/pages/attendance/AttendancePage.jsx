@@ -10,12 +10,11 @@ import PageHeader from '../../components/common/PageHeader';
 import StatusChip from '../../components/common/StatusChip';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const AttendancePage = () => {
   const { enqueueSnackbar } = useSnackbar();
-  const { hostels, hostelId: activeHostelId, setHostelId } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [staffList, setStaffList] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -29,8 +28,14 @@ const AttendancePage = () => {
   const date = watch('date');
 
   useEffect(() => {
-    if (activeHostelId) setValue('hostel_id', String(activeHostelId));
-  }, [activeHostelId, setValue]);
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => {
+        const list = extractPaginated(data).data;
+        setHostels(list);
+        if (list.length > 0) setValue('hostel_id', String(list[0].id));
+      })
+      .catch(() => {});
+  }, [setValue]);
 
   useEffect(() => {
     if (!hostelId) return;
@@ -73,7 +78,7 @@ const AttendancePage = () => {
 
   return (
     <Box>
-      <PageHeader title="Staff Attendance" subtitle="Mark daily attendance for hostel staff" />
+      <PageHeader title="Staff Attendance" subtitle="Who is on shift today." />
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Grid item xs={12} sm={4}>
@@ -81,7 +86,7 @@ const AttendancePage = () => {
             name="hostel_id"
             control={control}
             render={({ field }) => (
-              <TextField select fullWidth size="small" label="Hostel" {...field} onChange={(e) => { field.onChange(e); setHostelId(e.target.value); }} sx={atmosphereFilterSx} SelectProps={{ MenuProps: atmosphereSelectMenuProps }}>
+              <TextField select fullWidth size="small" label="Hostel" {...field} sx={atmosphereFilterSx} SelectProps={{ MenuProps: atmosphereSelectMenuProps }}>
                 {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
               </TextField>
             )}

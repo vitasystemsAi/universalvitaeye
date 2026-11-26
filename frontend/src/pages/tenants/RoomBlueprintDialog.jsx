@@ -21,7 +21,7 @@ const floorLabel = (floor) => (Number(floor) === 0 ? 'Ground Floor' : `Floor ${f
 const RoomBlueprintDialog = ({
   open, onClose, rooms, roomTypeLabel, hostelName, selectedBedId, onConfirm,
 }) => {
-  const [onlyAvailable, setOnlyAvailable] = useState(true);
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [pick, setPick] = useState(null);
 
   useEffect(() => {
@@ -125,7 +125,7 @@ const RoomBlueprintDialog = ({
                       {formatCurrency(room.rent)}/month · {free}/{room.beds?.length || 0} free
                     </Typography>
                     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75, mt: 1 }}>
-                      {sortBeds(room.beds).filter((bed) => bed.status === 'vacant').map((bed) => {
+                      {sortBeds(room.beds).map((bed) => {
                         const meta = BED_META[bed.status] || BED_META.maintenance;
                         const selectable = bed.status === 'vacant';
                         const selected = pick?.bed.id === bed.id;

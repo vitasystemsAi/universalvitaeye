@@ -13,7 +13,7 @@ const migrate = async () => {
 
     await sequelize.query(`
       ALTER TABLE users
-      MODIFY COLUMN role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff')
+      MODIFY COLUMN role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff', 'seeker')
       NOT NULL DEFAULT 'tenant'
     `);
     console.log('Updated users.role enum');
@@ -21,7 +21,7 @@ const migrate = async () => {
     try {
       await sequelize.query(`
         ALTER TABLE role_permissions
-        MODIFY COLUMN role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff') NOT NULL
+        MODIFY COLUMN role ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff', 'seeker') NOT NULL
       `);
       console.log('Updated role_permissions.role enum');
     } catch (err) {

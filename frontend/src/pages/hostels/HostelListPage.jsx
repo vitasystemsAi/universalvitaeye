@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Box, TextField, MenuItem, Button, Dialog, DialogTitle, DialogContent, DialogActions,
+  Box, TextField, MenuItem, Button, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   FormGroup, FormControlLabel, Checkbox, Typography, Tooltip, Switch, Avatar,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
@@ -12,14 +12,16 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import SearchBar from '../../components/common/SearchBar';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { DEFAULT_PAGE_SIZE, HOSTEL_FEATURES, DEFAULT_HOSTEL_FEATURES, getMediaUrl } from '../../utils/constants';
+import { DEFAULT_PAGE_SIZE, HOSTEL_FEATURES, DEFAULT_HOSTEL_FEATURES } from '../../utils/constants';
+import { hostelLogoSrc } from '../../utils/demoImages';
+import { seekerListingState } from '../../utils/seekerListing';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const HostelListPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
-  const { isOwner, isSuperAdmin } = useAuth();
+  const { isOwner, isSuperAdmin, isSupervisor } = useAuth();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -37,6 +39,12 @@ const HostelListPage = () => {
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [approving, setApproving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [listingBusy, setListingBusy] = useState(null);
+  const [planTarget, setPlanTarget] = useState(null);
+  const [planForm, setPlanForm] = useState({ plan: 'silver', period: 'year', reason: '', compUntil: '' });
+  const [savingPlan, setSavingPlan] = useState(false);
 
   const canManage = isOwner || isSuperAdmin;
 
@@ -125,6 +133,37 @@ const HostelListPage = () => {
     }
   };
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/hostels/${deleteTarget.id}`);
+      enqueueSnackbar('Hostel deleted', { variant: 'success' });
+      setDeleteTarget(null);
+      fetchHostels();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const setListingLive = async (row, live) => {
+    setListingBusy(row.id);
+    try {
+      await api.post(
+        `/hostels/${row.id}/listing/${live ? 'publish' : 'unpublish'}`,
+        live ? {} : { reason: 'Hidden by super admin' },
+      );
+      enqueueSnackbar(live ? 'Hostel is live for seekers' : 'Hostel hidden from the website', { variant: 'success' });
+      fetchHostels();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setListingBusy(null);
+    }
+  };
+
   const handleReject = async () => {
     if (!rejectTarget) return;
     setApproving(true);
@@ -145,54 +184,99 @@ const HostelListPage = () => {
     {
       field: 'name',
       headerName: 'Name',
+      flex: true,
       renderCell: ({ row, value }) => (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
           <Avatar
-            src={getMediaUrl(row.logo) || undefined}
+            src={hostelLogoSrc(row)}
             variant="rounded"
             alt=""
-            sx={{ width: 32, height: 32, fontSize: '0.8rem', bgcolor: 'primary.main' }}
+            sx={{ width: 28, height: 28, fontSize: '0.75rem', bgcolor: 'primary.main', flexShrink: 0 }}
           >
             {String(value || '?').charAt(0).toUpperCase()}
           </Avatar>
-          <span>{value}</span>
+          <Typography noWrap title={value} sx={{ fontWeight: 650, fontSize: '0.9rem' }}>{value}</Typography>
         </Box>
       ),
     },
     { field: 'code', headerName: 'Code' },
-    { field: 'eye_link_code', headerName: 'Vita Eye code', renderCell: ({ value }) => value || '—' },
     { field: 'city', headerName: 'City' },
     { field: 'capacity', headerName: 'Capacity', align: 'center' },
     ...(isSuperAdmin ? [{
       field: 'owner',
       headerName: 'Owner',
-      renderCell: ({ value }) => value ? `${value.first_name} ${value.last_name}` : '—',
-    }, {
+      renderCell: ({ value }) => (
+        <Typography noWrap sx={{ fontSize: '0.875rem' }}>
+          {value ? `${value.first_name} ${value.last_name}` : '—'}
+        </Typography>
+      ),
+    }, ...(rows.some((row) => row.database_name) ? [{
       field: 'database_name',
       headerName: 'Database',
       renderCell: ({ value }) => value || '—',
-    }] : []),
+    }] : [])] : []),
     {
       field: 'status',
       headerName: 'Status',
       renderCell: ({ value }) => <StatusChip status={value} />,
     },
+    {
+      field: 'plan',
+      headerName: 'Plan',
+      renderCell: ({ row }) => {
+        const until = row.plan_expires_at ? `Until ${String(row.plan_expires_at).slice(0, 10)}` : '';
+        const status = row.plan_status || 'comp';
+        return (
+          <Tooltip title={[String(row.plan || 'regular'), status, until].filter(Boolean).join(' · ')}>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={String(row.plan || 'regular').toUpperCase()}
+              sx={{ height: 22 }}
+            />
+          </Tooltip>
+        );
+      },
+    },
+    {
+      field: 'listing_published',
+      headerName: 'Listing',
+      renderCell: ({ row }) => {
+        const listing = seekerListingState(row);
+        return (
+          <Tooltip title={listing.hint}>
+            <Chip
+              size="small"
+              color={listing.key === 'live' ? 'success' : listing.key === 'draft' ? 'warning' : 'default'}
+              variant="outlined"
+              label={listing.key === 'live' ? 'Live' : listing.label}
+              sx={{ height: 22 }}
+            />
+          </Tooltip>
+        );
+      },
+    },
   ];
 
   return (
-    <Box>
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 'calc(100dvh - 84px)' }}>
       <PageHeader
+        dense
         title="Hostels"
         subtitle={
-          isSuperAdmin
-            ? 'Approve pending hostels, manage features, holds and ownership'
-            : 'Manage your branches — new branches need Super Admin approval'
+          rows.some((row) => row.source === 'rds')
+            ? 'Live PGs from the registered database. This desk does not change that database.'
+            : isSuperAdmin
+            ? 'Approve, hold, and open Media to finish listing photos / 360 for any PG'
+            : isSupervisor
+              ? 'Assigned hostels only — open Photos to complete the listing pack'
+              : 'Manage your branches — new branches need Super Admin approval'
         }
         actionLabel={isSuperAdmin ? 'Register Hostel' : canManage ? 'Add Branch' : undefined}
         actionTo={isSuperAdmin ? '/super-admin/register-hostel' : canManage ? '/hostels/new' : undefined}
       />
 
-      <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
+      <Box sx={{ display: 'flex', gap: 1.5, mb: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
         <SearchBar placeholder="Search hostels..." onSearch={(v) => { setSearch(v); setPage(0); }} sx={{ flex: 1, minWidth: 200 }} />
         <TextField
           select
@@ -224,6 +308,8 @@ const HostelListPage = () => {
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
         onView={(row) => navigate(`/hostels/${row.id}`)}
         onEdit={canManage ? (row) => navigate(`/hostels/${row.id}/edit`) : undefined}
+        onDelete={isSuperAdmin ? (row) => setDeleteTarget(row) : undefined}
+        fill
         endActions={canManage ? (row) => {
           const locked = statusLocked(row.status);
           const isActive = row.status === 'active';
@@ -242,26 +328,76 @@ const HostelListPage = () => {
             </Tooltip>
           );
         } : undefined}
-        customActions={isSuperAdmin ? (row) => (
+        customActions={(row) => {
+          const quiet = { minWidth: 0, px: 0.75, py: 0.15, lineHeight: 1.4 };
+          return (
           <>
-            {(row.status === 'pending_approval' || row.status === 'rejected') && (
-              <Button size="small" color="success" variant="contained" onClick={() => setApproveTarget(row)}>
-                Approve
-              </Button>
+            <Button size="small" sx={quiet} onClick={() => navigate(`/hostels/${row.id}/media`)}>
+              {isSuperAdmin ? 'Media' : 'Photos'}
+            </Button>
+            {isSuperAdmin && (
+              <>
+                {(row.status === 'pending_approval' || row.status === 'rejected') && (
+                  <Button size="small" color="success" variant="contained" sx={quiet} onClick={() => setApproveTarget(row)}>
+                    Approve
+                  </Button>
+                )}
+                {row.status === 'pending_approval' && (
+                  <Button size="small" color="error" sx={quiet} onClick={() => { setRejectTarget(row); setRejectReason(''); }}>
+                    Reject
+                  </Button>
+                )}
+                {row.status !== 'pending_approval' && row.status !== 'rejected' && (
+                  <Button size="small" color={row.status === 'on_hold' ? 'success' : 'warning'} sx={quiet} onClick={() => setHoldTarget(row)}>
+                    {row.status === 'on_hold' ? 'Release' : 'Hold'}
+                  </Button>
+                )}
+                <Button size="small" sx={quiet} onClick={() => openFeatures(row)}>Features</Button>
+                <Button
+                  size="small"
+                  sx={quiet}
+                  onClick={() => {
+                    setPlanTarget(row);
+                    setPlanForm({
+                      plan: row.plan || 'silver',
+                      period: row.plan_period || 'year',
+                      reason: '',
+                      compUntil: '',
+                    });
+                  }}
+                >
+                  Plan
+                </Button>
+                {seekerListingState(row).key === 'draft' && (
+                  <Tooltip title="Show this PG to seekers">
+                    <Button
+                      size="small"
+                      color="success"
+                      sx={quiet}
+                      disabled={listingBusy === row.id}
+                      onClick={() => setListingLive(row, true)}
+                    >
+                      Show
+                    </Button>
+                  </Tooltip>
+                )}
+                {seekerListingState(row).key === 'live' && (
+                  <Tooltip title="Hide this PG from the website">
+                    <Button
+                      size="small"
+                      sx={quiet}
+                      disabled={listingBusy === row.id}
+                      onClick={() => setListingLive(row, false)}
+                    >
+                      Hide
+                    </Button>
+                  </Tooltip>
+                )}
+              </>
             )}
-            {row.status === 'pending_approval' && (
-              <Button size="small" color="error" onClick={() => { setRejectTarget(row); setRejectReason(''); }}>
-                Reject
-              </Button>
-            )}
-            {row.status !== 'pending_approval' && row.status !== 'rejected' && (
-              <Button size="small" color={row.status === 'on_hold' ? 'success' : 'warning'} onClick={() => setHoldTarget(row)}>
-                {row.status === 'on_hold' ? 'Release' : 'Hold'}
-              </Button>
-            )}
-            <Button size="small" onClick={() => openFeatures(row)}>Features</Button>
           </>
-        ) : undefined}
+          );
+        }}
       />
 
       <ConfirmDialog
@@ -269,8 +405,8 @@ const HostelListPage = () => {
         title={statusTarget?.status === 'active' ? 'Deactivate Hostel' : 'Set Hostel Active'}
         message={
           statusTarget?.status === 'active'
-            ? `Set "${statusTarget?.name}" to inactive? It stays in your list and can be activated again.`
-            : `Set "${statusTarget?.name}" to active?`
+            ? `Set "${statusTarget?.name}" to inactive? The seeker listing is unpublished too. Turning Active back on does not republish — use Photos → Publish listing.`
+            : `Set "${statusTarget?.name}" to active? This is hostel operations only. Publish the listing separately from Photos if seekers should see it.`
         }
         confirmLabel={statusTarget?.status === 'active' ? 'Deactivate' : 'Set active'}
         severity={statusTarget?.status === 'active' ? 'warning' : 'info'}
@@ -284,8 +420,8 @@ const HostelListPage = () => {
         title={holdTarget?.status === 'on_hold' ? 'Release Hostel' : 'Put Hostel On Hold'}
         message={
           holdTarget?.status === 'on_hold'
-            ? `Release "${holdTarget?.name}" back to active?`
-            : `Put "${holdTarget?.name}" on hold? The hostel will be suspended from normal operations.`
+            ? `Release "${holdTarget?.name}" back to active operations? The listing stays unpublished until someone publishes it from Photos.`
+            : `Put "${holdTarget?.name}" on hold? This also unpublishes the listing so it cannot stay on Google while closed. Releasing hold does not republish.`
         }
         confirmLabel={holdTarget?.status === 'on_hold' ? 'Release' : 'Hold'}
         severity="warning"
@@ -317,6 +453,101 @@ const HostelListPage = () => {
         <DialogActions>
           <Button onClick={() => setFeaturesTarget(null)}>Cancel</Button>
           <Button variant="contained" disabled={savingFeatures} onClick={saveFeatures}>Save Features</Button>
+        </DialogActions>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete hostel"
+        message={`Delete "${deleteTarget?.name}"? This removes the hostel, its database, rooms, residents, bookings, and the logins for its residents, staff, and supervisors. The owner login is removed only when they have no other hostel. This cannot be undone.`}
+        confirmLabel="Delete"
+        severity="error"
+        loading={deleting}
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <Dialog open={Boolean(planTarget)} onClose={() => setPlanTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Plan — {planTarget?.name}</DialogTitle>
+        <DialogContent>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Package"
+            value={planForm.plan}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, plan: event.target.value }))}
+            SelectProps={{ MenuProps: { PaperProps: { sx: { bgcolor: '#fff', color: '#0F172A' } } } }}
+            sx={{ mt: 1, mb: 1.5 }}
+          >
+            <MenuItem value="regular">Regular</MenuItem>
+            <MenuItem value="silver">Silver</MenuItem>
+            <MenuItem value="gold">Gold</MenuItem>
+          </TextField>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Period"
+            value={planForm.period}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, period: event.target.value }))}
+            SelectProps={{ MenuProps: { PaperProps: { sx: { bgcolor: '#fff', color: '#0F172A' } } } }}
+            sx={{ mb: 1.5 }}
+          >
+            <MenuItem value="month">Monthly</MenuItem>
+            <MenuItem value="year">Yearly</MenuItem>
+          </TextField>
+          <TextField
+            fullWidth
+            size="small"
+            type="date"
+            label="Comp until (optional)"
+            value={planForm.compUntil}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, compUntil: event.target.value }))}
+            InputLabelProps={{ shrink: true }}
+            sx={{ mb: 1.5 }}
+          />
+          <TextField
+            fullWidth
+            multiline
+            minRows={2}
+            label="Reason"
+            value={planForm.reason}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, reason: event.target.value }))}
+            helperText={`${String(planForm.reason || '').trim().length} of 10 characters`}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPlanTarget(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            disabled={savingPlan}
+            onClick={async () => {
+              if (String(planForm.reason || '').trim().length < 10) {
+                enqueueSnackbar('Write a reason of at least 10 characters, then save the plan.', { variant: 'warning' });
+                return;
+              }
+              setSavingPlan(true);
+              try {
+                const body = {
+                  plan: planForm.plan,
+                  period: planForm.period,
+                  reason: planForm.reason,
+                };
+                if (planForm.compUntil) body.expires_at = planForm.compUntil;
+                await api.post(`/super-admin/hostels/${planTarget.id}/plan`, body);
+                enqueueSnackbar('Plan saved', { variant: 'success' });
+                setPlanTarget(null);
+                fetchHostels();
+              } catch (err) {
+                enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+              } finally {
+                setSavingPlan(false);
+              }
+            }}
+          >
+            {savingPlan ? 'Saving...' : 'Save plan'}
+          </Button>
         </DialogActions>
       </Dialog>
 

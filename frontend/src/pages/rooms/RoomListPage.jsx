@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, Card, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab,
+  Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha,
 } from '@mui/material';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
@@ -12,12 +12,13 @@ import HistoryIcon from '@mui/icons-material/History';
 import dayjs from 'dayjs';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
+import FilterToolbar from '../../components/common/FilterToolbar';
 import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
 import SearchBar from '../../components/common/SearchBar';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE, formatCurrency } from '../../utils/constants';
+import { demoImage } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { BED_META, roomCapacity, roomPath } from './roomUtils';
 
@@ -103,7 +104,7 @@ const RoomListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [tab, setTab] = useState('active');
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId: hostelFilter, setHostelId: setHostelFilter, hostel: selectedHostel } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -111,6 +112,7 @@ const RoomListPage = () => {
   const [tabCounts, setTabCounts] = useState({ active: 0, inactive: 0 });
   const [search, setSearch] = useState('');
   const [searchKey, setSearchKey] = useState(0);
+  const [hostelFilter, setHostelFilter] = useState('');
   const [floorFilter, setFloorFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -121,6 +123,17 @@ const RoomListPage = () => {
 
   const isInactiveTab = tab === 'inactive';
 
+  useEffect(() => {
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, []);
+
+  const selectedHostel = useMemo(
+    () => hostels.find((h) => String(h.id) === String(hostelFilter)),
+    [hostels, hostelFilter],
+  );
+
   const floorOptions = useMemo(() => {
     const max = selectedHostel
       ? Number(selectedHostel.total_floors) || 1
@@ -129,12 +142,6 @@ const RoomListPage = () => {
   }, [selectedHostel, hostels]);
 
   const fetchRooms = useCallback(async () => {
-    if (!hostelFilter) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     const shared = {
       search: search || undefined,
@@ -228,13 +235,21 @@ const RoomListPage = () => {
     field: 'room_number',
     headerName: 'Room',
     renderCell: ({ row }) => (
-      <Box>
-        <Typography variant="body2" sx={{ fontWeight: 700, color: brand.navy, lineHeight: 1.2 }}>
-          {row.room_number}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          Floor {row.floor}{row.block?.name ? ` · ${row.block.name}` : ''}
-        </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box
+          component="img"
+          src={demoImage('room', row.id)}
+          alt=""
+          sx={{ width: 44, height: 32, objectFit: 'cover', borderRadius: 1, flexShrink: 0 }}
+        />
+        <Box>
+          <Typography variant="body2" sx={{ fontWeight: 700, color: brand.navy, lineHeight: 1.2 }}>
+            {row.room_number}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Floor {row.floor}{row.block?.name ? ` · ${row.block.name}` : ''}
+          </Typography>
+        </Box>
       </Box>
     ),
   };
@@ -250,7 +265,7 @@ const RoomListPage = () => {
         </Typography>
         {row.is_ac && (
           <Tooltip arrow title="Air conditioned">
-            <AcUnitIcon sx={{ fontSize: 14, color: brand.teal }} />
+            <AcUnitIcon sx={{ fontSize: 14, color: brand.greenText }} />
           </Tooltip>
         )}
       </Box>
@@ -328,9 +343,10 @@ const RoomListPage = () => {
 
   return (
     <Box>
-      <PageHeader dense title="Rooms" subtitle="Room inventory and bed availability" actionLabel="Add Room" actionTo="/rooms/new" />
+      <PageHeader dense title="Rooms" subtitle="Every room, and how many beds are free." actionLabel="Add Room" actionTo="/rooms/new" />
 
-      <Card sx={{ mb: 1.5, borderRadius: 2.5 }}>
+      <FilterToolbar
+        tabs={(
         <Tabs
           value={tab}
           onChange={(_, value) => { setTab(value); setPage(0); }}
@@ -354,10 +370,11 @@ const RoomListPage = () => {
             label={`Inactive log (${tabCounts.inactive})`}
           />
         </Tabs>
-
-        <Box sx={{ p: 1.25 }}>
+        )}
+      >
           <Box
             sx={{
+              width: '100%',
               display: 'grid',
               gap: 1,
               alignItems: 'center',
@@ -377,7 +394,8 @@ const RoomListPage = () => {
               sx={{ '& .MuiOutlinedInput-root': { bgcolor: alpha(brand.navy, 0.04) } }}
             />
             <TextField select size="small" label="Hostel" value={hostelFilter} onChange={handleHostelChange} sx={selectSx}>
-              {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
+              <MenuItem value="">All hostels</MenuItem>
+              {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
             </TextField>
             <TextField select size="small" label="Floor" value={floorFilter} onChange={withReset(setFloorFilter)} sx={{ ...selectSx, minWidth: 90 }}>
               <MenuItem value="">All</MenuItem>
@@ -408,7 +426,7 @@ const RoomListPage = () => {
           </Box>
 
           {!isInactiveTab ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+            <Box sx={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mt: 1 }}>
               <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
                 {AVAILABILITY.map((opt) => {
                   const selected = availability === opt.value;
@@ -443,12 +461,11 @@ const RoomListPage = () => {
               </Box>
             </Box>
           ) : (
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, width: '100%' }}>
               Inactive rooms are hidden from booking, transfers and the floor plan. Switch one on to bring it back.
             </Typography>
           )}
-        </Box>
-      </Card>
+      </FilterToolbar>
 
       <DataTable
         columns={isInactiveTab ? inactiveColumns : activeColumns}
@@ -459,7 +476,11 @@ const RoomListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        onView={(row) => navigate(roomPath(row))}
+        primaryAction={(row) => (
+          <Button size="small" variant="contained" onClick={() => navigate(roomPath(row))}>
+            Open
+          </Button>
+        )}
         onEdit={isInactiveTab ? undefined : (row) => navigate(roomPath(row, '/edit'))}
         endActions={activeSwitch}
         emptyMessage={isInactiveTab ? 'No inactive rooms' : 'No rooms match these filters'}

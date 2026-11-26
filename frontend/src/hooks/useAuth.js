@@ -14,7 +14,12 @@ const useAuth = () => {
       const result = await dispatch(login(credentials));
       if (login.fulfilled.match(result)) {
         const role = result.payload.user.role;
-        navigate(getDashboardPath(role), { replace: true });
+        if (role === ROLES.SEEKER) {
+          const next = credentials.next;
+          navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/account', { replace: true });
+        } else {
+          navigate(getDashboardPath(role), { replace: true });
+        }
         return { success: true };
       }
       return { success: false, error: result.payload };
@@ -23,9 +28,10 @@ const useAuth = () => {
   );
 
   const handleLogout = useCallback(async () => {
+    const role = user?.role;
     await dispatch(logout());
-    navigate('/auth/login', { replace: true });
-  }, [dispatch, navigate]);
+    navigate(role === ROLES.SEEKER ? '/account/login' : '/auth/login', { replace: true });
+  }, [dispatch, navigate, user?.role]);
 
   const refreshProfile = useCallback(() => dispatch(fetchProfile()), [dispatch]);
 
@@ -43,6 +49,8 @@ const useAuth = () => {
   const isSuperAdmin = user?.role === ROLES.SUPER_ADMIN;
   const isSupervisor = user?.role === ROLES.SUPERVISOR;
   const isTenant = user?.role === ROLES.TENANT;
+  const isStaff = user?.role === ROLES.STAFF;
+  const isSeeker = user?.role === ROLES.SEEKER;
 
   return {
     user,
@@ -60,6 +68,8 @@ const useAuth = () => {
     isSuperAdmin,
     isSupervisor,
     isTenant,
+    isStaff,
+    isSeeker,
   };
 };
 

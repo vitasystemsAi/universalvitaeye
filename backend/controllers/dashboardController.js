@@ -10,6 +10,14 @@ exports.getOwnerDashboard = async (req, res, next) => {
   }
 };
 
+exports.getOwnerHome = async (req, res, next) => {
+  try {
+    return success(res, await dashboardService.getOwnerHome(req.user.id));
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.getSupervisorDashboard = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId || req.params.hostelId;
@@ -23,6 +31,15 @@ exports.getSupervisorDashboard = async (req, res, next) => {
 exports.getTenantDashboard = async (req, res, next) => {
   try {
     const data = await dashboardService.getTenantDashboard(req.user.id);
+    return success(res, data);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getStaffDashboard = async (req, res, next) => {
+  try {
+    const data = await dashboardService.getStaffDashboard(req.user.id);
     return success(res, data);
   } catch (err) {
     next(err);

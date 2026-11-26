@@ -23,8 +23,12 @@ const uiSlice = createSlice({
       state.globalSearchOpen = action.payload;
     },
     setNotifications: (state, action) => {
-      state.notifications = action.payload;
-      state.unreadCount = action.payload.filter((n) => !n.is_read).length;
+      const payload = action.payload;
+      const items = Array.isArray(payload) ? payload : (payload?.items || []);
+      state.notifications = items;
+      state.unreadCount = Array.isArray(payload)
+        ? items.filter((n) => !n.is_read).length
+        : (payload?.unreadCount ?? items.filter((n) => !n.is_read).length);
     },
     markNotificationRead: (state, action) => {
       const notification = state.notifications.find((n) => n.id === action.payload);

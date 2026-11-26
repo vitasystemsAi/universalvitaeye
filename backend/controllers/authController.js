@@ -1,9 +1,11 @@
 const authService = require('../services/authService');
 const { success, error } = require('../utils/response');
+const { setAccessCookie, clearAccessCookie } = require('../services/uploadAccess');
 
 exports.login = async (req, res, next) => {
   try {
     const result = await authService.login({ ...req.body, req });
+    setAccessCookie(res, result.accessToken);
     return success(res, result, 'Login successful');
   } catch (err) {
     next(err);
@@ -15,6 +17,7 @@ exports.refreshToken = async (req, res, next) => {
     const { refreshToken } = req.body;
     if (!refreshToken) return error(res, 'Refresh token required', 400);
     const result = await authService.refreshAccessToken(refreshToken, req);
+    setAccessCookie(res, result.accessToken);
     return success(res, result, 'Token refreshed');
   } catch (err) {
     next(err);
@@ -24,6 +27,7 @@ exports.refreshToken = async (req, res, next) => {
 exports.logout = async (req, res, next) => {
   try {
     await authService.logout(req.body.refreshToken, req.user.id);
+    clearAccessCookie(res);
     return success(res, null, 'Logged out successfully');
   } catch (err) {
     next(err);

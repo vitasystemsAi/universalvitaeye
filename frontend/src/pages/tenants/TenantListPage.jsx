@@ -1,270 +1,378 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
-  Box, TextField, MenuItem, Tabs, Tab, Chip, IconButton, Tooltip, alpha,
+  Avatar, Box, Button, Checkbox, Chip, IconButton, MenuItem, Paper, Table, TableBody, TableCell,
+  TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import PersonOffIcon from '@mui/icons-material/PersonOff';
-import { brand } from '../../styles/theme';
-import TenantViewDialog from './TenantViewDialog';
+import AddIcon from '@mui/icons-material/Add';
+import SyncIcon from '@mui/icons-material/Sync';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import FileUploadIcon from '@mui/icons-material/FileUpload';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import LoginIcon from '@mui/icons-material/Login';
 import { useSnackbar } from 'notistack';
-import PageHeader from '../../components/common/PageHeader';
-import DataTable from '../../components/common/DataTable';
-import StatusChip from '../../components/common/StatusChip';
-import SearchBar from '../../components/common/SearchBar';
-import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { DEFAULT_PAGE_SIZE, displayEmail } from '../../utils/constants';
-import { atmosphereFilterSx, atmosphereSelectMenuProps, atmosphereTabsSx } from '../../styles/atmosphere';
+import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import InactivateTenantDialog from './InactivateTenantDialog';
+import api, { extractPaginated, getErrorMessage } from '../../services/api';
+import { DEFAULT_PAGE_SIZE, withDemo } from '../../utils/constants';
+import { personPhotoSrc } from '../../utils/demoImages';
 
-const ACTIVE_HOSTEL_KEY = 'vitastay_active_hostel';
+const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
 
-const TABS = {
-  active: { label: 'Active Tenants', statuses: 'active,pending' },
-  inactive: { label: 'Inactive Tenants', statuses: 'inactive,moved_out' },
+const tenantName = (row) => row?.full_name
+  || `${row?.user?.first_name || ''} ${row?.user?.last_name || ''}`.trim()
+  || 'Resident';
+
+const deskPath = (row) => {
+  const params = new URLSearchParams();
+  const hostelId = row.hostel_id || row.hostel?.id;
+  if (hostelId) params.set('hostelId', hostelId);
+  if (row.source) params.set('source', row.source);
+  const query = params.toString();
+  return `/tenants/${row.id}${query ? `?${query}` : ''}`;
 };
 
-const STATUS_OPTIONS = {
-  active: [{ value: 'active', label: 'Active' }, { value: 'pending', label: 'Pending' }],
-  inactive: [{ value: 'inactive', label: 'Inactive' }, { value: 'moved_out', label: 'Moved Out' }],
+const floorName = (floor) => (Number(floor) === 0 ? 'Ground floor' : `Floor ${floor}`);
+
+const stayLabel = (status) => {
+  if (status === 'active') return 'Staying';
+  if (status === 'pending') return 'Pending';
+  if (status === 'moved_out') return 'Moved out';
+  return 'Inactive';
+};
+
+const shellField = {
+  minWidth: 140,
+  '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: '#fff', height: 40 },
 };
 
 const TenantListPage = () => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const [tab, setTab] = useState('active');
   const [rows, setRows] = useState([]);
   const [hostels, setHostels] = useState([]);
+  const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
-  const [counts, setCounts] = useState({ active: null, inactive: null });
+  const [stayingCount, setStayingCount] = useState(null);
   const [search, setSearch] = useState('');
-  const [hostelFilter, setHostelFilter] = useState(() => sessionStorage.getItem(ACTIVE_HOSTEL_KEY) || '');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [hostelFilter, setHostelFilter] = useState('');
+  const [floorFilter, setFloorFilter] = useState('');
+  const [roomFilter, setRoomFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('active,pending');
+  const [paymentFilter, setPaymentFilter] = useState('');
+  const [accessFilter, setAccessFilter] = useState('');
+  const [selected, setSelected] = useState([]);
   const [inactivateTarget, setInactivateTarget] = useState(null);
-  const [viewTarget, setViewTarget] = useState(null);
+  const [moveInTarget, setMoveInTarget] = useState(null);
+  const [movingIn, setMovingIn] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     api.get('/hostels', { params: { limit: 100 } })
-      .then(({ data }) => {
-        const list = extractPaginated(data).data || [];
-        setHostels(list);
-        setHostelFilter((current) => {
-          const stillValid = list.some((hostel) => String(hostel.id) === String(current));
-          return stillValid ? String(current) : (list[0] ? String(list[0].id) : '');
-        });
-      })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (hostelFilter) sessionStorage.setItem(ACTIVE_HOSTEL_KEY, String(hostelFilter));
-  }, [hostelFilter]);
-
-  const fetchCounts = useCallback(async () => {
-    if (!hostelFilter) return;
-    const entries = await Promise.all(Object.entries(TABS).map(async ([key, cfg]) => {
-      try {
-        const { data } = await api.get('/tenants', {
-          params: { page: 1, limit: 1, hostelId: hostelFilter || undefined, status: cfg.statuses },
-        });
-        return [key, extractPaginated(data).pagination.total];
-      } catch {
-        return [key, null];
-      }
-    }));
-    setCounts(Object.fromEntries(entries));
+    api.get('/rooms', { params: { limit: 200, hostelId: hostelFilter || undefined } })
+      .then(({ data }) => setRooms(extractPaginated(data).data))
+      .catch(() => setRooms([]));
   }, [hostelFilter]);
 
   const fetchTenants = useCallback(async () => {
-    if (!hostelFilter) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
-      const { data } = await api.get('/tenants', {
-        params: {
-          page: page + 1,
-          limit: rowsPerPage,
-          search: search || undefined,
-          hostelId: hostelFilter,
-          status: statusFilter || TABS[tab].statuses,
-        },
-      });
+      const params = {
+        page: page + 1,
+        limit: rowsPerPage,
+        search: search || undefined,
+        hostelId: hostelFilter || undefined,
+        floor: floorFilter === '' ? undefined : floorFilter,
+        roomId: roomFilter || undefined,
+        status: statusFilter || undefined,
+        payment: paymentFilter || undefined,
+        access: accessFilter || undefined,
+      };
+      const { data } = await api.get('/tenants', { params });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
       setTotalCount(pagination.total);
+      const countParams = { ...params, page: 1, limit: 1, status: 'active' };
+      const countRes = await api.get('/tenants', { params: countParams });
+      setStayingCount(extractPaginated(countRes.data).pagination.total);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [tab, page, rowsPerPage, search, hostelFilter, statusFilter, enqueueSnackbar]);
+  }, [page, rowsPerPage, search, hostelFilter, floorFilter, roomFilter, statusFilter, paymentFilter, accessFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchTenants(); }, [fetchTenants]);
-  useEffect(() => { fetchCounts(); }, [fetchCounts]);
 
-  const closeInactivate = useCallback(() => setInactivateTarget(null), []);
-  const closeView = useCallback(() => setViewTarget(null), []);
-  const onInactivated = useCallback(() => {
-    setInactivateTarget(null);
-    fetchTenants();
-    fetchCounts();
-  }, [fetchTenants, fetchCounts]);
-
-  const changeTab = (_, value) => {
-    setTab(value);
-    setStatusFilter('');
-    setPage(0);
-  };
-
-  const nameColumn = {
-    field: 'name',
-    headerName: 'Name',
-    renderCell: ({ row }) => row.full_name || `${row.user?.first_name || ''} ${row.user?.last_name || ''}`.trim() || '—',
-  };
-  const phoneColumn = { field: 'phone', headerName: 'Phone', renderCell: ({ row }) => row.user?.phone || '—' };
-  const hostelColumn = { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' };
-  const statusColumn = { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> };
-
-  const columns = tab === 'active'
-    ? [
-      nameColumn,
-      { field: 'email', headerName: 'Email', renderCell: ({ row }) => displayEmail(row.user?.email) || '—' },
-      phoneColumn,
-      hostelColumn,
-      {
-        field: 'room',
-        headerName: 'Room / Bed',
-        renderCell: ({ row }) => (row.room?.room_number
-          ? `${row.room.room_number}${row.bed?.bed_number ? ` · Bed ${row.bed.bed_number}` : ''}`
-          : '—'),
-      },
-      statusColumn,
-    ]
-    : [
-      nameColumn,
-      phoneColumn,
-      hostelColumn,
-      {
-        field: 'move_in_date',
-        headerName: 'Joined On',
-        renderCell: ({ value }) => (value ? dayjs(value).format('DD MMM YYYY') : '—'),
-      },
-      {
-        field: 'move_out_date',
-        headerName: 'Inactive Since',
-        renderCell: ({ value }) => (value ? dayjs(value).format('DD MMM YYYY') : '—'),
-      },
-      statusColumn,
-    ];
-
-  const selectedHostel = hostels.find((hostel) => String(hostel.id) === String(hostelFilter));
-
-  const tabLabel = (key) => (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      {TABS[key].label}
-      {counts[key] !== null && (
-        <Chip
-          size="small"
-          label={counts[key]}
-          sx={{
-            height: 20,
-            minWidth: 24,
-            fontSize: 11,
-            fontWeight: 700,
-            color: tab === key ? brand.navy : '#fff',
-            bgcolor: tab === key ? '#fff' : alpha('#fff', 0.18),
-          }}
-        />
-      )}
-    </Box>
+  const floors = useMemo(() => [...new Set(rooms.map((room) => Number(room.floor ?? 0)))].sort((a, b) => a - b), [rooms]);
+  const roomOptions = useMemo(
+    () => rooms.filter((room) => floorFilter === '' || Number(room.floor) === Number(floorFilter)),
+    [rooms, floorFilter],
   );
+  const capacity = hostels
+    .filter((hostel) => !hostelFilter || String(hostel.id) === String(hostelFilter))
+    .reduce((sum, hostel) => sum + (Number(hostel.capacity) || 0), 0);
+  const bedCount = rooms.reduce((sum, room) => sum + (room.beds?.length || 0), 0);
+  const capacityLabel = capacity || bedCount;
+
+  const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
+  const toggleAll = () => {
+    setSelected(allChecked ? [] : rows.map((row) => row.id));
+  };
+  const toggleOne = (id) => {
+    setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  };
+
+  const postCheckIn = async (row, idFields) => {
+    setMovingIn(true);
+    try {
+      await api.post(`/tenants/${row.id}/check-in`, {
+        hostel_id: row.hostel_id || row.hostel?.id,
+        ...idFields,
+      }, { params: { hostelId: row.hostel_id || row.hostel?.id, source: row.source } });
+      enqueueSnackbar('Resident checked in', { variant: 'success' });
+      setMoveInTarget(null);
+      fetchTenants();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setMovingIn(false);
+    }
+  };
+
+  const syncSelected = async () => {
+    const chosen = rows.filter((row) => selected.includes(row.id));
+    if (!chosen.length) {
+      enqueueSnackbar('Select residents to sync', { variant: 'warning' });
+      return;
+    }
+    setSyncing(true);
+    const hostelsToSync = [...new Set(chosen.map((row) => row.hostel_id || row.hostel?.id).filter(Boolean))];
+    try {
+      await Promise.all(hostelsToSync.map((id) => api.get('/gate', { params: { hostelId: id } })));
+      enqueueSnackbar('Gate readers synced for the selected stays', { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const deleteSelected = async () => {
+    const chosen = rows.filter((row) => selected.includes(row.id));
+    if (!chosen.length) {
+      enqueueSnackbar('Select residents to remove', { variant: 'warning' });
+      return;
+    }
+    if (chosen.length === 1) {
+      setInactivateTarget(chosen[0]);
+      return;
+    }
+    if (!window.confirm(`Mark ${chosen.length} residents inactive? Stays with unpaid rent stay on the list.`)) return;
+    const results = await Promise.all(chosen.map(async (row) => {
+      try {
+        await api.post(`/tenants/${row.id}/deactivate`, {}, {
+          params: { hostelId: row.hostel_id || row.hostel?.id, source: row.source },
+        });
+        return null;
+      } catch (err) {
+        return `${tenantName(row)}: ${getErrorMessage(err)}`;
+      }
+    }));
+    const failures = results.filter(Boolean);
+    if (failures.length) enqueueSnackbar(failures[0], { variant: 'error' });
+    else enqueueSnackbar('Selected residents marked inactive', { variant: 'success' });
+    setSelected([]);
+    fetchTenants();
+  };
 
   return (
     <Box>
-      <PageHeader
-        title="Tenants"
-        subtitle={selectedHostel ? `Private register for ${selectedHostel.name} only` : 'Select a hostel to view its tenants'}
-        actionLabel="Add Tenant"
-        actionTo="/tenants/new"
-      />
-
-      <Tabs
-        value={tab}
-        onChange={changeTab}
-        sx={{
-          mb: 2,
-          borderBottom: `1px solid ${alpha('#fff', 0.15)}`,
-          ...atmosphereTabsSx,
-          '& .MuiTab-root': { ...atmosphereTabsSx['& .MuiTab-root'], fontWeight: 600, textTransform: 'none', fontSize: 14 },
-        }}
-      >
-        <Tab value="active" label={tabLabel('active')} />
-        <Tab value="inactive" label={tabLabel('inactive')} />
-      </Tabs>
-
-      <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
-        <SearchBar placeholder="Search tenants..." onSearch={(v) => { setSearch(v); setPage(0); }} sx={{ flex: 1, minWidth: 200 }} />
-        <TextField
-          select
-          size="small"
-          label="Hostel"
-          value={hostelFilter}
-          onChange={(e) => { setHostelFilter(e.target.value); setPage(0); }}
-          sx={{ minWidth: 160, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
-        </TextField>
-        <TextField
-          select
-          size="small"
-          label="Status"
-          value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
-          sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          <MenuItem value="">All</MenuItem>
-          {STATUS_OPTIONS[tab].map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
-        </TextField>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap' }}>
+        <Box>
+          <Typography sx={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+            Tenant Management
+          </Typography>
+          <Typography sx={{ mt: 0.5, color: '#64748B', fontWeight: 600 }}>
+            Capacity: {stayingCount ?? '—'} / {capacityLabel || '—'} beds
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="outlined" startIcon={<SyncIcon />} disabled={syncing} onClick={syncSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
+            Selected & Sync
+          </Button>
+          <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} onClick={deleteSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
+            Select & Delete
+          </Button>
+          <Button variant="outlined" startIcon={<FileUploadIcon />} onClick={() => navigate(withDemo('/tenants/new'))} sx={{ borderRadius: 2, textTransform: 'none' }}>
+            Bulk Import
+          </Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate(withDemo('/tenants/new'))} sx={{ borderRadius: 2, textTransform: 'none', bgcolor: '#4F46E5', '&:hover': { bgcolor: '#4338CA' } }}>
+            Add Tenant
+          </Button>
+        </Box>
       </Box>
 
-      <DataTable
-        columns={columns}
-        rows={rows}
-        loading={loading}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={totalCount}
-        onPageChange={setPage}
-        onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        onView={(row) => setViewTarget(row)}
-        endActions={tab === 'active' ? (row) => (
-          <Tooltip title="Mark Inactive">
-            <IconButton size="small" color="warning" onClick={() => setInactivateTarget(row)}>
-              <PersonOffIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : undefined}
-        emptyMessage={tab === 'active' ? 'No active tenants' : 'No inactive tenants'}
-      />
+      <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflow: 'hidden' }}>
+        <Box sx={{ display: 'flex', gap: 1, p: 1.5, flexWrap: 'wrap', borderBottom: '1px solid #E6E8EF', bgcolor: '#FAFBFD' }}>
+          <TextField
+            size="small"
+            placeholder="Search..."
+            value={search}
+            onChange={(event) => { setSearch(event.target.value); setPage(0); }}
+            sx={{ ...shellField, minWidth: 220, flex: 1 }}
+          />
+          <TextField select size="small" value={hostelFilter} onChange={(event) => { setHostelFilter(event.target.value); setFloorFilter(''); setRoomFilter(''); setPage(0); }} sx={shellField}>
+            <MenuItem value="">All PGs</MenuItem>
+            {hostels.map((hostel) => <MenuItem key={hostel.id} value={hostel.id}>{hostel.name}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" value={floorFilter} onChange={(event) => { setFloorFilter(event.target.value); setRoomFilter(''); setPage(0); }} sx={shellField}>
+            <MenuItem value="">All floors</MenuItem>
+            {floors.map((floor) => <MenuItem key={floor} value={String(floor)}>{floorName(floor)}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" value={roomFilter} onChange={(event) => { setRoomFilter(event.target.value); setPage(0); }} sx={shellField}>
+            <MenuItem value="">All rooms</MenuItem>
+            {roomOptions.map((room) => <MenuItem key={room.id} value={room.id}>Room {room.room_number}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }} sx={shellField}>
+            <MenuItem value="active,pending">Staying</MenuItem>
+            <MenuItem value="">All status</MenuItem>
+            <MenuItem value="active">Staying only</MenuItem>
+            <MenuItem value="pending">Pending</MenuItem>
+            <MenuItem value="inactive,moved_out">Inactive</MenuItem>
+          </TextField>
+          <TextField select size="small" value={paymentFilter} onChange={(event) => { setPaymentFilter(event.target.value); setPage(0); }} sx={shellField}>
+            <MenuItem value="">All payments</MenuItem>
+            <MenuItem value="due">Rent due</MenuItem>
+            <MenuItem value="clear">Rent clear</MenuItem>
+          </TextField>
+          <TextField select size="small" value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPage(0); }} sx={shellField}>
+            <MenuItem value="">All access</MenuItem>
+            <MenuItem value="active">Access active</MenuItem>
+            <MenuItem value="restricted">Access restricted</MenuItem>
+          </TextField>
+        </Box>
 
-      <InactivateTenantDialog tenant={inactivateTarget} onClose={closeInactivate} onDone={onInactivated} />
-      <TenantViewDialog
-        tenant={viewTarget}
-        onClose={closeView}
-        onEdit={(row) => {
-          const hostelId = row.hostel_id || row.hostel?.id || hostelFilter;
-          const source = row.source === 'branch' ? '&source=branch' : '';
-          navigate(`/tenants/${row.id}/edit?hostelId=${hostelId}${source}`);
-        }}
+        <Table size="small">
+          <TableHead>
+            <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', borderBottom: '1px solid #E6E8EF', py: 1.25 } }}>
+              <TableCell padding="checkbox"><Checkbox size="small" checked={allChecked} onChange={toggleAll} /></TableCell>
+              <TableCell>TENANT</TableCell>
+              <TableCell>ROOM & BED</TableCell>
+              <TableCell>TYPE</TableCell>
+              <TableCell>STAY TIMELINE</TableCell>
+              <TableCell>STATUS & ACCESS</TableCell>
+              <TableCell align="right">ACTIONS</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {!loading && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={7} sx={{ py: 6, textAlign: 'center', color: '#64748B' }}>No residents match these filters</TableCell>
+              </TableRow>
+            )}
+            {rows.map((row) => {
+              const name = tenantName(row);
+              const phone = row.user?.phone;
+              const open = row.gate_access === 'active';
+              return (
+                <TableRow
+                  key={`${row.source || 'master'}-${row.id}`}
+                  hover
+                  sx={{ cursor: 'pointer', '& td': { borderBottom: '1px solid #F1F3F8', py: 1.25 } }}
+                  onClick={() => navigate(withDemo(deskPath(row)))}
+                >
+                  <TableCell padding="checkbox" onClick={(event) => event.stopPropagation()}>
+                    <Checkbox size="small" checked={selected.includes(row.id)} onChange={() => toggleOne(row.id)} />
+                  </TableCell>
+                  <TableCell>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                      <Avatar src={personPhotoSrc(row.photo || row.user?.avatar, row.id)} sx={{ width: 36, height: 36, bgcolor: AVATAR_COLORS[row.id % AVATAR_COLORS.length], fontSize: 14, fontWeight: 700 }}>
+                        {name.charAt(0)}
+                      </Avatar>
+                      <Box>
+                        <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{name} <Box component="span" sx={{ color: '#94A3B8', fontWeight: 600 }}>#{row.id}</Box></Typography>
+                        <Typography sx={{ fontSize: 12, color: '#64748B' }}>{phone || 'No mobile'}</Typography>
+                      </Box>
+                    </Box>
+                  </TableCell>
+                  <TableCell>
+                    <Typography sx={{ fontWeight: 700, fontSize: 14 }}>
+                      {row.room?.room_number ? `Room ${row.room.room_number}${row.bed?.bed_number ? ` - Bed ${row.bed.bed_number}` : ''}` : 'No bed'}
+                    </Typography>
+                    <Typography sx={{ fontSize: 12, color: '#94A3B8' }}>{row.room ? floorName(row.room.floor) : row.hostel?.name || ''}</Typography>
+                  </TableCell>
+                  <TableCell>
+                    <Chip size="small" label={row.move_out_date ? 'Fixed' : 'Permanent'} sx={{ bgcolor: '#EEF2FF', color: '#3730A3', fontWeight: 700 }} />
+                  </TableCell>
+                  <TableCell>
+                    <Typography sx={{ fontSize: 13 }}>Joined {row.move_in_date ? dayjs(row.move_in_date).format('DD MMM YYYY') : '—'}</Typography>
+                    <Typography sx={{ fontSize: 12, color: row.move_out_date && dayjs(row.move_out_date).isBefore(dayjs(), 'day') ? '#DC2626' : '#64748B' }}>
+                      {row.move_out_date ? `Expires ${dayjs(row.move_out_date).format('DD MMM YYYY')}` : 'Open stay'}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>
+                    <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700, mr: 0.5 }} />
+                    <Chip size="small" label={open ? 'Access Active' : 'Access Restricted'} sx={{ bgcolor: open ? '#E8F8EF' : '#FDECEC', color: open ? '#15803D' : '#DC2626', fontWeight: 700 }} />
+                  </TableCell>
+                  <TableCell align="right" onClick={(event) => event.stopPropagation()}>
+                    {row.status === 'pending' && (
+                      <Tooltip title="Check in">
+                        <IconButton size="small" onClick={() => (row.move_in_kyc ? postCheckIn(row) : setMoveInTarget(row))}><LoginIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    <Tooltip title="Open stay">
+                      <IconButton size="small" onClick={() => navigate(withDemo(deskPath(row)))}><VisibilityOutlinedIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                    <Tooltip title="Edit profile">
+                      <IconButton size="small" onClick={() => navigate(withDemo(`/tenants/${row.id}/edit`))}><EditOutlinedIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                    <Tooltip title="Change bed">
+                      <IconButton size="small" onClick={() => navigate(withDemo(`/tenants/${row.id}/edit`))}><MeetingRoomOutlinedIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                    <Tooltip title="Record payment">
+                      <IconButton size="small" onClick={() => navigate(withDemo(`/rent/collect`))}><PaymentsOutlinedIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          onPageChange={(_, next) => setPage(next)}
+          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
+          rowsPerPageOptions={[10, 25, 50]}
+        />
+      </Paper>
+
+      <InactivateTenantDialog
+        tenant={inactivateTarget}
+        onClose={() => setInactivateTarget(null)}
+        onDone={() => { setInactivateTarget(null); setSelected([]); fetchTenants(); }}
+      />
+      <MoveInKycDialog
+        open={Boolean(moveInTarget)}
+        saving={movingIn}
+        residentName={moveInTarget ? tenantName(moveInTarget) : ''}
+        onClose={() => setMoveInTarget(null)}
+        onConfirm={(fields) => postCheckIn(moveInTarget, fields)}
       />
     </Box>
   );

@@ -12,6 +12,8 @@ router.use(authenticate);
 router.get('/vacant', authorize('owner', 'supervisor'), roomController.getVacant);
 router.get('/', authorize('owner', 'supervisor'), roomController.getAll);
 router.get('/:id/details', authorize('owner', 'supervisor'), roomController.details);
+router.get('/:id/assets', authorize('owner', 'supervisor'), roomController.listAssets);
+router.post('/:id/assets', authorize('owner', 'supervisor'), roomController.addAsset);
 router.patch('/:id/active', authorize('owner', 'supervisor'), roomController.setActive);
 router.get('/:id', authorize('owner', 'supervisor'), roomController.getById);
 router.post('/', authorize('owner', 'supervisor'), (req, res, next) => { req.uploadFolder = 'rooms'; next(); }, upload.array('images', 5), roomValidation, validate, roomController.create);

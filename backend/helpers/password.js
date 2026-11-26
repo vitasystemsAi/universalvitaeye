@@ -9,9 +9,9 @@ const comparePassword = async (password, hash) => {
   return bcrypt.compare(password, hash);
 };
 
+/** Hash only — never store plaintext (IMP-003). */
 const passwordFields = async (plain) => ({
   password: await hashPassword(plain),
-  password_plain: String(plain),
 });
 
 module.exports = { hashPassword, comparePassword, passwordFields };

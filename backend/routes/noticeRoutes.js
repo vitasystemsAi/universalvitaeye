@@ -7,6 +7,8 @@ const { authorize } = require('../middleware/rbac');
 router.use(authenticate);
 
 router.get('/', authorize('owner', 'supervisor', 'tenant', 'staff'), noticeController.getAll);
+router.get('/:id/reads', authorize('owner', 'supervisor'), require('../controllers/commsController').noticeReads);
+router.post('/:id/read', authorize('tenant', 'staff'), require('../controllers/commsController').markNoticeRead);
 router.get('/:id', authorize('owner', 'supervisor', 'tenant', 'staff'), noticeController.getById);
 router.post('/', authorize('owner', 'supervisor'), noticeController.create);
 router.put('/:id', authorize('owner', 'supervisor'), noticeController.update);

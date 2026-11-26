@@ -215,7 +215,7 @@ const UsersPage = () => {
                   </TableHead>
                   <TableBody>
                     {group.users.map((user) => {
-                      const revealed = revealedPasswords[user.id] || user.password_display || '';
+                      const revealed = revealedPasswords[user.id] || '';
                       return (
                         <TableRow key={`${group.hostel.id}-${user.id}`} hover>
                           <TableCell>{user.id}</TableCell>
@@ -309,7 +309,7 @@ const UsersPage = () => {
 
           {resetResult?.newPassword && (
             <Alert severity="success" sx={{ mb: 2 }}>
-              New password set. It stays visible in this list for the super admin.
+              New password set. Copy it now — it is shown once and is not stored.
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 1 }}>
                 <Typography sx={{ fontFamily: 'monospace', fontWeight: 700 }}>{resetResult.newPassword}</Typography>
                 <IconButton size="small" onClick={() => copyText(resetResult.newPassword)}>

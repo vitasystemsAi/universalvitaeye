@@ -5,59 +5,108 @@ import {
   Title, Tooltip, Legend, Filler,
 } from 'chart.js';
 import { useTheme, Box } from '@mui/material';
+import { areaFill, chartTooltipBox, formatAxisRupee } from './chartFormat';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
 
-const LineChart = ({ labels, datasets, title, height = 300 }) => {
+const LineChart = ({
+  labels,
+  datasets,
+  title,
+  height = '100%',
+  onLabelClick,
+  selectedIndex = -1,
+  currency = true,
+  legend = true,
+}) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
+  const clickable = typeof onLabelClick === 'function';
+  const accent = theme.palette.primary.main;
 
   const data = useMemo(() => ({
     labels,
-    datasets: datasets.map((ds) => ({
-      ...ds,
-      tension: 0.4,
-      fill: ds.fill ?? true,
-      borderWidth: 2,
-      pointRadius: 4,
-      pointHoverRadius: 6,
-    })),
-  }), [labels, datasets]);
+    datasets: datasets.map((ds, dsIndex) => {
+      const color = ds.borderColor || (dsIndex === 0 ? accent : theme.palette.secondary.main);
+      const fill = ds.fill ?? dsIndex === 0;
+      return {
+        ...ds,
+        tension: 0.4,
+        borderWidth: 2.5,
+        fill,
+        borderDash: ds.borderDash,
+        borderColor: color,
+        backgroundColor: fill === false ? 'transparent' : areaFill(color),
+        pointHoverRadius: 7,
+        pointBorderWidth: 2,
+        pointBorderColor: '#fff',
+        pointRadius: (labels || []).map((_, index) => (index === selectedIndex ? 6 : (clickable ? 3 : 0))),
+        pointBackgroundColor: (labels || []).map((_, index) => (
+          index === selectedIndex ? theme.palette.warning.main : color
+        )),
+      };
+    }),
+  }), [labels, datasets, selectedIndex, clickable, accent, theme.palette.secondary.main, theme.palette.warning.main]);
 
   const options = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
+    resizeDelay: 0,
+    animation: false,
+    interaction: { mode: 'index', intersect: false },
+    layout: { padding: { top: 4, right: 8, left: 0, bottom: 0 } },
+    onClick: (event, _elements, chart) => {
+      if (!clickable || !chart) return;
+      const points = chart.getElementsAtEventForMode(event, 'nearest', { intersect: false }, true);
+      if (!points.length) return;
+      const index = points[0].index;
+      if (labels[index]) onLabelClick(labels[index], index);
+    },
     plugins: {
       legend: {
+        display: legend,
         position: 'top',
-        labels: { color: theme.palette.text.primary, usePointStyle: true, padding: 16 },
+        align: 'end',
+        labels: {
+          color: theme.palette.text.secondary,
+          usePointStyle: true,
+          pointStyle: 'circle',
+          padding: 12,
+          boxWidth: 8,
+          font: { size: 11, weight: 600 },
+        },
       },
       title: title ? { display: true, text: title, color: theme.palette.text.primary } : { display: false },
-      tooltip: {
-        backgroundColor: isDark ? 'rgba(28,28,30,0.9)' : 'rgba(255,255,255,0.95)',
-        titleColor: theme.palette.text.primary,
-        bodyColor: theme.palette.text.secondary,
-        borderColor: theme.palette.divider,
-        borderWidth: 1,
-        padding: 12,
-        cornerRadius: 8,
-      },
+      tooltip: chartTooltipBox(theme, isDark),
     },
     scales: {
       x: {
-        grid: { color: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
-        ticks: { color: theme.palette.text.secondary },
+        border: { display: false },
+        grid: { display: false },
+        ticks: {
+          color: theme.palette.text.secondary,
+          maxRotation: 0,
+          autoSkip: true,
+          font: { size: 11, weight: 500 },
+        },
       },
       y: {
-        grid: { color: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
-        ticks: { color: theme.palette.text.secondary },
+        border: { display: false },
+        grid: { color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,45,98,0.06)', drawBorder: false },
+        ticks: {
+          color: theme.palette.text.secondary,
+          font: { size: 11 },
+          callback: currency ? formatAxisRupee : (v) => v,
+          padding: 8,
+        },
         beginAtZero: true,
+        grace: '8%',
       },
     },
-  }), [theme, isDark, title]);
+  }), [theme, isDark, title, clickable, onLabelClick, labels, currency, legend]);
 
   return (
-    <Box sx={{ height, width: '100%' }}>
+    <Box sx={{ height, width: '100%', minWidth: 0 }}>
       <Line data={data} options={options} />
     </Box>
   );

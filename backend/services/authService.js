@@ -1,3 +1,4 @@
+const { randomUUID } = require('crypto');
 const dayjs = require('dayjs');
 const {
   User, RefreshToken, LoginHistory, OtpVerification, Tenant, Staff,
@@ -12,7 +13,6 @@ const config = require('../config');
 const getUserProfile = async (user) => {
   const profile = { ...(user.toJSON ? user.toJSON() : user) };
   delete profile.password;
-  delete profile.password_plain;
   if (user.role === 'tenant') {
     profile.tenant = await Tenant.findOne({
       where: { user_id: user.id },
@@ -32,13 +32,6 @@ const login = async ({ email, password, rememberMe, req }) => {
   const user = await User.findOne({ where: { email } });
 
   if (!user) {
-    await LoginHistory.create({
-      user_id: 0,
-      ip_address: req.ip,
-      user_agent: req.headers['user-agent'],
-      status: 'failed',
-      failure_reason: 'User not found',
-    });
     throw Object.assign(new Error('Invalid email or password'), { statusCode: 401 });
   }
 
@@ -48,6 +41,10 @@ const login = async ({ email, password, rememberMe, req }) => {
 
   if (user.is_active === false) {
     throw Object.assign(new Error('Login is not enabled for this account'), { statusCode: 403 });
+  }
+
+  if (user.role === 'seeker') {
+    throw Object.assign(new Error('Use the guest sign-in page for this account'), { statusCode: 403 });
   }
 
   const isValid = await comparePassword(password, user.password);
@@ -62,6 +59,10 @@ const login = async ({ email, password, rememberMe, req }) => {
     throw Object.assign(new Error('Invalid email or password'), { statusCode: 401 });
   }
 
+  return issueSession(user, { rememberMe, req });
+};
+
+const issueSession = async (user, { rememberMe, req }) => {
   await user.update({ last_login: new Date() });
   await LoginHistory.create({
     user_id: user.id,
@@ -73,7 +74,7 @@ const login = async ({ email, password, rememberMe, req }) => {
 
   const tokenPayload = { id: user.id, email: user.email, role: user.role };
   const accessToken = generateAccessToken(tokenPayload);
-  const refreshToken = generateRefreshToken(tokenPayload);
+  const refreshToken = generateRefreshToken({ ...tokenPayload, sid: randomUUID() });
 
   const expiresAt = dayjs().add(
     rememberMe ? 30 : 7,
@@ -181,7 +182,7 @@ const changePassword = async (userId, { currentPassword, newPassword }) => {
 };
 
 const updateProfile = async (userId, { first_name, last_name, phone }) => {
-  const user = await User.findByPk(userId, { attributes: { exclude: ['password', 'password_plain'] } });
+  const user = await User.findByPk(userId, { attributes: { exclude: ['password'] } });
   if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
 
   const updates = {};
@@ -196,7 +197,7 @@ const updateProfile = async (userId, { first_name, last_name, phone }) => {
 const updateAvatar = async (userId, avatarPath) => {
   const fs = require('fs');
   const path = require('path');
-  const user = await User.findByPk(userId, { attributes: { exclude: ['password', 'password_plain'] } });
+  const user = await User.findByPk(userId, { attributes: { exclude: ['password'] } });
   if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
 
   const previous = user.avatar;
@@ -212,6 +213,7 @@ const updateAvatar = async (userId, avatarPath) => {
 
 module.exports = {
   login,
+  issueSession,
   refreshAccessToken,
   logout,
   forgotPassword,

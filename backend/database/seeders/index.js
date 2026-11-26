@@ -6,6 +6,9 @@ const dayjs = require('dayjs');
 
 const seed = async () => {
   try {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('db:seed uses sequelize.sync({ force: true }) and is forbidden in production');
+    }
     await sequelize.sync({ force: true });
     console.log('Database synced');
 
@@ -15,7 +18,6 @@ const seed = async () => {
     await User.create({
       email: 'info@vitasystems.ai',
       password: superAdminPassword,
-      password_plain: 'Vita@2025',
       first_name: 'Vita',
       last_name: 'Systems',
       phone: null,
@@ -24,9 +26,8 @@ const seed = async () => {
     });
 
     const owner = await User.create({
-      email: 'owner@nivas.com',
+      email: 'owner@vitastay.com',
       password,
-      password_plain: 'Admin@123',
       first_name: 'Rajesh',
       last_name: 'Kumar',
       phone: '9876543210',
@@ -35,9 +36,8 @@ const seed = async () => {
     });
 
     const supervisor = await User.create({
-      email: 'supervisor@nivas.com',
+      email: 'supervisor@vitastay.com',
       password,
-      password_plain: 'Admin@123',
       first_name: 'Priya',
       last_name: 'Sharma',
       phone: '9876543211',
@@ -48,7 +48,7 @@ const seed = async () => {
     const hostel = await Hostel.create({
       owner_id: owner.id,
       name: 'Vita Stay Premium Hostel',
-      code: 'NPH001',
+      code: 'VPH001',
       description: 'Premium AC hostel with modern amenities',
       address: '123 MG Road, Koramangala',
       city: 'Bangalore',
@@ -77,7 +77,7 @@ const seed = async () => {
       water_charge: 200,
       security_deposit: 10000,
       contact_phone: '9876543210',
-      contact_email: 'info@nivas.com',
+      contact_email: 'info@vitastay.com',
       status: 'active',
     });
 
@@ -104,10 +104,23 @@ const seed = async () => {
       }
     }
 
+    try {
+      const { attachToHostel } = require('../../services/seedDemoMedia');
+      const demo = await attachToHostel(hostel, owner);
+      console.log(demo.message);
+      try {
+        await require('../../services/listingPublish').publishListing({ hostel, user: owner });
+        console.log('Demo listing published');
+      } catch (err) {
+        console.log('Demo listing not auto-published:', err.message);
+      }
+    } catch (err) {
+      console.log('Demo photos skipped:', err.message);
+    }
+
     const tenantUser = await User.create({
-      email: 'tenant@nivas.com',
+      email: 'tenant@vitastay.com',
       password,
-      password_plain: 'Admin@123',
       first_name: 'Amit',
       last_name: 'Patel',
       phone: '9876543212',
@@ -145,6 +158,25 @@ const seed = async () => {
       employee_id: 'EMP001',
       salary: 25000,
       join_date: dayjs().subtract(1, 'year').format('YYYY-MM-DD'),
+      status: 'active',
+    });
+
+    const staffUser = await User.create({
+      email: 'staff@vitastay.com',
+      password,
+      first_name: 'Amit',
+      last_name: 'Rao',
+      phone: '9876543212',
+      role: 'staff',
+      email_verified: true,
+    });
+    await Staff.create({
+      user_id: staffUser.id,
+      hostel_id: hostel.id,
+      staff_role: 'maintenance',
+      employee_id: 'EMP002',
+      salary: 18000,
+      join_date: dayjs().subtract(6, 'month').format('YYYY-MM-DD'),
       status: 'active',
     });
 
@@ -216,9 +248,10 @@ const seed = async () => {
     console.log('Seed data created successfully!');
     console.log('\n--- Login Credentials ---');
     console.log('Super Admin: info@vitasystems.ai / Vita@2025');
-    console.log('Owner:       owner@nivas.com / Admin@123');
-    console.log('Supervisor:  supervisor@nivas.com / Admin@123');
-    console.log('Tenant:      tenant@nivas.com / Admin@123');
+    console.log('Owner:       owner@vitastay.com / Admin@123');
+    console.log('Supervisor:  supervisor@vitastay.com / Admin@123');
+    console.log('Tenant:      tenant@vitastay.com / Admin@123');
+    console.log('Staff:       staff@vitastay.com / Admin@123');
     process.exit(0);
   } catch (error) {
     console.error('Seed failed:', error);

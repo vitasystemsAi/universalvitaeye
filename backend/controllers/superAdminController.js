@@ -12,9 +12,16 @@ const {
   AMENITY_OPTIONS,
 } = require('../constants/hostelFeatures');
 
+const { withEntitlements } = require('../services/ownerPlan');
+const { supportQueue } = require('../services/vitaEyeSupport');
+
+const touchListing = (hostelId) => {
+  require('../services/listingProjection').scheduleListingRefresh(hostelId);
+};
+
 const userPublicAttrs = [
   'id', 'email', 'role', 'first_name', 'last_name', 'phone',
-  'is_active', 'is_locked', 'last_login', 'password_changed_at', 'password_plain', 'created_at',
+  'is_active', 'is_locked', 'last_login', 'password_changed_at', 'created_at',
 ];
 
 const mapUserRow = (user, extra = {}) => {
@@ -32,7 +39,8 @@ const mapUserRow = (user, extra = {}) => {
     is_locked: json.is_locked,
     last_login: json.last_login,
     password_changed_at: json.password_changed_at,
-    password_display: json.password_plain || null,
+    // IMP-003: never return a stored plaintext. Reset returns newPassword once.
+    password_display: null,
     ...extra,
   };
 };
@@ -101,10 +109,28 @@ exports.getDashboard = async (req, res, next) => {
 
 exports.getHostels = async (req, res, next) => {
   try {
+    if (String(process.env.RDS_HOST || '').trim()) {
+      const { isDemoListing } = require('../services/demoCatalog');
+      let all = await require('../services/rdsListings').listRdsAdminHostels(req.query);
+      if (!all) return error(res, 'Live database is not reachable', 503);
+      if (req.get('x-vita-demo') !== '1') {
+        all = all.filter((hostel) => !isDemoListing(hostel.code, hostel.name));
+      }
+      const { page, limit, offset } = getPagination(req.query);
+      return paginated(res, all.slice(offset, offset + limit), { page, limit, total: all.length });
+    }
+
     const { page, limit, offset } = getPagination(req.query);
     const where = {};
     if (req.query.status) where.status = req.query.status;
     if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'city', 'code', 'address']));
+    if (req.get('x-vita-demo') !== '1') {
+      where[Op.and] = [
+        { [Op.or]: [{ code: null }, { code: { [Op.notLike]: 'VSDEM%' } }] },
+        { [Op.or]: [{ code: null }, { code: { [Op.ne]: 'NPH001' } }] },
+        { [Op.or]: [{ name: null }, { name: { [Op.notLike]: '%Vita Stay Premium Hostel%' } }] },
+      ];
+    }
 
     const { count, rows } = await Hostel.findAndCountAll({
       where,
@@ -114,7 +140,7 @@ exports.getHostels = async (req, res, next) => {
       offset,
     });
 
-    return paginated(res, rows, { page, limit, total: count });
+    return paginated(res, rows.map(withEntitlements), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
@@ -161,11 +187,14 @@ exports.registerHostel = async (req, res, next) => {
 
     const hostel = await Hostel.create({
       owner_id: owner.id,
+      plan: 'regular',
+      plan_status: 'comp',
       name: hostelData.name,
       code: hostelData.code || null,
       description: hostelData.description || null,
       address: hostelData.address,
       city: hostelData.city,
+      area: hostelData.area || null,
       state: hostelData.state,
       pincode: hostelData.pincode,
       country: hostelData.country || 'India',
@@ -180,6 +209,9 @@ exports.registerHostel = async (req, res, next) => {
       contact_phone: hostelData.contact_phone || ownerData.phone || null,
       contact_email: hostelData.contact_email || ownerData.email,
       status: hostelData.status || 'active',
+      gender_policy: ['male', 'female', 'unisex'].includes(String(hostelData.gender_policy || '').toLowerCase())
+        ? String(hostelData.gender_policy).toLowerCase()
+        : 'unisex',
     }, { transaction: t });
 
     await createAuditLog({
@@ -200,6 +232,7 @@ exports.registerHostel = async (req, res, next) => {
       databaseName = await ensureHostelDatabase(hostel);
       await hostel.reload();
     } catch (provisionErr) {
+      touchListing(hostel.id);
       return created(res, hostel, `Hostel registered but database provisioning failed: ${provisionErr.message}`);
     }
 
@@ -207,6 +240,7 @@ exports.registerHostel = async (req, res, next) => {
       include: [{ model: User, as: 'owner', attributes: ['id', 'first_name', 'last_name', 'email', 'phone'] }],
     });
 
+    touchListing(hostel.id);
     return created(res, result, `Hostel registered with isolated database "${databaseName}"`);
   } catch (err) {
     try { await t.rollback(); } catch { /* transaction may already be committed */ }
@@ -222,6 +256,9 @@ exports.updateHostel = async (req, res, next) => {
     const payload = { ...req.body };
     if (payload.features) payload.features = normalizeFeatures(payload.features);
     delete payload.owner_id;
+    require('../services/listingPublish').stripListingFieldsFromHostelPayload(payload);
+    ['plan', 'plan_period', 'plan_status', 'plan_starts_at', 'plan_expires_at', 'plan_grace_ends_at']
+      .forEach((key) => { delete payload[key]; });
 
     const oldValues = hostel.toJSON();
     await hostel.update(payload);
@@ -235,6 +272,11 @@ exports.updateHostel = async (req, res, next) => {
       req,
     });
 
+    await require('../services/listingPublish').unpublishWhenHostelNotOperating(hostel, {
+      user: req.user,
+      req,
+      trigger: 'hostel_status',
+    });
     return success(res, hostel, 'Hostel updated successfully');
   } catch (err) {
     next(err);
@@ -263,6 +305,16 @@ exports.setHostelHold = async (req, res, next) => {
       req,
     });
 
+    if (onHold) {
+      await require('../services/listingPublish').unpublishWhenHostelNotOperating(hostel, {
+        user: req.user,
+        req,
+        trigger: 'hostel_hold',
+      });
+    } else {
+      require('../services/listingProjection').scheduleListingRefresh(hostel.id);
+    }
+    await hostel.reload();
     return success(res, hostel, onHold ? 'Hostel put on hold' : 'Hostel released from hold');
   } catch (err) {
     next(err);
@@ -296,6 +348,7 @@ exports.approveHostel = async (req, res, next) => {
       req,
     });
 
+    touchListing(hostel.id);
     return success(res, hostel, `Hostel approved. Isolated database "${databaseName}" is ready`);
   } catch (err) {
     next(err);
@@ -320,6 +373,11 @@ exports.rejectHostel = async (req, res, next) => {
       req,
     });
 
+    await require('../services/listingPublish').unpublishWhenHostelNotOperating(hostel, {
+      user: req.user,
+      req,
+      trigger: 'hostel_status',
+    });
     return success(res, hostel, 'Hostel registration rejected');
   } catch (err) {
     next(err);
@@ -541,7 +599,6 @@ exports.lockUser = async (req, res, next) => {
     await user.update({ is_locked: Boolean(req.body.is_locked) });
     const safe = user.toJSON();
     delete safe.password;
-    delete safe.password_plain;
     return success(res, safe, user.is_locked ? 'Account locked' : 'Account unlocked');
   } catch (err) {
     next(err);
@@ -571,8 +628,16 @@ exports.createOwner = async (req, res, next) => {
 
     const safe = owner.toJSON();
     delete safe.password;
-    delete safe.password_plain;
     return created(res, safe, 'Owner account created');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.vitaEyeQueue = async (req, res, next) => {
+  try {
+    const data = await supportQueue();
+    return success(res, data, 'Vita Eye support queue');
   } catch (err) {
     next(err);
   }

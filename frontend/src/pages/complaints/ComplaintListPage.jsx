@@ -14,7 +14,6 @@ import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE, PRIORITY, PRIORITY_LABELS, COMPLAINT_CATEGORIES, COMPLAINT_STATUS_LABELS } from '../../utils/constants';
 import { brand } from '../../styles/theme';
 import { alpha } from '@mui/material/styles';
@@ -22,11 +21,11 @@ import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmo
 
 const ComplaintListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
-  const { isTenant, isOwner, isSupervisor } = useAuth();
+  const { isTenant, isOwner, isSupervisor, isStaff } = useAuth();
   const canManage = isOwner || isSupervisor;
 
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId, setHostelId } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -45,22 +44,19 @@ const ComplaintListPage = () => {
     defaultValues: { notes: '' },
   });
 
-  const fetchComplaints = useCallback(async () => {
-    if (!isTenant && !hostelId) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
+  useEffect(() => {
+    if (!isTenant && !isStaff) {
+      api.get('/hostels', { params: { limit: 100 } })
+        .then(({ data }) => setHostels(extractPaginated(data).data))
+        .catch(() => {});
     }
+  }, [isTenant, isStaff]);
+
+  const fetchComplaints = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get('/complaints', {
-        params: {
-          page: page + 1,
-          limit: rowsPerPage,
-          status: statusFilter || undefined,
-          hostelId: isTenant ? undefined : hostelId,
-        },
+        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
       });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
@@ -70,7 +66,7 @@ const ComplaintListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar, hostelId, isTenant]);
+  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchComplaints(); }, [fetchComplaints]);
 
@@ -135,9 +131,17 @@ const ComplaintListPage = () => {
     {
       field: 'status',
       headerName: 'Status',
-      renderCell: ({ value }) => (
-        <StatusChip status={value} label={COMPLAINT_STATUS_LABELS[value] || value} />
+      renderCell: ({ row, value }) => (
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          <StatusChip status={value} label={COMPLAINT_STATUS_LABELS[value] || value} />
+          {row.overdue && <Chip size="small" color="error" label="Overdue" />}
+        </Stack>
       ),
+    },
+    {
+      field: 'due_by',
+      headerName: 'Due',
+      renderCell: ({ row, value }) => (value ? dayjs(value).format('DD MMM HH:mm') : '—'),
     },
     { field: 'created_at', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD MMM YYYY') },
     ...(canManage
@@ -205,21 +209,11 @@ const ComplaintListPage = () => {
     <Box>
       <PageHeader
         title="Complaints"
-        subtitle="Track and resolve tenant complaints"
+        subtitle={isStaff ? 'Jobs assigned to you.' : 'Requests from residents, and who is handling them.'}
         {...(isTenant ? { actionLabel: 'New Complaint', onAction: () => { reset(); setDialogOpen(true); } } : {})}
       />
 
-      <Box sx={{ mb: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-        {!isTenant && (
-          <TextField
-            select size="small" label="Hostel" value={hostelId}
-            onChange={(e) => { setHostelId(e.target.value); setPage(0); }}
-            sx={{ minWidth: 180, ...atmosphereFilterSx }}
-            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-          >
-            {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
-          </TextField>
-        )}
+      <Box sx={{ mb: 2 }}>
         <TextField
           select size="small" label="Status" value={statusFilter}
           onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}

@@ -24,12 +24,20 @@ module.exports = (sequelize, DataTypes) => {
     month_year: { type: DataTypes.STRING(7), allowNull: false },
     notes: DataTypes.TEXT,
     collected_by: DataTypes.INTEGER.UNSIGNED,
+    gstin_snapshot: DataTypes.STRING(15),
+    gst_rate: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
+    taxable_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
+    cgst_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
+    sgst_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
   }, { tableName: 'rent_payments' });
 
   RentPayment.associate = (models) => {
     RentPayment.belongsTo(models.Tenant, { foreignKey: 'tenant_id', as: 'tenant' });
     RentPayment.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' });
     RentPayment.belongsTo(models.Room, { foreignKey: 'room_id', as: 'room' });
+    if (models.RentPaymentLine) {
+      RentPayment.hasMany(models.RentPaymentLine, { foreignKey: 'rent_payment_id', as: 'lines' });
+    }
   };
 
   return RentPayment;

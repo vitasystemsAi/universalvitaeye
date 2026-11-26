@@ -23,8 +23,30 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
+const TRANSIENT_STATUS = new Set([500, 502, 503, 504]);
+const MAX_TRANSIENT_RETRIES = 3;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isGuestPublicPath = () => {
+  const path = window.location?.pathname || '';
+  return path.startsWith('/listings') || path.startsWith('/search') || path.startsWith('/account') || path.startsWith('/bookings');
+};
+
+const isIdempotent = (config) => {
+  const method = String(config?.method || 'get').toLowerCase();
+  return method === 'get' || method === 'head';
+};
+
+const isTransientFailure = (error) => {
+  const status = error.response?.status;
+  if (TRANSIENT_STATUS.has(status)) return true;
+  const code = error.code || error.cause?.code;
+  return !error.response && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ERR_NETWORK'].includes(code);
+};
+
 const clearAuthStorage = () => {
   authStorage.clearAuth();
+  if (isGuestPublicPath()) return;
   window.location.href = '/auth/login';
 };
 
@@ -34,8 +56,16 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    const path = window.location?.pathname || '';
+    if (path === '/demo' || path.startsWith('/demo/')) {
+      config.headers['X-Vita-Demo'] = '1';
+    }
     if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
-      delete config.headers['Content-Type'];
+      // Axios 1 still stamps application/json on this client. Leaving that header
+      // JSON-encodes the form and drops the files. Deleting it makes dispatchRequest
+      // fall back to urlencoded, which also drops the files. false tells Axios to
+      // omit Content-Type so the browser can set multipart with a boundary.
+      config.headers.set('Content-Type', false);
     }
     return config;
   },
@@ -46,9 +76,23 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    if (!originalRequest) return Promise.reject(error);
+
+    if (isIdempotent(originalRequest) && isTransientFailure(error)) {
+      originalRequest._retryCount = originalRequest._retryCount || 0;
+      if (originalRequest._retryCount < MAX_TRANSIENT_RETRIES) {
+        originalRequest._retryCount += 1;
+        await wait(500 * originalRequest._retryCount);
+        return api(originalRequest);
+      }
+    }
 
     if (error.response?.status === 401 && !originalRequest._retry) {
-      if (originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/refresh')) {
+      if (
+        originalRequest.url?.includes('/auth/login')
+        || originalRequest.url?.includes('/auth/refresh')
+        || originalRequest.url?.includes('/public/listings')
+      ) {
         return Promise.reject(error);
       }
 
@@ -109,5 +153,15 @@ export const extractPaginated = (response) => {
   };
 };
 
-export const getErrorMessage = (error) =>
-  error.response?.data?.message || error.message || 'Something went wrong';
+export const getErrorMessage = (error) => {
+  const status = error.response?.status;
+  const apiMessage = error.response?.data?.message || error.response?.data?.error?.message;
+  if (apiMessage) return apiMessage;
+  if (status === 503 || error.code === 'ECONNREFUSED' || error.code === 'ERR_NETWORK') {
+    return 'The server is starting up. Please try again in a moment.';
+  }
+  if (status === 500 && /^Request failed with status code 500$/.test(error.message || '')) {
+    return 'The server hit a temporary error. Please retry.';
+  }
+  return error.message || 'Something went wrong';
+};

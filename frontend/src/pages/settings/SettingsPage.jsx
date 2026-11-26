@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Grid, Card, CardContent, TextField, Button, Typography, Divider, Tabs, Tab,
-  CircularProgress,
+  CircularProgress, FormControlLabel, Switch,
 } from '@mui/material';
 import { useForm } from 'react-hook-form';
 import { useSnackbar } from 'notistack';
@@ -9,13 +9,29 @@ import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { atmosphereTabsSx } from '../../styles/atmosphere';
+import PlanBillingPanel from './PlanBillingPanel';
+import useAuth from '../../hooks/useAuth';
+import { useSearchParams } from 'react-router-dom';
 
 const SettingsPage = () => {
   const { enqueueSnackbar } = useSnackbar();
-  const [tab, setTab] = useState(0);
+  const { isOwner, isSuperAdmin } = useAuth();
+  const [searchParams] = useSearchParams();
+  const showPlan = isOwner || isSuperAdmin;
+  const [tab, setTab] = useState(searchParams.get('tab') === 'plan' && showPlan ? 3 : 0);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [settings, setSettings] = useState({});
+  const [notifyForm, setNotifyForm] = useState({
+    email_enabled: true,
+    sms_enabled: false,
+    rent_due_email: true,
+    complaint_email: true,
+    rent_reminder_days: 3,
+    alert_email: '',
+  });
+  const [smsAvailable, setSmsAvailable] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   const { register, handleSubmit, reset } = useForm({
     defaultValues: {
@@ -34,6 +50,16 @@ const SettingsPage = () => {
         const { data } = await api.get('/settings');
         const result = extractData(data) || {};
         setSettings(result);
+        const n = result.notifications || {};
+        setNotifyForm({
+          email_enabled: n.email_enabled !== 'false' && n.email_enabled !== '0',
+          sms_enabled: n.sms_enabled === 'true' || n.sms_enabled === '1',
+          rent_due_email: n.rent_due_email !== 'false' && n.rent_due_email !== '0',
+          complaint_email: n.complaint_email !== 'false' && n.complaint_email !== '0',
+          rent_reminder_days: Number(n.rent_reminder_days) || 3,
+          alert_email: n.alert_email || '',
+        });
+        setSmsAvailable(Boolean(result.delivery?.sms_available));
         const general = result.general || {};
         reset({
           app_name: general.app_name || 'Vita Stay',
@@ -64,6 +90,42 @@ const SettingsPage = () => {
     }
   };
 
+  const onSaveNotifications = async () => {
+    setSubmitting(true);
+    try {
+      await api.put('/settings', {
+        group: 'notifications',
+        settings: {
+          email_enabled: notifyForm.email_enabled,
+          sms_enabled: notifyForm.sms_enabled,
+          rent_due_email: notifyForm.rent_due_email,
+          complaint_email: notifyForm.complaint_email,
+          rent_reminder_days: Number(notifyForm.rent_reminder_days) || 3,
+          alert_email: notifyForm.alert_email,
+        },
+      });
+      enqueueSnackbar('Notification settings saved', { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const onTestReminder = async () => {
+    setTesting(true);
+    try {
+      const { data } = await api.post('/settings/notifications/test-reminder');
+      enqueueSnackbar(data.message || 'Test reminder queued', {
+        variant: data.data?.smtp_configured === false ? 'warning' : 'success',
+      });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const onCreateSupervisor = async (formData) => {
     setSubmitting(true);
     try {
@@ -84,12 +146,13 @@ const SettingsPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Settings" subtitle="Configure system preferences and manage supervisors" />
+      <PageHeader title="Settings" subtitle="Plan, supervisors, and how the PG is set up." />
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3, ...atmosphereTabsSx }}>
         <Tab label="General" />
         <Tab label="Supervisors" />
         <Tab label="Notifications" />
+        {showPlan && <Tab label="Plan" />}
       </Tabs>
 
       {tab === 0 && (
@@ -163,23 +226,91 @@ const SettingsPage = () => {
           <CardContent>
             <Typography variant="h6" fontWeight={600} gutterBottom>Notification Preferences</Typography>
             <Typography color="text.secondary" paragraph>
-              Configure email and push notification settings for your hostel operations.
+              These switches drive real rent-due and complaint emails. In-app bells still appear either way.
+              {smsAvailable ? ' SMS is on when the toggle below is enabled.' : ' SMS is hidden until SMS_API_KEY is set on the server.'}
             </Typography>
             <Divider sx={{ my: 2 }} />
             <Grid container spacing={2}>
               <Grid item xs={12} md={6}>
-                <TextField fullWidth label="Rent Reminder (days before due)" type="number" defaultValue={settings.notifications?.rent_reminder_days || 3} />
+                <FormControlLabel
+                  control={(
+                    <Switch
+                      checked={notifyForm.email_enabled}
+                      onChange={(e) => setNotifyForm((s) => ({ ...s, email_enabled: e.target.checked }))}
+                    />
+                  )}
+                  label="Send email (rent + complaints)"
+                />
+              </Grid>
+              {smsAvailable && (
+                <Grid item xs={12} md={6}>
+                  <FormControlLabel
+                    control={(
+                      <Switch
+                        checked={notifyForm.sms_enabled}
+                        onChange={(e) => setNotifyForm((s) => ({ ...s, sms_enabled: e.target.checked }))}
+                      />
+                    )}
+                    label="Send SMS"
+                  />
+                </Grid>
+              )}
+              <Grid item xs={12} md={6}>
+                <FormControlLabel
+                  control={(
+                    <Switch
+                      checked={notifyForm.rent_due_email}
+                      onChange={(e) => setNotifyForm((s) => ({ ...s, rent_due_email: e.target.checked }))}
+                    />
+                  )}
+                  label="Rent due reminders"
+                />
               </Grid>
               <Grid item xs={12} md={6}>
-                <TextField fullWidth label="Complaint Alert Email" defaultValue={settings.notifications?.alert_email || ''} />
+                <FormControlLabel
+                  control={(
+                    <Switch
+                      checked={notifyForm.complaint_email}
+                      onChange={(e) => setNotifyForm((s) => ({ ...s, complaint_email: e.target.checked }))}
+                    />
+                  )}
+                  label="Complaint assigned / resolved"
+                />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField
+                  fullWidth
+                  label="Rent reminder (days before due)"
+                  type="number"
+                  value={notifyForm.rent_reminder_days}
+                  onChange={(e) => setNotifyForm((s) => ({ ...s, rent_reminder_days: e.target.value }))}
+                  helperText="Unpaid invoices in this window (and overdue) get an email"
+                />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField
+                  fullWidth
+                  label="Complaint alert email (CC)"
+                  type="email"
+                  value={notifyForm.alert_email}
+                  onChange={(e) => setNotifyForm((s) => ({ ...s, alert_email: e.target.value }))}
+                  helperText="Optional extra inbox when a complaint is assigned"
+                />
               </Grid>
             </Grid>
-            <Button variant="contained" sx={{ mt: 3 }} onClick={() => enqueueSnackbar('Notification settings saved', { variant: 'success' })}>
-              Save Preferences
-            </Button>
+            <Box sx={{ mt: 3, display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+              <Button variant="contained" onClick={onSaveNotifications} disabled={submitting || testing}>
+                {submitting ? <CircularProgress size={24} /> : 'Save Preferences'}
+              </Button>
+              <Button variant="outlined" onClick={onTestReminder} disabled={submitting || testing}>
+                {testing ? <CircularProgress size={24} /> : 'Send test reminder'}
+              </Button>
+            </Box>
           </CardContent>
         </Card>
       )}
+
+      {tab === 3 && showPlan && <PlanBillingPanel />}
     </Box>
   );
 };

@@ -5,20 +5,63 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
+}
+
+:root {
+  --vs-navy: #0B1D3A;
+  --vs-elevated: #132B52;
+  --vs-cream: #F7F2E2;
+  --vs-parrot: #77D626;
+  --vs-parrot-hover: #5CB816;
+  --vs-green-text: #2E7D1B;
+  --vs-text-on-dark: #F7F2E2;
+  --vs-text-on-light: #0F172A;
+  --vs-border-on-dark: rgba(247, 242, 226, 0.12);
+  --vs-space-1: 8px;
+  --vs-space-2: 16px;
+  --vs-space-3: 24px;
+  --vs-space-4: 32px;
+  --vs-space-5: 48px;
+  --vs-motion: 180ms;
 }
 
 body {
   margin: 0;
   padding: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+  background-color: var(--vs-cream);
+  color: var(--vs-text-on-light);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  overscroll-behavior-y: none;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--vs-parrot);
+  color: var(--vs-text-on-light);
+}
+
+:focus-visible {
+  outline: 2px solid var(--vs-parrot);
+  outline-offset: 2px;
+}
+
+button.MuiButton-contained:focus-visible,
+button.MuiButton-contained:hover:focus-visible,
+.MuiButtonBase-root:focus-visible,
+.MuiOutlinedInput-root.Mui-focused,
+a:focus-visible {
+  outline: 2px solid var(--vs-parrot) !important;
+  outline-color: var(--vs-parrot) !important;
+  outline-offset: 2px !important;
 }
 
 #root {
-  min-height: 100vh;
+  min-height: 100%;
 }
 
 ::-webkit-scrollbar {
@@ -39,24 +82,9 @@ body {
   background: rgba(128, 128, 128, 0.6);
 }
 
-.glass-card {
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-}
-
 .page-container {
-  animation: fadeIn 0.3s ease-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  position: relative;
+  z-index: 1;
 }
 
 @keyframes shimmer {
@@ -84,9 +112,33 @@ a {
   color: inherit;
 }
 
+input,
+textarea,
+select {
+  color: var(--vs-text-on-light);
+  -webkit-text-fill-color: var(--vs-text-on-light);
+  caret-color: var(--vs-text-on-light);
+  color-scheme: light;
+}
+
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
-input:-webkit-autofill:focus {
-  -webkit-box-shadow: 0 0 0 1000px transparent inset;
-  transition: background-color 5000s ease-in-out 0s;
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+input[type='password'] {
+  color: var(--vs-text-on-light) !important;
+  -webkit-text-fill-color: var(--vs-text-on-light) !important;
+  caret-color: var(--vs-text-on-light);
+  -webkit-box-shadow: 0 0 0 1000px var(--vs-cream) inset;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

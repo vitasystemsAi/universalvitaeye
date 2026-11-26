@@ -17,8 +17,10 @@ import StatusChip from '../../components/common/StatusChip';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency, getMediaUrl } from '../../utils/constants';
+import { demoImage } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { BED_META, roomPath } from './roomUtils';
+import LegacyMediaNotice from '../../components/media/LegacyMediaNotice';
 
 const ageFromDob = (dob) => {
   if (!dob) return null;
@@ -55,12 +57,23 @@ const RoomViewPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [room, setRoom] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [roomPhotos, setRoomPhotos] = useState([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get(`/rooms/${id}/details`, { params: { hostelId: hostelId || undefined } });
-      setRoom(extractData(data));
+      const details = extractData(data);
+      setRoom(details);
+      const hostelKey = hostelId || details?.hostel?.id;
+      if (hostelKey) {
+        try {
+          const mediaRes = await api.get(`/hostels/${hostelKey}/media`, { params: { category: 'room', room_id: id } });
+          setRoomPhotos(extractData(mediaRes)?.items || []);
+        } catch {
+          setRoomPhotos([]);
+        }
+      }
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
       navigate('/rooms');
@@ -88,9 +101,7 @@ const RoomViewPage = () => {
         breadcrumbs={[{ label: 'Rooms', path: '/rooms' }, { label: `Room ${room.room_number}` }]}
       >
         {room.hostel?.id && (
-          <Button variant="outlined" size="small" startIcon={<ApartmentIcon />} component={RouterLink} to={`/hostels/${room.hostel.id}`}
-            sx={{ color: '#fff', borderColor: alpha('#fff', 0.4), '&:hover': { borderColor: '#fff' } }}
-          >
+          <Button variant="outlined" size="small" startIcon={<ApartmentIcon />} component={RouterLink} to={`/hostels/${room.hostel.id}`}>
             Floor plan
           </Button>
         )}
@@ -101,9 +112,17 @@ const RoomViewPage = () => {
         )}
       </PageHeader>
 
+      <LegacyMediaNotice images={room.images} kind="room" />
+
       <Grid container spacing={1.5}>
         <Grid item xs={12} md={4}>
           <Card sx={{ height: '100%' }}>
+            <Box
+              component="img"
+              src={getMediaUrl(roomPhotos[0]?.thumb_url || roomPhotos[0]?.url) || demoImage('room', room.id)}
+              alt={`Room ${room.room_number}`}
+              sx={{ width: '100%', height: 160, objectFit: 'cover', display: 'block' }}
+            />
             <CardContent sx={{ p: 2 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5 }}>
                 <Avatar variant="rounded" sx={{ width: 48, height: 48, bgcolor: alpha(brand.navy, 0.08), color: brand.navy, fontWeight: 800 }}>
@@ -114,7 +133,7 @@ const RoomViewPage = () => {
                     {room.room_type} room
                     {room.is_ac && (
                       <Tooltip arrow title="Air conditioned">
-                        <AcUnitIcon sx={{ fontSize: 16, color: brand.teal, ml: 0.5, verticalAlign: 'middle' }} />
+                        <AcUnitIcon sx={{ fontSize: 16, color: brand.greenText, ml: 0.5, verticalAlign: 'middle' }} />
                       </Tooltip>
                     )}
                   </Typography>
@@ -170,6 +189,19 @@ const RoomViewPage = () => {
                   <Typography variant="body2">{room.description}</Typography>
                 </>
               )}
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.75 }}>Room photos</Typography>
+              <Box sx={{ display: 'flex', gap: 0.75, overflowX: 'auto' }}>
+                {(roomPhotos.length ? roomPhotos : [1, 2, 3].map((n) => ({ id: `demo-${n}` }))).slice(0, 6).map((item, index) => (
+                  <Box
+                    key={item.id}
+                    component="img"
+                    src={getMediaUrl(item.thumb_url || item.url) || demoImage('room', (room.id || 0) + index)}
+                    alt={item.caption || `Room ${room.room_number}`}
+                    sx={{ width: 72, height: 56, objectFit: 'cover', borderRadius: 1, flexShrink: 0 }}
+                  />
+                ))}
+              </Box>
             </CardContent>
           </Card>
         </Grid>

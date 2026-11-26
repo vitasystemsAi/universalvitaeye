@@ -27,7 +27,7 @@ const RoomFormPage = () => {
   const { register, handleSubmit, control, reset, watch, setValue, formState: { errors } } = useForm({
     defaultValues: {
       hostel_id: '', room_number: '', floor: 1, room_type: 'single',
-      sharing_type: 1, is_ac: false, rent: 0, status: 'vacant', description: '',
+      sharing_type: 1, is_ac: false, has_attached_bath: false, rent: 0, status: 'vacant', description: '',
     },
   });
 
@@ -53,6 +53,7 @@ const RoomFormPage = () => {
           room_type: room.room_type || 'single',
           sharing_type: room.sharing_type || 1,
           is_ac: room.is_ac || false,
+          has_attached_bath: room.has_attached_bath || false,
           rent: room.rent || 0,
           status: room.status || 'vacant',
           description: room.description || '',
@@ -298,6 +299,15 @@ const RoomFormPage = () => {
                   control={control}
                   render={({ field }) => (
                     <FormControlLabel control={<Checkbox checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />} label="Air Conditioned" />
+                  )}
+                />
+              </Grid>
+              <Grid item xs={12} md={4} sx={{ display: 'flex', alignItems: 'center' }}>
+                <Controller
+                  name="has_attached_bath"
+                  control={control}
+                  render={({ field }) => (
+                    <FormControlLabel control={<Checkbox checked={field.value} onChange={(e) => field.onChange(e.target.checked)} />} label="Attached bath" />
                   )}
                 />
               </Grid>

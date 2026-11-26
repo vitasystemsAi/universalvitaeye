@@ -4,6 +4,7 @@ export const ROLES = {
   SUPERVISOR: 'supervisor',
   TENANT: 'tenant',
   STAFF: 'staff',
+  SEEKER: 'seeker',
 };
 
 export const ROLE_LABELS = {
@@ -12,6 +13,7 @@ export const ROLE_LABELS = {
   supervisor: 'Supervisor',
   tenant: 'Tenant',
   staff: 'Staff',
+  seeker: 'Guest',
 };
 
 export const HOSTEL_FEATURES = [
@@ -34,6 +36,19 @@ export const DEFAULT_HOSTEL_FEATURES = HOSTEL_FEATURES.reduce((acc, f) => {
   return acc;
 }, {});
 
+export const GENDER_POLICY_OPTIONS = [
+  { value: 'unisex', label: 'Unisex / co-ed' },
+  { value: 'male', label: 'Men' },
+  { value: 'female', label: 'Women' },
+];
+
+export const OCCUPANCY_OPTIONS = [
+  { value: 'single', label: 'Single' },
+  { value: 'double', label: 'Double' },
+  { value: 'triple', label: 'Triple' },
+  { value: 'dormitory', label: 'Dormitory' },
+];
+
 export const AMENITY_OPTIONS = [
   'WiFi',
   'AC',
@@ -42,11 +57,27 @@ export const AMENITY_OPTIONS = [
   'CCTV',
   'Power Backup',
   'Mess / Food',
+  'Attached Bath',
   'Parking',
   'Hot Water',
   'Housekeeping',
   'Study Room',
   'RO Water',
+];
+
+/** BIC-026 — first-class search chips (maps to ?food=&ac=&attached_bath=). */
+export const ESSENTIAL_FILTER_OPTIONS = [
+  { key: 'food', label: 'Food / mess', param: 'food' },
+  { key: 'ac', label: 'AC', param: 'ac' },
+  { key: 'attached_bath', label: 'Attached bath', param: 'attached_bath' },
+];
+
+/** BIC-047 — QA-verified safety filters (except ladies_only = gender_policy). */
+export const SAFETY_FILTER_OPTIONS = [
+  { key: 'ladies_only', label: 'Ladies-only PG', param: 'ladies_only' },
+  { key: 'female_warden', label: 'Female warden (verified)', param: 'female_warden' },
+  { key: 'biometric', label: 'Biometric entry (verified)', param: 'biometric' },
+  { key: 'ladies_floors', label: 'Ladies floors (verified)', param: 'ladies_floors' },
 ];
 
 export const ROOM_STATUS = {
@@ -167,44 +198,57 @@ export const STORAGE_KEYS = {
 
 export const ROUTE_ACCESS = {
   super_admin: [
-    '/dashboard', '/hostels', '/super-admin', '/users', '/settings', '/profile', '/notifications',
+    '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/super-admin', '/users', '/settings', '/profile', '/notifications',
+    '/super-admin/plans',
+    '/super-admin/vita-eye',
+    '/gate',
   ],
   owner: [
-    '/dashboard', '/hostels', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
+    '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
     '/visitors', '/complaints', '/maintenance', '/notices', '/staff',
     '/attendance', '/inventory', '/reports', '/settings', '/profile', '/notifications',
+    '/gate',
   ],
   supervisor: [
-    '/dashboard', '/hostels', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
+    '/dashboard', '/hostels', '/booking-requests', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
     '/visitors', '/complaints', '/maintenance', '/notices', '/staff',
     '/attendance', '/inventory', '/reports', '/profile', '/notifications',
+    '/gate',
   ],
   tenant: [
     '/dashboard', '/rent', '/complaints', '/visitors', '/notices',
     '/profile', '/notifications',
   ],
   staff: [
-    '/dashboard', '/complaints', '/maintenance', '/notices', '/profile', '/notifications',
+    '/dashboard', '/hostels', '/complaints', '/maintenance', '/notices', '/visitors', '/profile', '/notifications',
+    '/gate',
   ],
+  seeker: ['/account'],
 };
 
 export const NAV_ITEMS = [
+  { label: 'Today', path: '/dashboard/owner/today', icon: 'Dashboard', roles: ['owner'] },
   { label: 'Dashboard', path: '/dashboard', icon: 'Dashboard', roles: ['super_admin', 'owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Hostels', path: '/hostels', icon: 'Business', roles: ['super_admin', 'owner', 'supervisor'] },
+  { label: 'Bookings', path: '/booking-requests', icon: 'EventNote', roles: ['super_admin', 'owner', 'supervisor'], entitlement: 'online_booking' },
+  { label: 'Listing stats', path: '/listing-analytics', icon: 'Insights', roles: ['super_admin', 'owner'], entitlement: 'listing_analytics' },
   { label: 'Register Hostel', path: '/super-admin/register-hostel', icon: 'Business', roles: ['super_admin'] },
   { label: 'Users', path: '/super-admin/users', icon: 'People', roles: ['super_admin'] },
+  { label: 'Owner packages', path: '/super-admin/plans', icon: 'CardMembership', roles: ['super_admin'] },
+  { label: 'Vita Eye support', path: '/super-admin/vita-eye', icon: 'SupportAgent', roles: ['super_admin'] },
   { label: 'Rooms', path: '/rooms', icon: 'MeetingRoom', roles: ['owner', 'supervisor'] },
   { label: 'Tenants', path: '/tenants', icon: 'People', roles: ['owner', 'supervisor'] },
   { label: 'Rent', path: '/rent', icon: 'Payments', roles: ['owner', 'supervisor', 'tenant'] },
   { label: 'Revenue', path: '/revenue', icon: 'TrendingUp', roles: ['owner', 'supervisor'] },
   { label: 'Expenses', path: '/expenses', icon: 'Receipt', roles: ['owner', 'supervisor'] },
-  { label: 'Visitors', path: '/visitors', icon: 'Badge', roles: ['owner', 'supervisor', 'tenant'] },
+  { label: 'Visitors', path: '/visitors', icon: 'Badge', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Complaints', path: '/complaints', icon: 'ReportProblem', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Maintenance', path: '/maintenance', icon: 'Build', roles: ['owner', 'supervisor', 'staff'] },
   { label: 'Notices', path: '/notices', icon: 'Campaign', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Staff', path: '/staff', icon: 'Groups', roles: ['owner', 'supervisor'] },
   { label: 'Attendance', path: '/attendance', icon: 'EventAvailable', roles: ['owner', 'supervisor'] },
   { label: 'Inventory', path: '/inventory', icon: 'Inventory', roles: ['owner', 'supervisor'] },
+  { label: 'Gate', path: '/gate', icon: 'SensorDoor', roles: ['super_admin', 'owner', 'supervisor', 'staff'] },
   { label: 'Reports', path: '/reports', icon: 'Assessment', roles: ['owner', 'supervisor'] },
   { label: 'Settings', path: '/settings', icon: 'Settings', roles: ['owner'] },
 ];
@@ -243,23 +287,49 @@ export const getMediaUrl = (path) => {
   return path.startsWith('/') ? path : `/${path}`;
 };
 
-export const getDashboardPath = (role) => {
-  switch (role) {
-    case ROLES.SUPER_ADMIN:
-      return '/dashboard/super-admin';
-    case ROLES.OWNER:
-      return '/dashboard/owner';
-    case ROLES.SUPERVISOR:
-      return '/dashboard/supervisor';
-    case ROLES.TENANT:
-      return '/dashboard/tenant';
-    default:
-      return '/dashboard';
-  }
+/** Demo desks live under /demo so they do not share a URL with the real desk. */
+export const bareAppPath = (path = '') => String(path).replace(/^\/demo(?=\/)/, '') || '/';
+
+export const withDemo = (path) => {
+  if (!path || !path.startsWith('/') || path.startsWith('/demo')) return path;
+  if (typeof localStorage === 'undefined' || localStorage.getItem('vitastay_demo') !== '1') return path;
+  return `/demo${path}`;
 };
 
-export const canAccessRoute = (role, path) => {
+export const getDashboardPath = (role) => {
+  let path = '/dashboard';
+  switch (role) {
+    case ROLES.SUPER_ADMIN:
+      path = '/dashboard/super-admin';
+      break;
+    case ROLES.OWNER:
+      path = '/dashboard/owner';
+      break;
+    case ROLES.SUPERVISOR:
+      path = '/dashboard/supervisor';
+      break;
+    case ROLES.TENANT:
+      path = '/dashboard/tenant';
+      break;
+    case ROLES.STAFF:
+      path = '/dashboard/staff';
+      break;
+    case ROLES.SEEKER:
+      return '/account';
+    default:
+      break;
+  }
+  return withDemo(path);
+};
+
+export const canAccessRoute = (role, path, entitlements = null) => {
+  const bare = bareAppPath(path);
   const allowed = ROUTE_ACCESS[role] || [];
-  const basePath = `/${path.split('/').filter(Boolean)[0] || ''}`;
-  return allowed.some((route) => path.startsWith(route) || basePath === route);
+  const basePath = `/${bare.split('/').filter(Boolean)[0] || ''}`;
+  if (!allowed.some((route) => bare.startsWith(route) || basePath === route)) return false;
+  if (role === 'super_admin' || entitlements == null) return true;
+  const item = NAV_ITEMS.find((row) => bare === row.path || bare.startsWith(`${row.path}/`));
+  const flag = item?.entitlement;
+  if (flag && !entitlements[flag]) return false;
+  return true;
 };

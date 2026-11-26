@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert, Box, Button, MenuItem, Table, TableBody, TableCell, TableHead, TableRow,
+  TextField, Typography,
+} from '@mui/material';
+import { useSnackbar } from 'notistack';
+import PageHeader from '../../components/common/PageHeader';
+import api, { extractData, getErrorMessage } from '../../services/api';
+import useAuth from '../../hooks/useAuth';
+
+const standingLabel = (standing) => {
+  if (!standing || standing.state === 'clear') return 'Fee clear';
+  if (standing.state === 'grace') return `Grace until ${standing.payBy}`;
+  return `On hold · due ${standing.due}`;
+};
+
+const GatePage = () => {
+  const { enqueueSnackbar } = useSnackbar();
+  const { user } = useAuth();
+  const canEdit = user?.role !== 'staff';
+  const [hostels, setHostels] = useState([]);
+  const [hostelId, setHostelId] = useState('');
+  const [desk, setDesk] = useState(null);
+  const [name, setName] = useState('Main gate');
+  const [serial, setSerial] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async (id) => {
+    if (!id) return;
+    const { data } = await api.get('/gate', { params: { hostelId: id } });
+    setDesk(extractData(data));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/gate', { params: hostelId ? { hostelId } : {} })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const payload = extractData(data);
+        setDesk(payload);
+        setHostels(payload?.hostels || []);
+        if (!hostelId && payload?.hostel_id) setHostelId(String(payload.hostel_id));
+      })
+      .catch((err) => {
+        if (!cancelled) enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+      });
+    return () => { cancelled = true; };
+  }, [hostelId, enqueueSnackbar]);
+
+  const addReader = async () => {
+    setBusy(true);
+    try {
+      await api.post('/gate/devices', { hostel_id: Number(hostelId), name, serial });
+      setSerial('');
+      await load(hostelId);
+      enqueueSnackbar('Reader linked', { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const issue = async (deviceId, person) => {
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/gate/devices/${deviceId}/passes`, {
+        person_type: person.person_type,
+        person_id: person.person_id,
+      });
+      enqueueSnackbar(data.message || 'Face ID issued', { variant: 'success' });
+      await load(hostelId);
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (passId) => {
+    setBusy(true);
+    try {
+      await api.delete(`/gate/passes/${passId}`);
+      await load(hostelId);
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const devices = desk?.devices || [];
+  const passes = desk?.passes || [];
+  const people = desk?.people || [];
+  const passFor = (deviceId, person) => passes.find((row) => (
+    row.device_id === deviceId
+    && row.person_type === person.person_type
+    && row.person_id === person.person_id
+  ));
+
+  return (
+    <Box>
+      <PageHeader
+        title="Gate"
+        subtitle="Each person gets one face ID on the eSSL reader for this PG. The gate stays open through the rent due date and 3 more days. After that, an unpaid fee puts the face on hold."
+      />
+      <TextField
+        select
+        label="PG"
+        value={hostelId}
+        onChange={(event) => setHostelId(event.target.value)}
+        sx={{ minWidth: 280, mb: 2 }}
+      >
+        {hostels.map((hostel) => (
+          <MenuItem key={hostel.id} value={String(hostel.id)}>{hostel.name}</MenuItem>
+        ))}
+      </TextField>
+
+      {desk?.push && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          On the eSSL reader open Comm, then Cloud server. Server address {desk.push.host}, port {desk.push.port}.
+          Paste the cloud server URL shown on that reader. Use only a face ID issued here. A face added with any other ID is deleted the next time that face is scanned.
+        </Alert>
+      )}
+
+      {canEdit && (
+        <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
+          <TextField label="Reader name" value={name} onChange={(event) => setName(event.target.value)} />
+          <TextField label="Serial number" value={serial} onChange={(event) => setSerial(event.target.value)} />
+          <Button variant="contained" disabled={busy || !hostelId} onClick={addReader}>Add reader</Button>
+        </Box>
+      )}
+
+      {devices.map((device) => (
+        <Box key={device.id} sx={{ mb: 3 }}>
+          <Typography variant="h6">
+            {device.name} · {device.serial}
+            {device.last_seen_at ? ` · last seen ${new Date(device.last_seen_at).toLocaleString()}` : ' · reader has not called in yet'}
+          </Typography>
+          {device.push_url && (
+            <Typography variant="body2" sx={{ mb: 1, wordBreak: 'break-all' }}>
+              Cloud server URL: {device.push_url}
+            </Typography>
+          )}
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Person</TableCell>
+                <TableCell>Fee</TableCell>
+                <TableCell>Face ID</TableCell>
+                <TableCell>Reader</TableCell>
+                <TableCell />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {people.map((person) => {
+                const pass = passFor(device.id, person);
+                return (
+                  <TableRow key={`${person.person_type}-${person.person_id}`}>
+                    <TableCell>{person.name}<br />{person.detail}</TableCell>
+                    <TableCell>{person.person_type === 'staff' ? 'Staff' : standingLabel(person.standing)}</TableCell>
+                    <TableCell>{pass ? pass.pin : '—'}</TableCell>
+                    <TableCell>
+                      {!pass && 'Not issued'}
+                      {pass?.access === 'removed' && 'Removing'}
+                      {pass && pass.access !== 'removed' && (pass.sync_state === 'acked' ? 'On reader' : 'Waiting for reader')}
+                      {pass?.access === 'hold' && ' · held'}
+                    </TableCell>
+                    <TableCell>
+                      {canEdit && !pass && (
+                        <Button size="small" disabled={busy} onClick={() => issue(device.id, person)}>Issue face ID</Button>
+                      )}
+                      {canEdit && pass && pass.access === 'removed' && (
+                        <Button size="small" disabled={busy} onClick={() => issue(device.id, person)}>Restore face ID</Button>
+                      )}
+                      {canEdit && pass && pass.access !== 'removed' && (
+                        <Button size="small" color="warning" disabled={busy} onClick={() => remove(pass.id)}>Remove</Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Box>
+      ))}
+
+      <Typography variant="h6" sx={{ mt: 2 }}>Recent scans</Typography>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>When</TableCell>
+            <TableCell>Face ID</TableCell>
+            <TableCell>Result</TableCell>
+            <TableCell>Note</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {(desk?.scans || []).map((scan) => (
+            <TableRow key={scan.id}>
+              <TableCell>{new Date(scan.scanned_at).toLocaleString()}</TableCell>
+              <TableCell>{scan.pin}</TableCell>
+              <TableCell>{scan.result}</TableCell>
+              <TableCell>{scan.note || ''}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+};
+
+export default GatePage;

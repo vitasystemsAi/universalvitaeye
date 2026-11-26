@@ -5,13 +5,12 @@ const { success, created, paginated, error } = require('../utils/response');
 const { getPagination, getSort } = require('../utils/pagination');
 const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
 const { applyTenantScope, assertTenantOwnsRecord } = require('../helpers/tenantScope');
-const { enforceHostel, guardHostelRecord } = require('../helpers/hostelAccess');
 const { nextCycleAfter, runRentCycle } = require('../services/rentCycle');
-
-const PAYMENT_METHODS = ['cash', 'upi', 'card', 'bank', 'online'];
-const PAYMENT_METHOD_LABELS = {
-  cash: 'Cash', upi: 'UPI', card: 'Card', bank: 'Bank Transfer', online: 'Online',
-};
+const {
+  PAYMENT_METHODS,
+  PAYMENT_METHOD_LABELS,
+  applyCollection,
+} = require('../services/rentCollect');
 const METHOD_BY_LABEL = Object.fromEntries(Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => [label, key]));
 const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
 const PENDING_GRACE_DAYS = 3;
@@ -61,8 +60,7 @@ exports.getAll = async (req, res, next) => {
     await runRentCycle().catch(() => {});
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
-    const scoped = await enforceHostel(req, res, where);
-    if (!scoped) return undefined;
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.tenantId) where.tenant_id = req.query.tenantId;
     if (req.query.status) where.status = req.query.status;
     if (req.query.monthYear) where.month_year = req.query.monthYear;
@@ -87,9 +85,9 @@ exports.getAll = async (req, res, next) => {
       ];
     }
 
-    const tenantScoped = await applyTenantScope(req, res, where);
-    if (tenantScoped.forbidden) return tenantScoped.response;
-    where = tenantScoped.where;
+    const scoped = await applyTenantScope(req, res, where);
+    if (scoped.forbidden) return scoped.response;
+    where = scoped.where;
 
     const { count, rows } = await RentPayment.findAndCountAll({
       where,
@@ -113,20 +111,26 @@ exports.getAll = async (req, res, next) => {
 
 exports.getById = async (req, res, next) => {
   try {
+    const { RentPaymentLine } = require('../models');
     const payment = await RentPayment.findByPk(req.params.id, {
       include: [
         { model: Tenant, as: 'tenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'email', 'phone'] }] },
         { model: Hostel, as: 'hostel', attributes: ['id', 'name', 'address', 'city', 'state', 'pincode', 'contact_phone', 'contact_email'] },
         { model: Room, as: 'room', attributes: ['id', 'room_number'] },
+        ...(RentPaymentLine ? [{ model: RentPaymentLine, as: 'lines' }] : []),
       ],
+      order: RentPaymentLine ? [[{ model: RentPaymentLine, as: 'lines' }, 'sort_order', 'ASC']] : undefined,
     });
-    const guard = await guardHostelRecord(req, payment, 'Payment');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!payment) return error(res, 'Payment not found', 404);
 
     const ownership = await assertTenantOwnsRecord(req, res, payment.tenant_id);
     if (ownership.forbidden) return ownership.response;
 
-    return success(res, payment);
+    const json = payment.toJSON();
+    if (!json.lines?.length) {
+      json.lines = await require('../services/rentLines').ensureDefaultLine(payment);
+    }
+    return success(res, json);
   } catch (err) {
     next(err);
   }
@@ -135,15 +139,18 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const tenant = await Tenant.findByPk(req.body.tenant_id);
-    const tenantGuard = await guardHostelRecord(req, tenant, 'Tenant');
-    if (!tenantGuard.ok) return error(res, tenantGuard.message, tenantGuard.status);
+    if (!tenant) return error(res, 'Tenant not found', 404);
 
     const total = parseFloat(req.body.amount || 0)
       + parseFloat(req.body.penalty_amount || 0)
       - parseFloat(req.body.discount_amount || 0);
 
+    const body = { ...req.body };
+    const lineInput = body.lines;
+    delete body.lines;
+
     const payment = await RentPayment.create({
-      ...req.body,
+      ...body,
       hostel_id: tenant.hostel_id,
       room_id: tenant.room_id,
       total_amount: total,
@@ -152,8 +159,33 @@ exports.create = async (req, res, next) => {
       status: 'pending',
     });
 
-    return created(res, payment, 'Rent invoice created');
+    const rentLines = require('../services/rentLines');
+    if (Array.isArray(lineInput) && lineInput.length) {
+      await rentLines.setLines(payment, lineInput);
+    } else {
+      await rentLines.ensureDefaultLine(payment);
+    }
+    const lines = await rentLines.listFor(payment.id);
+    return created(res, { ...payment.toJSON(), lines }, 'Rent invoice created');
   } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    next(err);
+  }
+};
+
+/** BIC-051 — replace line items; total recomputed. Collect still pays total. */
+exports.setLines = async (req, res, next) => {
+  try {
+    const payment = await RentPayment.findByPk(req.params.id);
+    if (!payment) return error(res, 'Payment not found', 404);
+    if (!UNPAID_STATUSES.includes(payment.status)) {
+      return error(res, 'Only unpaid invoices can change line items', 422);
+    }
+    const lines = await require('../services/rentLines').setLines(payment, req.body?.lines || req.body);
+    await payment.reload();
+    return success(res, { ...payment.toJSON(), lines }, 'Invoice lines updated');
+  } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
     next(err);
   }
 };
@@ -162,57 +194,58 @@ exports.collectPayment = async (req, res, next) => {
   const { sequelize } = require('../models');
   const t = await sequelize.transaction();
   try {
-    const payment = await RentPayment.findByPk(req.params.id, { transaction: t });
-    const guard = await guardHostelRecord(req, payment, 'Payment');
-    if (!guard.ok) {
-      await t.rollback();
-      return error(res, guard.message, guard.status);
-    }
-
-    const paidAmount = parseFloat(req.body.paid_amount);
-    const newPaidTotal = parseFloat(payment.paid_amount) + paidAmount;
-    const totalAmount = parseFloat(payment.total_amount);
-    const method = PAYMENT_METHODS.includes(req.body.payment_method) ? req.body.payment_method : 'cash';
-    const reference = req.body.payment_reference ? String(req.body.payment_reference).trim() : '';
-
-    if (!(paidAmount > 0)) {
-      await t.rollback();
-      return error(res, 'Amount must be greater than 0', 400);
-    }
-    if (newPaidTotal - totalAmount > 0.009) {
-      await t.rollback();
-      return error(res, 'Amount exceeds the balance due on this invoice', 400);
-    }
-
-    let status = 'partial';
-    if (newPaidTotal >= totalAmount) status = 'paid';
-    else if (newPaidTotal === 0) status = 'pending';
-
-    await payment.update({
-      paid_amount: newPaidTotal,
-      paid_date: req.body.paid_date || dayjs().format('YYYY-MM-DD'),
-      payment_method: method,
-      payment_reference: reference || null,
-      status,
-      collected_by: req.user.id,
-    }, { transaction: t });
-
-    await FinanceTransaction.create({
-      hostel_id: payment.hostel_id,
-      type: 'income',
-      category: 'rent',
-      amount: paidAmount,
-      reference_id: payment.id,
-      reference_type: 'rent_payment',
-      transaction_date: req.body.paid_date || dayjs().format('YYYY-MM-DD'),
-      description: `Rent payment (${PAYMENT_METHOD_LABELS[method]}) - ${payment.month_year}${reference ? ` - Ref ${reference}` : ''}`,
-      created_by: req.user.id,
-    }, { transaction: t });
-
+    const result = await applyCollection({
+      paymentId: req.params.id,
+      paidAmount: parseFloat(req.body.paid_amount),
+      method: req.body.payment_method,
+      reference: req.body.payment_reference,
+      collectedBy: req.user.id,
+      paidDate: req.body.paid_date,
+      transaction: t,
+    });
     await t.commit();
-    return success(res, payment, 'Payment collected successfully');
+    require('../services/gateSync').syncPerson(result.payment.hostel_id, 'resident', result.payment.tenant_id).catch(() => {});
+    return success(
+      res,
+      result.payment,
+      result.alreadyPaid ? 'Invoice is already paid' : 'Payment collected successfully'
+    );
   } catch (err) {
     await t.rollback();
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    next(err);
+  }
+};
+
+/** BIC-054 — owner/supervisor clears automated late fee; balance drops by penalty_amount. */
+exports.waiveLateFee = async (req, res, next) => {
+  try {
+    const payment = await RentPayment.findByPk(req.params.id);
+    if (!payment) return error(res, 'Payment not found', 404);
+    if (!UNPAID_STATUSES.includes(payment.status)) {
+      return error(res, 'Only unpaid invoices can waive a late fee', 422);
+    }
+    const penalty = round2(payment.penalty_amount);
+    if (penalty <= 0) return error(res, 'No late fee on this invoice', 422);
+
+    const nextTotal = round2(
+      (Number(payment.amount) || 0)
+      + (Number(payment.advance_amount) || 0)
+      + (Number(payment.deposit_amount) || 0)
+      - (Number(payment.discount_amount) || 0)
+    );
+    const reason = String(req.body?.reason || '').trim();
+    const line = reason
+      ? `Late fee ₹${penalty.toFixed(2)} waived: ${reason}`
+      : `Late fee ₹${penalty.toFixed(2)} waived by staff.`;
+    await payment.update({
+      penalty_amount: 0,
+      total_amount: nextTotal,
+      notes: payment.notes ? `${payment.notes}\n${line}` : line,
+    });
+    require('../services/gateSync').syncPerson(payment.hostel_id, 'resident', payment.tenant_id).catch(() => {});
+    return success(res, payment, 'Late fee waived');
+  } catch (err) {
     next(err);
   }
 };
@@ -234,8 +267,7 @@ const isLatestInvoice = async (payment, transaction) => {
 exports.getDueDateInfo = async (req, res, next) => {
   try {
     const payment = await RentPayment.findByPk(req.params.id);
-    const guard = await guardHostelRecord(req, payment, 'Payment');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!payment) return error(res, 'Payment not found', 404);
     const tenant = await Tenant.findByPk(payment.tenant_id, {
       attributes: ['id', 'move_in_date', 'monthly_rent', 'rent_due_day', 'next_rent_due_date'],
     });
@@ -276,8 +308,7 @@ exports.updateDueDate = async (req, res, next) => {
   };
   try {
     const payment = await RentPayment.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
-    const guard = await guardHostelRecord(req, payment, 'Payment');
-    if (!guard.ok) return fail(guard.message, guard.status);
+    if (!payment) return fail('Payment not found', 404);
     if (['paid', 'cancelled'].includes(payment.status)) return fail('Due date can only be changed on unpaid invoices');
 
     const newDue = dayjs(req.body.due_date);
@@ -330,6 +361,7 @@ exports.updateDueDate = async (req, res, next) => {
     }
 
     await t.commit();
+    require('../services/gateSync').syncPerson(payment.hostel_id, 'resident', payment.tenant_id).catch(() => {});
     return success(res, { ...payment.toJSON(), quote, future }, 'Due date updated');
   } catch (err) {
     await t.rollback();
@@ -349,9 +381,7 @@ exports.getHistory = async (req, res, next) => {
       return error(res, 'Invalid date range', 400);
     }
     const range = [from.format('YYYY-MM-DD'), to.format('YYYY-MM-DD')];
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
-    const hostelWhere = { hostel_id: scoped.where.hostel_id };
+    const hostelWhere = req.query.hostelId ? { hostel_id: Number(req.query.hostelId) } : {};
 
     const txns = await FinanceTransaction.findAll({
       where: {
@@ -444,8 +474,7 @@ exports.getDueTracker = async (req, res, next) => {
   try {
     await runRentCycle().catch(() => {});
     const where = { status: { [Op.in]: UNPAID_STATUSES } };
-    const scoped = await enforceHostel(req, res, where);
-    if (!scoped) return undefined;
+    if (req.query.hostelId) where.hostel_id = Number(req.query.hostelId);
 
     const rows = await RentPayment.findAll({ where, include: LIST_INCLUDES(), order: [['due_date', 'ASC']] });
     const today = dayjs().startOf('day');
@@ -590,8 +619,7 @@ exports.exportExcel = async (req, res, next) => {
 exports.getPending = async (req, res, next) => {
   try {
     const where = { status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
-    const scoped = await enforceHostel(req, res, where);
-    if (!scoped) return undefined;
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
 
     const payments = await RentPayment.findAll({
       where,
@@ -600,6 +628,47 @@ exports.getPending = async (req, res, next) => {
     });
 
     return success(res, payments);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.applyCoupon = async (req, res, next) => {
+  try {
+    const payment = await RentPayment.findByPk(req.params.id);
+    if (!payment) return error(res, 'Payment not found', 404);
+    const ownership = await assertTenantOwnsRecord(req, res, payment.tenant_id);
+    if (ownership.forbidden) return ownership.response;
+    if (!UNPAID_STATUSES.includes(payment.status)) return error(res, 'Invoice is not open', 422);
+    const { CouponCode, CouponRedemption } = require('../models');
+    const code = String(req.body.code || '').trim().toUpperCase();
+    const coupon = await CouponCode.findOne({ where: { code, active: true } });
+    if (!coupon) return error(res, 'Coupon not found', 404);
+    if (coupon.hostel_id && Number(coupon.hostel_id) !== Number(payment.hostel_id)) {
+      return error(res, 'Coupon is for another hostel', 422);
+    }
+    if (Number(coupon.used_count) >= Number(coupon.max_uses)) return error(res, 'Coupon is used up', 422);
+    const prior = await CouponRedemption.findOne({
+      where: { coupon_id: coupon.id, tenant_id: payment.tenant_id },
+    });
+    if (prior) return error(res, 'You already used this coupon', 422);
+    const base = Number(payment.total_amount);
+    const off = coupon.kind === 'percent'
+      ? round2(base * Number(coupon.value) / 100)
+      : round2(coupon.value);
+    const discount = Math.min(off, base);
+    await payment.update({
+      discount_amount: round2(Number(payment.discount_amount) + discount),
+      total_amount: round2(base - discount),
+    });
+    await CouponRedemption.create({
+      coupon_id: coupon.id,
+      tenant_id: payment.tenant_id,
+      rent_payment_id: payment.id,
+      amount: discount,
+    });
+    await coupon.increment('used_count');
+    return success(res, payment, 'Coupon applied');
   } catch (err) {
     next(err);
   }

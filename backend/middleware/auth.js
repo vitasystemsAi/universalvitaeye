@@ -13,7 +13,7 @@ const authenticate = async (req, res, next) => {
     const decoded = verifyAccessToken(token);
 
     const user = await User.findByPk(decoded.id, {
-      attributes: { exclude: ['password', 'password_plain'] },
+      attributes: { exclude: ['password'] },
     });
 
     if (!user || !user.is_active) {

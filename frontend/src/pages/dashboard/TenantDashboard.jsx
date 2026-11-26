@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  Grid, Card, CardContent, Typography, Box, Button, Stack, Divider, alpha, useTheme,
+  Card, CardContent, Typography, Box, Button, Stack, Divider, alpha, useTheme,
 } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import PaymentsIcon from '@mui/icons-material/Payments';
@@ -19,6 +19,7 @@ import StatusChip from '../../components/common/StatusChip';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { useSnackbar } from 'notistack';
+import PayRentButton from '../rent/PayRentButton';
 
 const DetailItem = ({ label, value }) => (
   <Box>
@@ -87,19 +88,18 @@ const TenantDashboard = () => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const fetchDashboard = async () => {
-      try {
-        const { data: res } = await api.get('/dashboard/tenant');
-        setData(extractData(res));
-      } catch (err) {
-        enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchDashboard();
+  const fetchDashboard = useCallback(async () => {
+    try {
+      const { data: res } = await api.get('/dashboard/tenant');
+      setData(extractData(res));
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setLoading(false);
+    }
   }, [enqueueSnackbar]);
+
+  useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
 
   if (loading) return <LoadingSkeleton variant="dashboard" />;
 
@@ -115,11 +115,11 @@ const TenantDashboard = () => {
   return (
     <Box>
       <PageHeader
-        title={`Welcome, ${profile.user?.first_name || 'Tenant'}`}
+        title={profile.hostel?.name || 'My stay'}
         subtitle={
-          profile.hostel?.name
-            ? `${profile.hostel.name}${profile.room?.room_number ? ` · Room ${profile.room.room_number}` : ''}`
-            : 'Your tenant portal'
+          profile.room?.room_number
+            ? `Room ${profile.room.room_number}${profile.user?.first_name ? ` · ${profile.user.first_name}` : ''}`
+            : 'No bed assigned yet.'
         }
       >
         <Stack direction="row" spacing={1} flexWrap="wrap">
@@ -136,35 +136,42 @@ const TenantDashboard = () => {
       </PageHeader>
 
       {/* Stats */}
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard
-            title="Rent Due"
-            value={dueAmount > 0 ? formatCurrency(dueAmount) : '₹0'}
-            icon={PaymentsIcon}
-            color={dueAmount > 0 ? 'warning' : 'success'}
-            subtitle={
-              dueAmount > 0 && rentDue?.due_date
-                ? `Due ${dayjs(rentDue.due_date).format('DD MMM YYYY')}`
-                : 'All cleared'
-            }
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Open Complaints" value={stats.complaints || 0} icon={ReportProblemIcon} color="error" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Active Visitors" value={stats.visitors || 0} icon={BadgeIcon} color="info" />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard title="Documents" value={stats.documents || 0} icon={DescriptionIcon} color="primary" />
-        </Grid>
-      </Grid>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
+          gap: 1.5,
+          mb: 2,
+        }}
+      >
+        <StatCard
+          title="Rent due"
+          value={dueAmount > 0 ? formatCurrency(dueAmount) : '₹0'}
+          icon={PaymentsIcon}
+          color={dueAmount > 0 ? 'warning' : 'success'}
+          subtitle={
+            dueAmount > 0 && rentDue?.due_date
+              ? `Due ${dayjs(rentDue.due_date).format('DD MMM YYYY')}`
+              : 'All cleared'
+          }
+        />
+        <StatCard title="Open requests" value={stats.complaints || 0} icon={ReportProblemIcon} color="error" />
+        <StatCard title="Guests in" value={stats.visitors || 0} icon={BadgeIcon} color="info" />
+        <StatCard title="Documents" value={stats.documents || 0} icon={DescriptionIcon} color="primary" />
+      </Box>
 
       {/* Stay + Announcements — equal height */}
-      <Grid container spacing={2} sx={{ mb: 2.5 }} alignItems="stretch">
-        <Grid item xs={12} md={5}>
-          <SectionCard title="Your Stay" icon={MeetingRoomIcon}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 5fr) minmax(0, 7fr)' },
+          gap: 1.5,
+          mb: 2,
+          alignItems: 'stretch',
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <SectionCard title="This stay" icon={MeetingRoomIcon}>
             <Box
               sx={{
                 display: 'grid',
@@ -204,9 +211,17 @@ const TenantDashboard = () => {
                       {formatCurrency(dueAmount)}
                     </Typography>
                   </Box>
-                  <Button component={RouterLink} to="/rent" variant="contained" color="warning" size="small">
-                    View Rent
-                  </Button>
+                  {rentDue?.id ? (
+                    <PayRentButton
+                      invoiceId={rentDue.id}
+                      amount={dueAmount}
+                      onPaid={() => fetchDashboard()}
+                    />
+                  ) : (
+                    <Button component={RouterLink} to="/rent" variant="contained" color="warning" size="small">
+                      View Rent
+                    </Button>
+                  )}
                 </Stack>
               </Box>
             ) : (
@@ -222,11 +237,11 @@ const TenantDashboard = () => {
               </Button>
             )}
           </SectionCard>
-        </Grid>
+        </Box>
 
-        <Grid item xs={12} md={7}>
+        <Box sx={{ minWidth: 0 }}>
           <SectionCard
-            title="Announcements"
+            title="Notices"
             icon={CampaignIcon}
             action={
               <Button component={RouterLink} to="/notices" size="small" endIcon={<ArrowForwardIcon />}>
@@ -289,8 +304,8 @@ const TenantDashboard = () => {
               </Stack>
             )}
           </SectionCard>
-        </Grid>
-      </Grid>
+        </Box>
+      </Box>
 
       {/* Recent payments */}
       <SectionCard

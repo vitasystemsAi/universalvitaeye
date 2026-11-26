@@ -1,12 +1,11 @@
-FROM node:18-alpine
+FROM node:20-bookworm-slim
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm ci --only=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 COPY . .
-
 RUN mkdir -p uploads logs
 
 EXPOSE 5000

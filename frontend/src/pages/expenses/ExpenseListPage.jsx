@@ -10,18 +10,18 @@ import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE, EXPENSE_CATEGORIES, formatCurrency } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const ExpenseListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId: hostelFilter, setHostelId: setHostelFilter } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
+  const [hostelFilter, setHostelFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -34,13 +34,13 @@ const ExpenseListPage = () => {
     },
   });
 
+  useEffect(() => {
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, []);
+
   const fetchExpenses = useCallback(async () => {
-    if (!hostelFilter) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
       const { data } = await api.get('/expenses', {
@@ -101,12 +101,12 @@ const ExpenseListPage = () => {
     { field: 'description', headerName: 'Description' },
     { field: 'amount', headerName: 'Amount', renderCell: ({ value }) => formatCurrency(value) },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    { field: 'vendor_name', headerName: 'Vendor' },
+    { field: 'vendor_name', headerName: 'Vendor', renderCell: ({ row, value }) => value || row.vendor || '—' },
   ];
 
   return (
     <Box>
-      <PageHeader title="Expenses" subtitle="Track hostel operational expenses" actionLabel="Add Expense" onAction={openCreate} />
+      <PageHeader title="Expenses" subtitle="Money spent on the PG." actionLabel="Add Expense" onAction={openCreate} />
 
       <Box sx={{ mb: 2 }}>
         <TextField
@@ -118,7 +118,8 @@ const ExpenseListPage = () => {
           sx={{ minWidth: 160, ...atmosphereFilterSx }}
           SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
         >
-          {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
+          <MenuItem value="">All Hostels</MenuItem>
+          {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
         </TextField>
       </Box>
 

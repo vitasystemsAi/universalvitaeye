@@ -13,3 +13,7 @@ coverage/
 .idea/
 *.swp
 *.swo
+
+.env
+.env.*
+!.env.example

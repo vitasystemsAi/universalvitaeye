@@ -8,12 +8,14 @@ module.exports = (sequelize, DataTypes) => {
     },
     title: { type: DataTypes.STRING(255), allowNull: false },
     id_number: DataTypes.STRING(100),
+    id_number_cipher: DataTypes.TEXT,
     file_path: { type: DataTypes.STRING(500), allowNull: false },
     back_file_path: DataTypes.STRING(500),
     expiry_date: DataTypes.DATEONLY,
     file_size: DataTypes.INTEGER,
     mime_type: DataTypes.STRING(100),
     uploaded_by: DataTypes.INTEGER.UNSIGNED,
+    is_encrypted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   }, { tableName: 'tenant_documents', updatedAt: false });
 
   TenantDocument.associate = (models) => {

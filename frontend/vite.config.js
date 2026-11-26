@@ -1,26 +1,69 @@
+
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+
   server: {
-    port: 3000,
+    port: 3001,
+    host: '0.0.0.0',
+    strictPort: true,
+
+    allowedHosts: [
+      'test.vitastay.in',
+      '.trycloudflare.com',
+    ],
+
     proxy: {
       '/api': {
-        target: 'http://localhost:5000',
+        target: 'http://127.0.0.1:5001',
         changeOrigin: true,
+        xfwd: true,
+        secure: false,
+
+        configure: (proxy) => {
+          proxy.on('error', (err, req, res) => {
+            console.error('API Proxy Error:', err.message);
+
+            if (
+              !res ||
+              res.headersSent ||
+              typeof res.writeHead !== 'function'
+            ) return;
+
+            res.writeHead(503, {
+              'Content-Type': 'application/json',
+            });
+
+            res.end(JSON.stringify({
+              success: false,
+              message: 'The API is restarting. Retry in a moment.',
+            }));
+          });
+        },
+      },
+
+      '/uploads': {
+        target: 'http://127.0.0.1:5001',
+        changeOrigin: true,
+        xfwd: true,
         secure: false,
       },
-      '/uploads': {
-        target: 'http://localhost:5000',
+
+      '/iclock': {
+        target: 'http://127.0.0.1:5001',
         changeOrigin: true,
+        xfwd: true,
         secure: false,
       },
     },
   },
+
   build: {
     outDir: 'dist',
     sourcemap: false,
+
     rollupOptions: {
       output: {
         manualChunks: {

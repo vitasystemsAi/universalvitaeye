@@ -4,11 +4,10 @@ const { success, created, error } = require('../utils/response');
 const { passwordFields } = require('../helpers/password');
 const { getPagination, getSort } = require('../utils/pagination');
 const { paginated } = require('../utils/response');
-const { enforceHostel, guardHostelRecord, assertHostelAccess } = require('../helpers/hostelAccess');
 
 const base = createCrudController(Staff, {
   includes: [
-    { model: User, as: 'user', attributes: { exclude: ['password', 'password_plain'] } },
+    { model: User, as: 'user', attributes: { exclude: ['password'] } },
     { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
   ],
   searchFields: [],
@@ -29,8 +28,6 @@ exports.remove = base.remove;
 exports.create = async (req, res, next) => {
   try {
     const { email, password, first_name, last_name, phone, ...staffData } = req.body;
-    const access = await assertHostelAccess(req.user, staffData.hostel_id);
-    if (!access.ok) return error(res, access.message, access.status);
     const existing = await User.findOne({ where: { email } });
     if (existing) return error(res, 'Email already exists', 409);
 
@@ -53,9 +50,6 @@ exports.create = async (req, res, next) => {
 
 exports.markAttendance = async (req, res, next) => {
   try {
-    const staff = await Staff.findByPk(req.body.staff_id);
-    const guard = await guardHostelRecord(req, staff, 'Staff');
-    if (!guard.ok) return error(res, guard.message, guard.status);
     const [attendance, created_] = await StaffAttendance.findOrCreate({
       where: { staff_id: req.body.staff_id, date: req.body.date },
       defaults: { ...req.body, marked_by: req.user.id },
@@ -70,15 +64,13 @@ exports.markAttendance = async (req, res, next) => {
 exports.getAttendance = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
-    const scoped = await enforceHostel(req, res);
-    if (!scoped) return undefined;
     const where = {};
     if (req.query.date) where.date = req.query.date;
     if (req.query.staffId) where.staff_id = req.query.staffId;
 
     const { count, rows } = await StaffAttendance.findAndCountAll({
       where,
-      include: [{ model: Staff, as: 'staff', where: { hostel_id: scoped.where.hostel_id }, include: ['user'] }],
+      include: [{ model: Staff, as: 'staff', where: req.query.hostelId ? { hostel_id: req.query.hostelId } : {}, include: ['user'] }],
       order: getSort(req.query, ['date']),
       limit,
       offset,

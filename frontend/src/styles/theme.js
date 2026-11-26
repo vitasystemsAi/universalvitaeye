@@ -1,17 +1,28 @@
 import { createTheme, alpha } from '@mui/material/styles';
 
-/** Vita Stay brand — matched to logo.png */
+/**
+ * Pinned Vita Stay tokens. Hex lives here; :root in global.css mirrors these names.
+ * teal* aliases keep existing call sites on the new jobs:
+ * fills/indicators → parrot, text on cream → accessible green.
+ */
 export const brand = {
-  navy: '#002D62',
-  navyDark: '#001A3D',
-  navyMid: '#0A3A6E',
-  navyLight: '#1A4F8A',
-  teal: '#00A896',
-  tealDark: '#008F7A',
-  tealLight: '#2EC4B6',
-  tealSoft: '#E6F7F5',
-  mist: '#F0F5F9',
-  charcoal: '#1C2B3A',
+  navy: '#0B1D3A',
+  navyDark: '#0B1D3A',
+  navyMid: '#132B52',
+  navyLight: '#132B52',
+  elevated: '#132B52',
+  cream: '#F7F2E2',
+  parrot: '#77D626',
+  parrotHover: '#5CB816',
+  greenText: '#2E7D1B',
+  ink: '#0F172A',
+  teal: '#77D626',
+  tealDark: '#2E7D1B',
+  tealLight: '#77D626',
+  tealSoft: '#F7F2E2',
+  mist: '#F7F2E2',
+  charcoal: '#0F172A',
+  borderOnDark: 'rgba(247, 242, 226, 0.12)',
 };
 
 const sharedTypography = {
@@ -22,20 +33,84 @@ const sharedTypography = {
   h4: { fontWeight: 600, letterSpacing: '-0.01em' },
   h5: { fontWeight: 600 },
   h6: { fontWeight: 600 },
-  button: { textTransform: 'none', fontWeight: 500 },
+  body1: { lineHeight: 1.5 },
+  body2: { lineHeight: 1.5 },
+  button: { textTransform: 'none', fontWeight: 600, letterSpacing: '0.01em' },
+};
+
+const pressable = {
+  transition: [
+    'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)',
+    'box-shadow 0.2s ease',
+    'background 0.2s ease',
+    'background-color 0.2s ease',
+    'border-color 0.2s ease',
+    'color 0.2s ease',
+    'filter 0.2s ease',
+  ].join(', '),
+  '@media (hover: hover) and (pointer: fine)': {
+    '&:hover': { transform: 'translateY(-1px)' },
+  },
+  '&:active': { transform: 'translateY(1px) scale(0.97)' },
+  '&.Mui-disabled': { transform: 'none', boxShadow: 'none', filter: 'none' },
+};
+
+const whiteButton = {
+  color: `${brand.ink} !important`,
+  backgroundColor: brand.cream,
+  backgroundImage: 'none',
+  border: `1px solid ${alpha(brand.navy, 0.14)}`,
+  boxShadow: `0 1px 3px ${alpha(brand.navyDark, 0.14)}`,
+  '@media (hover: hover) and (pointer: fine)': {
+    '&:hover': {
+      color: `${brand.ink} !important`,
+      backgroundColor: brand.cream,
+      backgroundImage: 'none',
+      boxShadow: `0 2px 8px ${alpha(brand.navyDark, 0.18)}`,
+    },
+  },
+  '&:active': {
+    backgroundColor: alpha(brand.navy, 0.06),
+    boxShadow: `inset 0 2px 4px ${alpha('#000', 0.12)}`,
+  },
+  '&.Mui-disabled': {
+    color: `${alpha(brand.navy, 0.38)} !important`,
+    backgroundColor: alpha(brand.cream, 0.7),
+    backgroundImage: 'none',
+    border: `1px dashed ${alpha(brand.navy, 0.2)}`,
+    boxShadow: 'none',
+  },
+  '& .MuiButton-startIcon, & .MuiButton-endIcon, & .MuiSvgIcon-root': {
+    color: 'inherit',
+  },
 };
 
 const glassStyles = (mode) => ({
   MuiCssBaseline: {
     styleOverrides: {
+      ':root': {
+        '--vs-navy': brand.navy,
+        '--vs-elevated': brand.elevated,
+        '--vs-cream': brand.cream,
+        '--vs-parrot': brand.parrot,
+        '--vs-parrot-hover': brand.parrotHover,
+        '--vs-green-text': brand.greenText,
+        '--vs-text-on-dark': brand.cream,
+        '--vs-text-on-light': brand.ink,
+        '--vs-border-on-dark': brand.borderOnDark,
+      },
+      html: {
+        scrollBehavior: 'auto',
+      },
       body: {
-        backgroundColor: brand.navyDark,
-        backgroundImage: `
-          radial-gradient(ellipse 80% 60% at 10% 20%, ${alpha(brand.teal, 0.28)} 0%, transparent 55%),
-          radial-gradient(ellipse 70% 50% at 90% 80%, ${alpha(brand.navyLight, 0.5)} 0%, transparent 50%),
-          linear-gradient(145deg, ${brand.navyDark} 0%, ${brand.navy} 38%, #006B72 72%, ${brand.tealDark} 100%)
-        `,
-        backgroundAttachment: 'fixed',
+        backgroundColor: mode === 'dark' ? brand.navy : brand.cream,
+        color: mode === 'dark' ? brand.cream : brand.ink,
+        lineHeight: 1.5,
+        overscrollBehaviorY: 'none',
+      },
+      '*:focus-visible': {
+        outline: `2px solid ${brand.parrot}`,
+        outlineOffset: '2px',
       },
       '::-webkit-scrollbar-thumb': {
         background: mode === 'dark' ? alpha(brand.teal, 0.35) : alpha(brand.navy, 0.25),
@@ -50,17 +125,9 @@ const glassStyles = (mode) => ({
       root: {
         backgroundImage: 'none',
         borderRadius: 16,
-        ...(mode === 'dark'
-          ? {
-              backgroundColor: alpha('#0F2138', 0.85),
-              backdropFilter: 'blur(20px)',
-              border: `1px solid ${alpha(brand.teal, 0.12)}`,
-            }
-          : {
-              backgroundColor: alpha('#ffffff', 0.9),
-              backdropFilter: 'blur(20px)',
-              border: `1px solid ${alpha(brand.navy, 0.06)}`,
-            }),
+        backgroundColor: mode === 'dark' ? brand.elevated : '#FFFFFF',
+        color: mode === 'dark' ? brand.cream : brand.ink,
+        border: `1px solid ${mode === 'dark' ? brand.borderOnDark : alpha(brand.navy, 0.12)}`,
       },
     },
   },
@@ -68,20 +135,12 @@ const glassStyles = (mode) => ({
     styleOverrides: {
       root: {
         borderRadius: 16,
+        color: mode === 'dark' ? brand.cream : brand.ink,
+        backgroundColor: mode === 'dark' ? brand.elevated : '#FFFFFF',
+        border: `1px solid ${mode === 'dark' ? brand.borderOnDark : alpha(brand.navy, 0.12)}`,
         boxShadow: mode === 'dark'
-          ? `0 8px 32px ${alpha(brand.navyDark, 0.5)}`
-          : `0 8px 32px ${alpha(brand.navy, 0.08)}`,
-        ...(mode === 'dark'
-          ? {
-              backgroundColor: alpha('#0F2138', 0.85),
-              backdropFilter: 'blur(20px)',
-              border: `1px solid ${alpha(brand.teal, 0.12)}`,
-            }
-          : {
-              backgroundColor: alpha('#ffffff', 0.92),
-              backdropFilter: 'blur(20px)',
-              border: `1px solid ${alpha(brand.navy, 0.06)}`,
-            }),
+          ? `0 1px 2px ${alpha('#000', 0.24)}, 0 8px 20px ${alpha(brand.navyDark, 0.28)}`
+          : `0 1px 2px ${alpha(brand.navy, 0.04)}, 0 8px 20px ${alpha(brand.navy, 0.06)}`,
       },
     },
   },
@@ -89,10 +148,9 @@ const glassStyles = (mode) => ({
     styleOverrides: {
       paper: {
         borderRadius: 0,
-        backgroundColor: alpha(brand.navyDark, 0.88),
-        backdropFilter: 'blur(24px)',
-        borderRight: `1px solid ${alpha(brand.teal, 0.2)}`,
-        color: '#ffffff',
+        backgroundColor: brand.elevated,
+        borderRight: `1px solid ${brand.borderOnDark}`,
+        color: brand.cream,
         backgroundImage: 'none',
       },
     },
@@ -101,47 +159,171 @@ const glassStyles = (mode) => ({
     styleOverrides: {
       root: {
         boxShadow: 'none',
-        backgroundColor: alpha(brand.navyDark, 0.82),
-        backdropFilter: 'blur(20px)',
-        borderBottom: `1px solid ${alpha(brand.teal, 0.2)}`,
-        color: '#ffffff',
+        backgroundColor: brand.navy,
+        borderBottom: `1px solid ${brand.borderOnDark}`,
+        color: brand.cream,
       },
     },
   },
   MuiButton: {
+    defaultProps: {
+      disableElevation: true,
+      disableRipple: true,
+    },
     styleOverrides: {
-      root: { borderRadius: 10 },
-      contained: {
-        boxShadow: 'none',
-        '&:hover': {
-          boxShadow: `0 4px 14px ${alpha(brand.teal, 0.35)}`,
+      root: {
+        ...pressable,
+        borderRadius: 10,
+        fontWeight: 700,
+        letterSpacing: '0.01em',
+        lineHeight: 1.2,
+        padding: '8px 18px',
+        minHeight: 40,
+        textTransform: 'none',
+        '&:focus-visible': {
+          outline: `2px solid ${brand.parrot} !important`,
+          outlineColor: `${brand.parrot} !important`,
+          outlineOffset: '2px',
         },
       },
+      sizeSmall: {
+        minHeight: 32,
+        padding: '5px 14px',
+        fontSize: '0.8125rem',
+        borderRadius: 8,
+      },
+      sizeLarge: {
+        minHeight: 48,
+        padding: '12px 22px',
+        fontSize: '0.95rem',
+      },
+      startIcon: {
+        marginRight: 8,
+        '& > *:nth-of-type(1)': { fontSize: '1.125rem' },
+      },
+      endIcon: {
+        marginLeft: 8,
+        '& > *:nth-of-type(1)': { fontSize: '1.125rem' },
+      },
       containedPrimary: {
-        background: `linear-gradient(135deg, ${brand.navy} 0%, ${brand.navyMid} 55%, ${brand.tealDark} 100%)`,
+        backgroundColor: brand.parrot,
+        color: `${brand.ink} !important`,
+        border: 'none',
+        transition: 'background-color 180ms ease, color 180ms ease, outline-color 180ms ease',
         '&:hover': {
-          background: `linear-gradient(135deg, ${brand.navyDark} 0%, ${brand.navy} 50%, ${brand.teal} 100%)`,
+          backgroundColor: brand.parrotHover,
+          color: `${brand.ink} !important`,
         },
-        '&.Mui-disabled': {
-          background: mode === 'dark' ? alpha('#FFFFFF', 0.08) : alpha(brand.navy, 0.08),
-          color: mode === 'dark' ? alpha('#FFFFFF', 0.45) : alpha(brand.navy, 0.45),
-          border: `1px dashed ${mode === 'dark' ? alpha('#FFFFFF', 0.2) : alpha(brand.navy, 0.25)}`,
+        '&:focus-visible': {
+          outline: `2px solid ${brand.parrot} !important`,
+          outlineColor: `${brand.parrot} !important`,
+          outlineOffset: '2px',
         },
       },
       containedSecondary: {
-        backgroundColor: brand.teal,
-        '&:hover': { backgroundColor: brand.tealDark },
-        '&.Mui-disabled': {
-          backgroundColor: mode === 'dark' ? alpha('#FFFFFF', 0.08) : alpha(brand.navy, 0.08),
-          color: mode === 'dark' ? alpha('#FFFFFF', 0.45) : alpha(brand.navy, 0.45),
+        backgroundColor: brand.cream,
+        color: `${brand.ink} !important`,
+        border: `1px solid ${alpha(brand.navy, 0.18)}`,
+        '&:hover': {
+          backgroundColor: brand.cream,
+          color: `${brand.ink} !important`,
         },
+      },
+      containedError: {
+        backgroundColor: brand.ink,
+        color: brand.cream,
+        border: 'none',
+      },
+      containedSuccess: {
+        backgroundColor: brand.greenText,
+        color: brand.cream,
+        border: 'none',
+      },
+      outlined: {
+        backgroundColor: brand.cream,
+        border: `1px solid ${alpha(brand.navy, 0.18)}`,
+        color: brand.ink,
+        '@media (hover: hover) and (pointer: fine)': {
+          '&:hover': {
+            backgroundColor: brand.mist,
+            borderColor: alpha(brand.navy, 0.28),
+            color: brand.navy,
+          },
+        },
+      },
+      outlinedPrimary: {
+        backgroundColor: brand.cream,
+        border: `1px solid ${alpha(brand.navy, 0.22)}`,
+        color: brand.ink,
+      },
+      outlinedError: {
+        backgroundColor: brand.cream,
+        border: `1px solid ${alpha(brand.ink, 0.45)}`,
+        color: brand.ink,
+      },
+      text: {
+        backgroundColor: 'transparent',
+        border: 'none',
+        boxShadow: 'none',
+        '@media (hover: hover) and (pointer: fine)': {
+          '&:hover': { backgroundColor: alpha(brand.navy, 0.06) },
+        },
+      },
+      textError: {
+        color: brand.ink,
+        backgroundColor: 'transparent',
+        border: 'none',
+      },
+      // White pill only when forced via inherit on navy chrome (AppBar CTAs)
+      containedInherit: whiteButton,
+      outlinedInherit: whiteButton,
+    },
+  },
+  MuiIconButton: {
+    defaultProps: { disableRipple: true },
+    styleOverrides: {
+      root: {
+        transition: 'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease',
+        '@media (hover: hover) and (pointer: fine)': {
+          '&:hover': { transform: 'translateY(-1px)' },
+        },
+        '&:active': { transform: 'scale(0.9)' },
+        '&.Mui-disabled': { transform: 'none' },
+      },
+    },
+  },
+  MuiToggleButton: {
+    defaultProps: { disableRipple: true },
+    styleOverrides: {
+      root: {
+        ...pressable,
+        textTransform: 'none',
+        fontWeight: 600,
       },
     },
   },
   MuiFab: {
+    defaultProps: { disableRipple: true },
     styleOverrides: {
+      root: {
+        ...pressable,
+        color: brand.ink,
+        backgroundColor: brand.parrot,
+        boxShadow: `0 2px 8px ${alpha(brand.navy, 0.28)}`,
+      },
       primary: {
-        background: `linear-gradient(135deg, ${brand.navy} 0%, ${brand.teal} 100%)`,
+        color: brand.ink,
+        backgroundColor: brand.parrot,
+        '&:hover': { backgroundColor: brand.parrotHover, color: brand.ink },
+      },
+    },
+  },
+  MuiDialogActions: {
+    styleOverrides: {
+      root: {
+        gap: 8,
+        padding: '16px 24px',
+        '& > :not(style) ~ :not(style)': { marginLeft: 0 },
       },
     },
   },
@@ -151,11 +333,34 @@ const glassStyles = (mode) => ({
         '& .MuiOutlinedInput-root': {
           borderRadius: 10,
           '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
-            borderColor: brand.teal,
+            borderColor: brand.parrot,
           },
         },
         '& .MuiInputLabel-root.Mui-focused': {
-          color: mode === 'dark' ? brand.tealLight : brand.tealDark,
+          color: mode === 'dark' ? brand.parrot : brand.greenText,
+        },
+      },
+    },
+  },
+  MuiInputBase: {
+    styleOverrides: {
+      root: {
+        color: brand.ink,
+        colorScheme: 'light',
+      },
+      input: {
+        color: `${brand.ink} !important`,
+        WebkitTextFillColor: `${brand.ink} !important`,
+        caretColor: brand.ink,
+        '&::placeholder': {
+          color: brand.ink,
+          opacity: 1,
+          WebkitTextFillColor: brand.ink,
+        },
+        '&:-webkit-autofill, &:-webkit-autofill:hover, &:-webkit-autofill:focus': {
+          WebkitTextFillColor: `${brand.ink} !important`,
+          caretColor: brand.ink,
+          boxShadow: `0 0 0 1000px ${brand.cream} inset`,
         },
       },
     },
@@ -163,9 +368,17 @@ const glassStyles = (mode) => ({
   MuiOutlinedInput: {
     styleOverrides: {
       root: {
+        color: brand.ink,
+        backgroundColor: brand.cream,
+        colorScheme: 'light',
         '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
-          borderColor: brand.teal,
+          borderColor: brand.parrot,
         },
+      },
+      input: {
+        color: `${brand.ink} !important`,
+        WebkitTextFillColor: `${brand.ink} !important`,
+        caretColor: brand.ink,
       },
     },
   },
@@ -181,28 +394,28 @@ const glassStyles = (mode) => ({
         color: mode === 'dark' ? brand.tealLight : brand.tealDark,
       },
       colorDefault: {
-        borderColor: mode === 'dark' ? alpha('#fff', 0.25) : alpha(brand.navy, 0.25),
-        color: mode === 'dark' ? alpha('#fff', 0.85) : brand.charcoal,
+        borderColor: mode === 'dark' ? brand.borderOnDark : alpha(brand.navy, 0.25),
+        color: mode === 'dark' ? brand.cream : brand.ink,
       },
     },
   },
   MuiTableCell: {
     styleOverrides: {
       head: {
-        backgroundColor: mode === 'dark' ? '#0F2138' : '#FFFFFF',
-        color: mode === 'dark' ? '#F5FAFC' : brand.charcoal,
+        backgroundColor: mode === 'dark' ? brand.elevated : brand.cream,
+        color: mode === 'dark' ? brand.cream : brand.ink,
         fontWeight: 600,
       },
       stickyHeader: {
-        backgroundColor: mode === 'dark' ? '#0F2138' : '#FFFFFF',
-        color: mode === 'dark' ? '#F5FAFC' : brand.charcoal,
+        backgroundColor: mode === 'dark' ? brand.elevated : brand.cream,
+        color: mode === 'dark' ? brand.cream : brand.ink,
       },
     },
   },
   MuiTablePagination: {
     styleOverrides: {
       root: {
-        color: mode === 'dark' ? alpha('#fff', 0.85) : brand.charcoal,
+        color: mode === 'dark' ? brand.cream : brand.ink,
       },
     },
   },
@@ -234,50 +447,59 @@ const glassStyles = (mode) => ({
   },
   MuiTabs: {
     styleOverrides: {
-      indicator: { backgroundColor: brand.teal },
+      indicator: { backgroundColor: brand.parrot },
     },
   },
   MuiSwitch: {
     styleOverrides: {
       colorPrimary: {
-        '&.Mui-checked': { color: brand.teal },
-        '&.Mui-checked + .MuiSwitch-track': { backgroundColor: brand.teal },
+        '&.Mui-checked': { color: mode === 'dark' ? brand.parrot : brand.greenText },
+        '&.Mui-checked + .MuiSwitch-track': { backgroundColor: mode === 'dark' ? brand.parrot : brand.greenText },
       },
     },
   },
   MuiCheckbox: {
     styleOverrides: {
       colorPrimary: {
-        '&.Mui-checked': { color: brand.teal },
+        '&.Mui-checked': { color: mode === 'dark' ? brand.parrot : brand.greenText },
       },
     },
   },
   MuiRadio: {
     styleOverrides: {
       colorPrimary: {
-        '&.Mui-checked': { color: brand.teal },
+        '&.Mui-checked': { color: mode === 'dark' ? brand.parrot : brand.greenText },
       },
     },
   },
   MuiLinearProgress: {
     styleOverrides: {
       colorPrimary: {
-        backgroundColor: mode === 'dark' ? alpha(brand.teal, 0.15) : alpha(brand.navy, 0.12),
+        backgroundColor: mode === 'dark' ? alpha(brand.parrot, 0.24) : alpha(brand.greenText, 0.2),
       },
       barColorPrimary: {
-        background: `linear-gradient(90deg, ${brand.navy} 0%, ${brand.teal} 100%)`,
+        backgroundColor: brand.parrot,
+        backgroundImage: 'none',
       },
     },
   },
   MuiLink: {
     styleOverrides: {
-      root: { color: mode === 'dark' ? brand.tealLight : brand.tealDark },
+      root: { color: mode === 'dark' ? brand.parrot : brand.greenText },
+    },
+  },
+  MuiDialog: {
+    styleOverrides: {
+      paper: {
+        backgroundColor: brand.cream,
+        color: brand.ink,
+      },
     },
   },
   MuiDialogTitle: {
     styleOverrides: {
       root: {
-        color: mode === 'dark' ? '#F5FAFC' : brand.charcoal,
+        color: brand.ink,
       },
     },
   },
@@ -288,40 +510,44 @@ export const createAppTheme = (mode = 'light') =>
     palette: {
       mode,
       primary: {
-        main: mode === 'dark' ? brand.tealLight : brand.navy,
-        light: mode === 'dark' ? '#5ED4C8' : brand.navyLight,
-        dark: mode === 'dark' ? brand.teal : brand.navyDark,
-        contrastText: '#FFFFFF',
+        main: brand.navy,
+        light: brand.elevated,
+        dark: brand.navy,
+        contrastText: brand.cream,
       },
       secondary: {
-        main: mode === 'dark' ? brand.teal : brand.teal,
-        light: brand.tealLight,
-        dark: brand.tealDark,
-        contrastText: '#FFFFFF',
+        main: brand.greenText,
+        light: brand.parrot,
+        dark: brand.greenText,
+        contrastText: brand.cream,
       },
       info: {
-        main: mode === 'dark' ? '#4DB6AC' : '#00897B',
-        light: brand.tealLight,
-        dark: brand.tealDark,
+        main: mode === 'dark' ? '#D6E2F5' : brand.navy,
+        light: mode === 'dark' ? '#D6E2F5' : brand.elevated,
+        dark: brand.navy,
+        contrastText: mode === 'dark' ? brand.ink : brand.cream,
       },
       success: {
-        main: mode === 'dark' ? '#30D158' : '#2E8B57',
+        main: mode === 'dark' ? brand.parrot : brand.greenText,
+        contrastText: mode === 'dark' ? brand.ink : brand.cream,
       },
       warning: {
-        main: mode === 'dark' ? '#FFD60A' : '#E6A23C',
+        main: mode === 'dark' ? '#F3C969' : '#8A5A00',
+        contrastText: brand.ink,
       },
       error: {
-        main: mode === 'dark' ? '#FF453A' : '#D32F2F',
+        main: mode === 'dark' ? '#F0B4B4' : '#9B2C2C',
+        contrastText: mode === 'dark' ? brand.ink : brand.cream,
       },
       background: {
-        default: 'transparent',
-        paper: mode === 'dark' ? '#0F2138' : '#FFFFFF',
+        default: mode === 'dark' ? brand.navy : brand.cream,
+        paper: mode === 'dark' ? brand.elevated : '#FFFFFF',
       },
       text: {
-        primary: mode === 'dark' ? '#F5FAFC' : brand.charcoal,
-        secondary: mode === 'dark' ? alpha('#FFFFFF', 0.65) : alpha(brand.navy, 0.65),
+        primary: mode === 'dark' ? brand.cream : brand.ink,
+        secondary: mode === 'dark' ? alpha(brand.cream, 0.78) : alpha(brand.ink, 0.68),
       },
-      divider: mode === 'dark' ? alpha(brand.teal, 0.15) : alpha(brand.navy, 0.1),
+      divider: mode === 'dark' ? brand.borderOnDark : alpha(brand.navy, 0.12),
     },
     typography: sharedTypography,
     shape: { borderRadius: 12 },

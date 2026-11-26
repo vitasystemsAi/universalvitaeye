@@ -8,16 +8,14 @@ module.exports = (sequelize, DataTypes) => {
     room_type: { type: DataTypes.ENUM('single', 'double', 'triple', 'dormitory'), allowNull: false },
     sharing_type: { type: DataTypes.INTEGER, defaultValue: 1 },
     is_ac: { type: DataTypes.BOOLEAN, defaultValue: false },
+    has_attached_bath: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     rent: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
+    daily_rent: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
     status: { type: DataTypes.ENUM('occupied', 'vacant', 'maintenance', 'reserved'), defaultValue: 'vacant' },
     cleaning_status: { type: DataTypes.ENUM('clean', 'dirty', 'in_progress'), defaultValue: 'clean' },
     maintenance_status: { type: DataTypes.ENUM('none', 'pending', 'in_progress', 'completed'), defaultValue: 'none' },
     images: DataTypes.JSON,
     description: DataTypes.TEXT,
-    is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-    deactivated_at: DataTypes.DATE,
-    deactivation_reason: DataTypes.STRING(255),
-    deactivated_by: DataTypes.INTEGER.UNSIGNED,
   }, { tableName: 'rooms' });
 
   Room.associate = (models) => {

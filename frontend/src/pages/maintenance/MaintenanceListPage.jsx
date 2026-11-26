@@ -10,15 +10,17 @@ import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE, PRIORITY, PRIORITY_LABELS } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const MaintenanceListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
+  const { isStaff } = useAuth();
+  const canManage = !isStaff;
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId, setHostelId } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -36,17 +38,18 @@ const MaintenanceListPage = () => {
     },
   });
 
+  useEffect(() => {
+    if (!canManage) return;
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, [canManage]);
+
   const fetchMaintenance = useCallback(async () => {
-    if (!hostelId) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
       const { data } = await api.get('/maintenance', {
-        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined, hostelId },
+        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
       });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
@@ -56,7 +59,7 @@ const MaintenanceListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar, hostelId]);
+  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchMaintenance(); }, [fetchMaintenance]);
 
@@ -101,7 +104,7 @@ const MaintenanceListPage = () => {
 
   const columns = [
     { field: 'title', headerName: 'Title' },
-    { field: 'category', headerName: 'Category', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
+    { field: 'category', headerName: 'Category', renderCell: ({ row, value }) => String(value || row.type || '').replace(/_/g, ' ') },
     { field: 'priority', headerName: 'Priority', renderCell: ({ value }) => <StatusChip status={value} label={PRIORITY_LABELS[value]} /> },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     { field: 'scheduled_date', headerName: 'Scheduled', renderCell: ({ value }) => value ? dayjs(value).format('DD MMM YYYY') : '—' },
@@ -110,20 +113,26 @@ const MaintenanceListPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Maintenance" subtitle="Schedule and track maintenance work" actionLabel="New Request" onAction={() => { reset({ hostel_id: hostels[0]?.id || '', title: '', description: '', category: 'electrical', priority: 'medium', scheduled_date: dayjs().format('YYYY-MM-DD') }); setDialogOpen(true); }} />
+      <PageHeader
+        title="Maintenance"
+        subtitle={canManage ? 'Work on the building, and who it is assigned to.' : 'Jobs assigned to you.'}
+        {...(canManage ? {
+          actionLabel: 'New Request',
+          onAction: () => {
+            reset({
+              hostel_id: hostels[0]?.id || '',
+              title: '',
+              description: '',
+              category: 'electrical',
+              priority: 'medium',
+              scheduled_date: dayjs().format('YYYY-MM-DD'),
+            });
+            setDialogOpen(true);
+          },
+        } : {})}
+      />
 
-      <Box sx={{ mb: 2, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-        <TextField
-          select
-          size="small"
-          label="Hostel"
-          value={hostelId}
-          onChange={(e) => { setHostelId(e.target.value); setPage(0); }}
-          sx={{ minWidth: 180, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
-        </TextField>
+      <Box sx={{ mb: 2 }}>
         <TextField
           select
           size="small"
@@ -150,11 +159,13 @@ const MaintenanceListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        onEdit={(row) => {
-          if (row.status === 'pending') handleStatusUpdate(row, 'in_progress');
-          else if (row.status === 'in_progress') handleStatusUpdate(row, 'completed');
-        }}
-        onDelete={(row) => setDeleteTarget(row)}
+        {...(canManage ? {
+          onEdit: (row) => {
+            if (row.status === 'pending') handleStatusUpdate(row, 'in_progress');
+            else if (row.status === 'in_progress') handleStatusUpdate(row, 'completed');
+          },
+          onDelete: (row) => setDeleteTarget(row),
+        } : { showActions: false })}
       />
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>

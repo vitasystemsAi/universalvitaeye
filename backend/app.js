@@ -8,6 +8,8 @@ const xss = require('xss-clean');
 const config = require('./config');
 const logger = require('./config/logger');
 const { apiLimiter } = require('./middleware/rateLimiter');
+const { cacheControlForFile } = require('./services/mediaStorage');
+const { gateUploads } = require('./middleware/gateUploads');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
 const authRoutes = require('./routes/authRoutes');
@@ -26,12 +28,26 @@ const staffRoutes = require('./routes/staffRoutes');
 const inventoryRoutes = require('./routes/inventoryRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const bedRoutes = require('./routes/bedRoutes');
-const leaveRoutes = require('./routes/leaveRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
 const superAdminRoutes = require('./routes/superAdminRoutes');
+const paymentWebhookRoutes = require('./routes/paymentWebhookRoutes');
+const publicListingRoutes = require('./routes/publicListingRoutes');
+const publicAuthRoutes = require('./routes/publicAuthRoutes');
+const bookingRoutes = require('./routes/bookingRoutes');
+const wishlistRoutes = require('./routes/wishlistRoutes');
+const publicCommuteRoutes = require('./routes/publicCommuteRoutes');
+const commuteOfficeRoutes = require('./routes/commuteOfficeRoutes');
+const waitlistRoutes = require('./routes/waitlistRoutes');
+const visitSeekerRoutes = require('./routes/visitSeekerRoutes');
+const publicRefundPolicyRoutes = require('./routes/publicRefundPolicyRoutes');
+const publicVitaEyePrivacyRoutes = require('./routes/publicVitaEyePrivacyRoutes');
+const listingAnalyticsRoutes = require('./routes/listingAnalyticsRoutes');
+const ownerPlanRoutes = require('./routes/ownerPlanRoutes');
+const leaveRoutes = require('./routes/leaveRoutes');
 const integrationRoutes = require('./routes/integrationRoutes');
 
 const app = express();
+app.set("trust proxy", 1);
 
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -41,7 +57,9 @@ const isAllowedOrigin = (origin) => {
   if (config.nodeEnv === 'production') return false;
   try {
     const { hostname } = new URL(origin);
-    return hostname === 'localhost' || hostname === '127.0.0.1';
+    return hostname === 'localhost'
+      || hostname === '127.0.0.1'
+      || hostname.endsWith('.trycloudflare.com');
   } catch {
     return false;
   }
@@ -57,15 +75,52 @@ app.use(cors({
   credentials: true,
 }));
 app.use(compression());
+app.use('/iclock', require('./routes/iclockRoutes'));
+app.use('/api/payments/webhook', (req, res, next) => {
+  const chunks = [];
+  req.on('data', (chunk) => chunks.push(chunk));
+  req.on('end', () => {
+    const raw = Buffer.concat(chunks);
+    req.rawBody = raw.toString('utf8');
+    req.body = raw;
+    next();
+  });
+  req.on('error', next);
+}, paymentWebhookRoutes);
 app.use(xss());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+const uploadsDir = path.join(__dirname, 'uploads');
+app.use('/uploads', gateUploads);
+app.use('/uploads/media', express.static(path.join(uploadsDir, 'media'), {
+  etag: true,
+  setHeaders: (res, filePath) => {
+    res.setHeader('Cache-Control', cacheControlForFile(filePath));
+  },
+}));
+app.use('/uploads', express.static(uploadsDir, {
+  etag: true,
+  setHeaders: (res, filePath) => {
+    res.setHeader('Cache-Control', cacheControlForFile(filePath));
+  },
+}));
 app.use(apiLimiter);
 
-app.get('/api/health', (req, res) => {
-  res.json({ success: true, message: 'Vita Stay API is running', timestamp: new Date().toISOString() });
+app.get('/api/health', async (req, res) => {
+  try {
+    await require('./models').sequelize.authenticate();
+    res.json({
+      success: true,
+      message: 'Vita Stay API is running',
+      db: 'ok',
+      // shortcut: Sentry is not installed; the flag only says whether a DSN is configured.
+      sentry: Boolean(process.env.SENTRY_DSN),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(503).json({ success: false, db: 'down', message: 'Database is not reachable' });
+  }
 });
 
 app.use('/api/auth', authRoutes);
@@ -76,6 +131,13 @@ app.use('/api/tenants', tenantRoutes);
 app.use('/api/rent', rentRoutes);
 app.use('/api/revenue', revenueRoutes);
 app.use('/api/expenses', expenseRoutes);
+app.use('/api/vendors', require('./routes/vendorRoutes'));
+app.use('/api/ops', require('./routes/livingOpsRoutes'));
+app.use('/api/comms', require('./routes/commsRoutes'));
+app.use('/api/platform', require('./routes/platformRoutes'));
+app.use('/api/roommates', require('./routes/roommateRoutes'));
+app.use('/api/daily-stays', require('./routes/dailyStayRoutes'));
+app.use('/api/payouts', require('./routes/ownerPayoutRoutes'));
 app.use('/api/visitors', visitorRoutes);
 app.use('/api/complaints', complaintRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
@@ -83,10 +145,29 @@ app.use('/api/notices', noticeRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/beds', bedRoutes);
-app.use('/api/leave', leaveRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/public/demo', require('./routes/demoRoutes'));
+app.use('/api/gate', require('./routes/gateRoutes'));
+app.use('/api/public/listings', publicListingRoutes);
+app.use('/api/public/pg', require('./routes/publicLocationRoutes'));
+app.use('/api/public/auth', publicAuthRoutes);
+app.use('/api/public/refund-policy', publicRefundPolicyRoutes);
+app.use('/api/public/vita-eye-privacy', publicVitaEyePrivacyRoutes);
+app.use('/api/bookings', bookingRoutes);
+app.use('/api/seeker/kyc', require('./routes/seekerKycRoutes'));
+app.use('/api/rent-agreements', require('./routes/rentAgreementRoutes'));
+app.use('/api/reviews', require('./routes/listingReviewRoutes'));
+app.use('/api/tenant/sos', require('./routes/tenantSosRoutes'));
+app.use('/api/wishlists', wishlistRoutes);
+app.use('/api/public/commute', publicCommuteRoutes);
+app.use('/api/commute/office', commuteOfficeRoutes);
+app.use('/api/waitlists', waitlistRoutes);
+app.use('/api/visits', visitSeekerRoutes);
+app.use('/api/listing-analytics', listingAnalyticsRoutes);
+app.use('/api', ownerPlanRoutes);
+app.use('/api/leave', leaveRoutes);
 app.use('/api/integrations/vita-eye', integrationRoutes);
 
 app.use(notFound);

@@ -1,0 +1,119 @@
+const crypto = require('crypto');
+const { GateDevice, GateCommand, GatePass, GateScan } = require('../models');
+const { parseAttlog } = require('../services/gateRules');
+const { queuePurge, scannedAt } = require('../services/gateSync');
+
+const serialOf = (req) => String(req.query.SN || req.query.sn || '').trim().toUpperCase();
+
+const keyMatches = (stored, given) => {
+  if (!stored || !given) return false;
+  const a = crypto.createHash('sha256').update(String(stored)).digest();
+  const b = crypto.createHash('sha256').update(String(given)).digest();
+  return crypto.timingSafeEqual(a, b);
+};
+
+const findDevice = async (req) => {
+  const serial = serialOf(req);
+  const deviceKey = String(req.params.deviceKey || '');
+  if (!serial || !deviceKey) return null;
+  const device = await GateDevice.findOne({ where: { serial } });
+  if (!device || !keyMatches(device.device_key, deviceKey)) return null;
+  await device.update({ last_seen_at: new Date() });
+  return device;
+};
+
+const text = (res, body, status = 200) => {
+  res.status(status).type('text/plain').send(body);
+};
+
+exports.handshake = async (req, res) => {
+  const device = await findDevice(req);
+  if (!device) return text(res, 'Device not registered', 404);
+  const sn = device.serial;
+  text(res, [
+    `GET OPTION FROM: ${sn}`,
+    'ATTLOGStamp=None',
+    'OPERLOGStamp=None',
+    'ATTPHOTOStamp=None',
+    'ErrorDelay=30',
+    'Delay=5',
+    'TransTimes=00:00;14:00',
+    'TransInterval=1',
+    'TransFlag=TransData AttLog\tOpLog\tAttPhoto\tEnrollUser\tChgUser\tEnrollFP\tChgFP\tFACE\tUserPic',
+    'TimeZone=330',
+    'Realtime=1',
+    'Encrypt=None',
+    '',
+  ].join('\n'));
+};
+
+exports.cdata = async (req, res) => {
+  const device = await findDevice(req);
+  if (!device) return text(res, 'Device not registered', 404);
+  const table = String(req.query.table || '').toUpperCase();
+  if (table === 'ATTLOG') {
+    for (const row of parseAttlog(req.body)) {
+      const pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
+      let result = 'unknown';
+      let note = 'Face ID is not issued by Vita Stay. Removal was queued.';
+      if (pass?.access === 'open') {
+        result = 'opened';
+        note = null;
+      } else if (pass?.access === 'hold') {
+        result = 'held';
+        note = pass.sync_state === 'acked'
+          ? 'Rent is unpaid after the 3-day grace. The gate stays shut.'
+          : 'Rent is unpaid after the 3-day grace. The reader has not confirmed the hold yet.';
+      } else if (pass?.access === 'removed') {
+        result = 'blocked';
+        note = 'This face ID is removed from the PG.';
+      } else {
+        await queuePurge(device, row.pin);
+      }
+      await GateScan.create({
+        hostel_id: device.hostel_id,
+        device_id: device.id,
+        pin: row.pin,
+        person_type: pass?.person_type || null,
+        person_id: pass?.person_id || null,
+        scanned_at: scannedAt(row.time),
+        result,
+        note,
+      });
+    }
+  }
+  text(res, 'OK');
+};
+
+exports.getrequest = async (req, res) => {
+  const device = await findDevice(req);
+  if (!device) return text(res, 'Device not registered', 404);
+  const command = await GateCommand.findOne({
+    where: { device_id: device.id, state: 'pending' },
+    order: [['id', 'ASC']],
+  });
+  if (!command) return text(res, 'OK');
+  text(res, `C:${command.id}:${command.body}`);
+};
+
+exports.devicecmd = async (req, res) => {
+  const device = await findDevice(req);
+  if (!device) return text(res, 'Device not registered', 404);
+  const raw = String(req.body || '');
+  const idMatch = raw.match(/(?:^|&|\n)ID=(\d+)/i) || String(req.query.ID || '').match(/^(\d+)$/);
+  const returnMatch = raw.match(/(?:^|&)Return=(-?\d+)/i);
+  if (idMatch) {
+    const command = await GateCommand.findOne({ where: { id: Number(idMatch[1]), device_id: device.id } });
+    const ok = !returnMatch || Number(returnMatch[1]) === 0;
+    if (command) {
+      await command.update({ state: ok ? 'acked' : 'failed' });
+      if (ok && command.pass_id) {
+        const pass = await GatePass.findByPk(command.pass_id);
+        if (pass && pass.access === command.kind) await pass.update({ sync_state: 'acked' });
+      }
+    }
+  }
+  text(res, 'OK');
+};
+
+exports.keyMatches = keyMatches;

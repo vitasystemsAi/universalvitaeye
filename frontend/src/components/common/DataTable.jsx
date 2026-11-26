@@ -1,11 +1,13 @@
+import { memo } from 'react';
 import {
   Box, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TablePagination, Paper, Typography, IconButton, Tooltip,
+  TablePagination, Paper, Typography, IconButton, Tooltip, Button, alpha,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LoadingSkeleton from './LoadingSkeleton';
+import { brand } from '../../styles/theme';
 
 const DataTable = ({
   columns,
@@ -19,34 +21,73 @@ const DataTable = ({
   onView,
   onEdit,
   onDelete,
+  primaryAction,
   customActions,
   endActions,
   emptyMessage = 'No records found',
   showActions = true,
+  fill = false,
 }) => {
   if (loading) {
     return <LoadingSkeleton variant="table" rows={rowsPerPage} />;
   }
 
-  const hasActions = showActions && (onView || onEdit || onDelete || customActions || endActions);
+  const hasActions = showActions && (onView || onEdit || onDelete || customActions || endActions || primaryAction);
 
   return (
-    <Paper sx={{ width: '100%', overflow: 'hidden' }}>
-      <TableContainer>
-        <Table stickyHeader>
+    <Paper
+      elevation={0}
+      sx={{
+        width: '100%',
+        overflow: 'hidden',
+        border: `1px solid ${alpha(brand.navy, 0.08)}`,
+        ...(fill ? { flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 } : {}),
+      }}
+    >
+      <TableContainer sx={fill ? { flex: 1 } : undefined}>
+        <Table size="small" stickyHeader>
           <TableHead>
             <TableRow>
               {columns.map((col) => (
                 <TableCell
                   key={col.field}
                   align={col.align || 'left'}
-                  sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
+                  sx={{
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    width: col.flex ? 'auto' : '1%',
+                    bgcolor: alpha(brand.navy, 0.06),
+                    color: brand.ink,
+                    borderBottom: `1px solid ${alpha(brand.navy, 0.1)}`,
+                    py: 0.75,
+                    px: 1.25,
+                    fontSize: '0.72rem',
+                    letterSpacing: '0.04em',
+                    textTransform: 'uppercase',
+                  }}
                 >
                   {col.headerName}
                 </TableCell>
               ))}
               {hasActions && (
-                <TableCell align="right" sx={{ fontWeight: 600 }}>Actions</TableCell>
+                <TableCell
+                  align="right"
+                  sx={{
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    width: '1%',
+                    bgcolor: alpha(brand.navy, 0.06),
+                    color: brand.ink,
+                    borderBottom: `1px solid ${alpha(brand.navy, 0.1)}`,
+                    py: 0.75,
+                    px: 1.25,
+                    fontSize: '0.72rem',
+                    letterSpacing: '0.04em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Actions
+                </TableCell>
               )}
             </TableRow>
           </TableHead>
@@ -59,29 +100,45 @@ const DataTable = ({
               </TableRow>
             ) : (
               rows.map((row, index) => (
-                <TableRow key={row.id || index} hover>
+                <TableRow
+                  key={row.id || index}
+                  hover
+                  sx={{
+                    '& td': {
+                      borderBottom: `1px solid ${alpha(brand.navy, 0.06)}`,
+                      py: 0.6,
+                      px: 1.25,
+                      color: brand.ink,
+                      verticalAlign: 'middle',
+                    },
+                  }}
+                >
                   {columns.map((col) => (
-                    <TableCell key={col.field} align={col.align || 'left'}>
+                    <TableCell key={col.field} align={col.align || 'left'} sx={{ width: col.flex ? 'auto' : '1%', whiteSpace: 'nowrap' }}>
                       {col.renderCell ? col.renderCell({ row, value: row[col.field] }) : row[col.field]}
                     </TableCell>
                   ))}
                   {hasActions && (
-                    <TableCell align="right">
-                      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <TableCell align="right" sx={{ width: '1%', whiteSpace: 'nowrap' }}>
+                      {row.read_only ? (
+                        <Typography variant="caption" sx={{ color: alpha(brand.navy, 0.62), fontWeight: 650 }}>
+                          Live database
+                        </Typography>
+                      ) : (
+                      <Box sx={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 0.25, alignItems: 'center', flexWrap: 'nowrap' }}>
+                        {primaryAction?.(row)}
                         {customActions?.(row)}
                         {onView && (
                           <Tooltip title="View">
-                            <IconButton size="small" onClick={() => onView(row)}>
+                            <IconButton size="small" onClick={() => onView(row)} sx={{ color: alpha(brand.navy, 0.7) }}>
                               <VisibilityIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
                         )}
                         {onEdit && (
-                          <Tooltip title="Edit">
-                            <IconButton size="small" color="primary" onClick={() => onEdit(row)}>
-                              <EditIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                          <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => onEdit(row)} sx={{ minWidth: 0, px: 1, py: 0.15 }}>
+                            Edit
+                          </Button>
                         )}
                         {endActions?.(row)}
                         {onDelete && (
@@ -92,6 +149,7 @@ const DataTable = ({
                           </Tooltip>
                         )}
                       </Box>
+                      )}
                     </TableCell>
                   )}
                 </TableRow>
@@ -115,4 +173,4 @@ const DataTable = ({
   );
 };
 
-export default DataTable;
+export default memo(DataTable);

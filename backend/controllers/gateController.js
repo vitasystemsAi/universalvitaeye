@@ -1,0 +1,202 @@
+const { randomBytes } = require('crypto');
+const { Op } = require('sequelize');
+const config = require('../config');
+const { success, error } = require('../utils/response');
+const {
+  Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan,
+} = require('../models');
+const { opsFor, standingFor, syncHostel, issuePass, removePass } = require('../services/gateSync');
+
+const pushTarget = () => {
+  const port = String(config.port || 5001);
+  let url;
+  try {
+    url = new URL(config.apiUrl);
+  } catch {
+    url = new URL(`http://127.0.0.1:${port}`);
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (local) url.port = port;
+  const shownPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  return { host: url.hostname, port: shownPort, origin: url.origin };
+};
+
+const ensureDeviceKey = async (device) => {
+  if (device.device_key) return device;
+  await device.update({ device_key: randomBytes(18).toString('hex') });
+  return device;
+};
+
+const withPush = async (device) => {
+  await ensureDeviceKey(device);
+  const push = pushTarget();
+  return { ...device.toJSON(), push_url: `${push.origin}/iclock/k/${device.device_key}/cdata` };
+};
+
+const allowedHostelIds = async (user) => {
+  if (user.role === 'super_admin') return null;
+  if (user.role === 'owner') {
+    const rows = await Hostel.findAll({ where: { owner_id: user.id }, attributes: ['id'] });
+    return rows.map((row) => row.id);
+  }
+  if (user.role === 'supervisor') {
+    const rows = await SupervisorHostel.findAll({ where: { supervisor_id: user.id }, attributes: ['hostel_id'] });
+    return rows.map((row) => row.hostel_id);
+  }
+  if (user.role === 'staff') {
+    const staff = await Staff.findOne({ where: { user_id: user.id } });
+    return staff ? [staff.hostel_id] : [];
+  }
+  return [];
+};
+
+const assertHostel = async (req, res, hostelId) => {
+  const id = Number(hostelId);
+  if (!id) {
+    error(res, 'Choose a PG', 422);
+    return null;
+  }
+  const allowed = await allowedHostelIds(req.user);
+  if (allowed && !allowed.map(Number).includes(id)) {
+    error(res, 'Forbidden', 403);
+    return null;
+  }
+  const hostel = await Hostel.findByPk(id);
+  if (!hostel) {
+    error(res, 'PG not found', 404);
+    return null;
+  }
+  return hostel;
+};
+
+const rosterFor = async (hostel) => {
+  const ops = await opsFor(hostel);
+  const tenants = await ops.Tenant.findAll({
+    where: { hostel_id: hostel.id, status: 'active' },
+    attributes: ['id', 'full_name', 'room_id', 'user_id'],
+  });
+  const staff = await ops.Staff.findAll({
+    where: { hostel_id: hostel.id, status: 'active' },
+    attributes: ['id', 'user_id', 'staff_role'],
+  });
+  const userIds = [...tenants, ...staff].map((row) => row.user_id).filter(Boolean);
+  const users = userIds.length
+    ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'first_name', 'last_name'] })
+    : [];
+  const names = new Map(users.map((user) => [user.id, `${user.first_name || ''} ${user.last_name || ''}`.trim()]));
+  const people = [];
+  for (const tenant of tenants) {
+    const decision = await standingFor(ops, hostel.id, 'resident', tenant.id);
+    people.push({
+      person_type: 'resident',
+      person_id: tenant.id,
+      name: tenant.full_name || names.get(tenant.user_id) || `Resident ${tenant.id}`,
+      detail: 'Resident',
+      standing: decision.standing,
+    });
+  }
+  for (const member of staff) {
+    people.push({
+      person_type: 'staff',
+      person_id: member.id,
+      name: names.get(member.user_id) || `Staff ${member.id}`,
+      detail: member.staff_role,
+      standing: { state: 'clear', due: null, owing: 0, payBy: null },
+    });
+  }
+  return people;
+};
+
+exports.overview = async (req, res, next) => {
+  try {
+    const allowed = await allowedHostelIds(req.user);
+    const hostelRows = await Hostel.findAll({
+      where: allowed ? { id: { [Op.in]: allowed.length ? allowed : [0] } } : {},
+      attributes: ['id', 'name'],
+      order: [['name', 'ASC']],
+    });
+    if (!hostelRows.length) {
+      return success(res, { hostels: [], push: pushTarget(), devices: [], passes: [], people: [], scans: [] });
+    }
+    const requested = Number(req.query.hostelId) || hostelRows[0].id;
+    const hostel = await assertHostel(req, res, requested);
+    if (!hostel) return undefined;
+    await syncHostel(hostel.id);
+    const devices = await Promise.all((await GateDevice.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['name', 'ASC']],
+    })).map(withPush));
+    const passes = await GatePass.findAll({ where: { hostel_id: hostel.id } });
+    const scans = await GateScan.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['scanned_at', 'DESC']],
+      limit: 30,
+    });
+    const people = await rosterFor(hostel);
+    return success(res, {
+      hostel_id: hostel.id,
+      hostels: hostelRows,
+      push: pushTarget(),
+      devices,
+      passes,
+      people,
+      scans,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.createDevice = async (req, res, next) => {
+  try {
+    const hostel = await assertHostel(req, res, req.body.hostel_id);
+    if (!hostel) return undefined;
+    const name = String(req.body.name || '').trim().slice(0, 80);
+    const serial = String(req.body.serial || '').trim().toUpperCase();
+    if (!name) return error(res, 'Name the reader, for example Main gate', 422);
+    if (!/^[A-Z0-9]{4,32}$/.test(serial)) {
+      return error(res, 'Enter the serial number printed on the eSSL reader', 422);
+    }
+    const taken = await GateDevice.findOne({ where: { serial } });
+    if (taken) return error(res, 'That reader is already linked to a PG', 409);
+    const device = await GateDevice.create({
+      hostel_id: hostel.id,
+      name,
+      serial,
+      device_key: randomBytes(18).toString('hex'),
+    });
+    return success(res, await withPush(device), 'Reader added. Point its cloud server at the URL below, then issue a face ID.');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.issue = async (req, res, next) => {
+  try {
+    const device = await GateDevice.findByPk(req.params.id);
+    if (!device) return error(res, 'Reader not found', 404);
+    const hostel = await assertHostel(req, res, device.hostel_id);
+    if (!hostel) return undefined;
+    const personType = req.body.person_type === 'staff' ? 'staff' : 'resident';
+    const personId = Number(req.body.person_id);
+    if (!personId) return error(res, 'Choose a person from this PG', 422);
+    const pass = await issuePass({ hostelId: hostel.id, deviceId: device.id, personType, personId });
+    return success(res, pass, `Face ID ${pass.pin}. On the reader, add a user with this ID and capture the face.`);
+  } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    return next(err);
+  }
+};
+
+exports.remove = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Face ID not found', 404);
+    const hostel = await assertHostel(req, res, pass.hostel_id);
+    if (!hostel) return undefined;
+    await removePass(pass);
+    return success(res, pass, 'Face ID removed. The reader deletes it on the next check-in.');
+  } catch (err) {
+    return next(err);
+  }
+};

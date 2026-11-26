@@ -16,6 +16,7 @@ module.exports = (sequelize, DataTypes) => {
     resolved_by: DataTypes.INTEGER.UNSIGNED,
     rating: DataTypes.INTEGER,
     feedback: DataTypes.TEXT,
+    due_by: DataTypes.DATE,
   }, { tableName: 'complaints' });
 
   Complaint.associate = (models) => {

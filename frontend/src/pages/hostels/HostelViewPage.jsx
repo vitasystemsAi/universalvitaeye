@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Card, CardContent, Typography, Grid, Button, Chip, Avatar, alpha, Tooltip,
-  Dialog, DialogContent, IconButton, CircularProgress, Divider, TextField, MenuItem,
+  Dialog, DialogContent, IconButton, CircularProgress, Divider, TextField, MenuItem, Alert,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
+import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
+import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
 import dayjs from 'dayjs';
@@ -13,15 +15,36 @@ import PageHeader from '../../components/common/PageHeader';
 import StatusChip from '../../components/common/StatusChip';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
+import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import { formatCurrency, getMediaUrl } from '../../utils/constants';
+import { hostelLogoSrc, demoImage, personPhotoSrc } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
+import { seekerListingState } from '../../utils/seekerListing';
 import useAuth from '../../hooks/useAuth';
+import LegacyMediaNotice from '../../components/media/LegacyMediaNotice';
+import PublishChecklist from '../../components/media/PublishChecklist';
+import HostelVisitsPanel from '../../components/hostels/HostelVisitsPanel';
 
 const BED_META = {
   occupied: { color: brand.navy, label: 'Occupied' },
   vacant: { color: '#16A34A', label: 'Available' },
-  reserved: { color: '#E6A23C', label: 'Reserved' },
+  reserved: { color: '#E6A23C', label: 'Held (website)' },
   maintenance: { color: '#D64545', label: 'Maintenance' },
+};
+
+const formatHeldUntil = (iso) => {
+  if (!iso) return 'Held for an online guest';
+  const when = dayjs(iso);
+  if (!when.isValid()) return 'Held for an online guest';
+  if (when.isBefore(dayjs())) return 'Hold ended — Reject in Bookings or wait for expiry';
+  return `Held until ${when.format('h:mm A, D MMM')}`;
+};
+
+const holdCopy = (bed) => {
+  const until = formatHeldUntil(bed?.hold?.hold_expires_at || bed?.hold_expires_at);
+  const who = bed?.hold?.seeker_name;
+  const code = bed?.hold?.booking_code;
+  return [until, who, code].filter(Boolean).join(' · ');
 };
 
 const roomLabel = (type) => (type || '').replace(/_/g, ' ');
@@ -77,8 +100,13 @@ const HostelViewPage = () => {
   const [shiftBlock, setShiftBlock] = useState('');
   const [shiftFloor, setShiftFloor] = useState('');
   const [savingBed, setSavingBed] = useState(false);
+  const [askMoveIn, setAskMoveIn] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
   const [tenantMove, setTenantMove] = useState(null);
   const [tenants, setTenants] = useState([]);
+  const [planDialog, setPlanDialog] = useState(false);
+  const [planForm, setPlanForm] = useState({ plan: 'silver', period: 'year', reason: '', compUntil: '' });
+  const [savingPlan, setSavingPlan] = useState(false);
 
   const loadTenants = async () => {
     try {
@@ -146,11 +174,29 @@ const HostelViewPage = () => {
 
   const amenities = Array.isArray(hostel.amenities) ? hostel.amenities : [];
 
+  const loadFreeTenants = async () => {
+    try {
+      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 200 } });
+      const { data: list } = extractPaginated(data);
+      setFreeTenants(list.filter((tenant) => !tenant.bed_id && tenant.status !== 'moved_out'));
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    }
+  };
+
   const openBed = async (room, bed) => {
     const available = bed.status === 'vacant' && !bed.currentTenant;
     if (available) {
       setPickedTenant('');
+      setOverrideReason('');
       setBedAction({ room, bed, mode: 'choose' });
+      return;
+    }
+    if (bed.status === 'reserved') {
+      setPickedTenant('');
+      setOverrideReason('');
+      setBedAction({ room, bed, mode: 'override' });
+      await loadFreeTenants();
       return;
     }
     setBedDialog({ room, bed, detail: null, loading: true });
@@ -166,13 +212,7 @@ const HostelViewPage = () => {
   const startBook = async () => {
     setBedAction((current) => ({ ...current, mode: 'book' }));
     setPickedTenant('');
-    try {
-      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 200 } });
-      const { data: list } = extractPaginated(data);
-      setFreeTenants(list.filter((tenant) => !tenant.bed_id && tenant.status !== 'moved_out'));
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    }
+    await loadFreeTenants();
   };
 
   const otherRooms = useMemo(() => [...rooms]
@@ -225,11 +265,19 @@ const HostelViewPage = () => {
 
   const confirmBedAction = async () => {
     if (!bedAction || !pickedTenant) return;
+    const isOverride = bedAction.mode === 'override';
+    if (isOverride && overrideReason.trim().length < 3) return;
     setSavingBed(true);
     try {
-      await api.post(`/hostels/${id}/beds/${bedAction.bed.id}/book`, { tenant_id: pickedTenant });
-      enqueueSnackbar('Bed booked', { variant: 'success' });
+      const payload = { tenant_id: pickedTenant };
+      if (isOverride) {
+        payload.override_hold = true;
+        payload.reason = overrideReason.trim();
+      }
+      await api.post(`/hostels/${id}/beds/${bedAction.bed.id}/book`, payload);
+      enqueueSnackbar(isOverride ? 'Walk-in override booked' : 'Bed booked', { variant: 'success' });
       setBedAction(null);
+      setOverrideReason('');
       await refreshPlan();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
@@ -288,15 +336,73 @@ const HostelViewPage = () => {
         actionLabel={(isOwner || isSuperAdmin || isSupervisor) ? 'Edit' : undefined}
         actionIcon={EditIcon}
         actionTo={(isOwner || isSuperAdmin || isSupervisor) ? `/hostels/${id}/edit` : undefined}
-      />
+      >
+        {(isOwner || isSuperAdmin || isSupervisor) && (
+          <>
+            <Button
+              component={RouterLink}
+              to={`/hostels/${id}/media`}
+              variant="contained"
+              startIcon={<PhotoLibraryOutlinedIcon />}
+            >
+              {isSuperAdmin ? 'Media' : 'Photos'}
+            </Button>
+            {Boolean(hostel?.entitlements?.listing_publish) && (
+              <Button
+                component={RouterLink}
+                to={`/hostels/${id}/listing`}
+                variant="outlined"
+              >
+                Preview listing
+              </Button>
+            )}
+            {Boolean(hostel?.entitlements?.vita_eye) && (
+              <Button
+                component={RouterLink}
+                to={`/hostels/${id}/vita-eye`}
+                variant="outlined"
+                startIcon={<CameraAltOutlinedIcon />}
+              >
+                Vita Eye
+              </Button>
+            )}
+            {isSuperAdmin && (
+              <Button
+                variant="outlined"
+                onClick={() => {
+                  setPlanForm({
+                    plan: hostel.plan || 'silver',
+                    period: hostel.plan_period || 'year',
+                    reason: '',
+                    compUntil: '',
+                  });
+                  setPlanDialog(true);
+                }}
+              >
+                Assign plan
+              </Button>
+            )}
+          </>
+        )}
+      </PageHeader>
+
+      <PublishChecklist hostelId={id} />
+      <HostelVisitsPanel hostelId={id} />
+      <LegacyMediaNotice images={hostel.images} />
 
       <Grid container spacing={1.5}>
         <Grid item xs={12} lg={4}>
           <Card sx={{ height: '100%' }}>
+            <Box
+              component="img"
+              src={getMediaUrl(hostel.logo) || demoImage('exterior', hostel.id)}
+              alt={hostel.name}
+              sx={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }}
+            />
             <CardContent sx={{ p: 2 }}>
               <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', mb: 2 }}>
                 <Avatar
-                  src={getMediaUrl(hostel.logo) || undefined}
+                  src={hostelLogoSrc(hostel)}
                   variant="rounded"
                   sx={{ width: 64, height: 64, bgcolor: brand.navy }}
                 >
@@ -304,31 +410,30 @@ const HostelViewPage = () => {
                 </Avatar>
                 <Box sx={{ minWidth: 0 }}>
                   <Typography fontWeight={750} noWrap>{hostel.name}</Typography>
-                  <Box sx={{ mt: 0.5 }}>
+                  <Box sx={{ mt: 0.5, display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
                     <StatusChip status={hostel.status} />
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={`${String(hostel.plan || 'regular').toUpperCase()} · ${hostel.plan_status || 'comp'}${hostel.plan_expires_at ? ` · until ${String(hostel.plan_expires_at).slice(0, 10)}` : ''}`}
+                    />
+                    <Tooltip title={seekerListingState(hostel).hint}>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={
+                          seekerListingState(hostel).key === 'live'
+                            ? 'success'
+                            : seekerListingState(hostel).key === 'draft'
+                              ? 'warning'
+                              : 'default'
+                        }
+                        label={seekerListingState(hostel).label}
+                      />
+                    </Tooltip>
                   </Box>
                 </Box>
               </Box>
-
-              {hostel.eye_link_code && (
-                <Box sx={{ mb: 2, p: 1.5, borderRadius: 1, bgcolor: alpha(brand.navy, 0.06) }}>
-                  <Typography variant="caption" color="text.secondary">Vita Eye link code</Typography>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    <Typography sx={{ fontFamily: 'monospace', fontWeight: 750, letterSpacing: 2 }}>{hostel.eye_link_code}</Typography>
-                    <Button size="small" onClick={() => {
-                      navigator.clipboard.writeText(hostel.eye_link_code)
-                        .then(() => enqueueSnackbar('Vita Eye code copied', { variant: 'success' }))
-                        .catch(() => enqueueSnackbar('Could not copy the code', { variant: 'error' }));
-                    }}
-                    >
-                      Copy
-                    </Button>
-                  </Box>
-                  <Typography variant="caption" color="text.secondary">
-                    The Vita Eye platform owner enters this code to link the hostel. Face registration then uses these tenants.
-                  </Typography>
-                </Box>
-              )}
 
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 {address || 'Address not added'}
@@ -343,9 +448,21 @@ const HostelViewPage = () => {
               </Box>
 
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+                <Fact label="Area" value={hostel.area} />
+                <Fact label="Guest gender" value={hostel.gender_policy === 'male' ? 'Men' : hostel.gender_policy === 'female' ? 'Women' : 'Unisex / co-ed'} />
                 <Fact label="Capacity" value={hostel.capacity} />
                 <Fact label="Security deposit" value={formatCurrency(hostel.security_deposit)} />
                 <Fact label="Notice period" value={hostel.notice_period_months ? `${hostel.notice_period_months} months` : '—'} />
+                <Fact
+                  label="How guests book"
+                  value={
+                    hostel.booking_model === 'instant'
+                      ? 'Instant book'
+                      : hostel.booking_model === 'request_advance'
+                        ? `Hold with advance (${hostel.advance_percent == null ? 20 : hostel.advance_percent}%)`
+                        : 'Request to book'
+                  }
+                />
                 <Fact label="Phone" value={hostel.contact_phone} />
                 <Fact label="Email" value={hostel.contact_email} />
                 <Fact label="Owner" value={hostel.owner ? `${hostel.owner.first_name} ${hostel.owner.last_name}` : '—'} />
@@ -375,7 +492,7 @@ const HostelViewPage = () => {
                 <Box>
                   <Typography fontWeight={750}>Floor plan</Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Floors, rooms, and beds. Select a floor, then a room.
+                    Floors, rooms, and beds. A yellow mattress is a website hold until the time on the tooltip. Walk-in cannot take it unless they are at the gate and you write a reason — that cancels the guest and refunds them if they paid.
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
@@ -387,6 +504,12 @@ const HostelViewPage = () => {
                   ))}
                 </Box>
               </Box>
+
+              {rooms.some((room) => (room.beds || []).some((bed) => bed.status === 'reserved')) && (
+                <Alert severity="warning" sx={{ mb: 1.5 }}>
+                  Yellow mattresses are website holds. Hover for Held until. Walk-in at the gate still needs a written reason — that cancels the guest and refunds them if they paid.
+                </Alert>
+              )}
 
               {blocks.length > 1 && (
                 <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5, flexWrap: 'wrap' }}>
@@ -517,13 +640,20 @@ const HostelViewPage = () => {
                                     <Typography variant="caption" display="block" fontWeight={700} color="inherit">
                                       {guest}
                                     </Typography>
+                                    {bed.currentTenant?.status === 'pending' && (
+                                      <Typography variant="caption" display="block" color="inherit">
+                                        Pending check-in
+                                      </Typography>
+                                    )}
                                     {age != null && (
                                       <Typography variant="caption" display="block" color="inherit">
                                         {age}
                                       </Typography>
                                     )}
                                   </Box>
-                                ) : (bed.status === 'occupied' ? 'No resident assigned' : meta.label);
+                                ) : (bed.status === 'reserved'
+                                  ? holdCopy(bed)
+                                  : (bed.status === 'occupied' ? 'No resident assigned' : meta.label));
                                 return (
                                   <Tooltip key={bed.id} title={tip} arrow placement="top">
                                     <Box
@@ -533,7 +663,9 @@ const HostelViewPage = () => {
                                         event.stopPropagation();
                                         openBed(room, bed);
                                       }}
-                                      aria-label={guest ? `${guest}, bed ${bed.bed_number}` : `Bed ${bed.bed_number}, ${meta.label}`}
+                                      aria-label={guest
+                                        ? `${guest}, bed ${bed.bed_number}`
+                                        : `Bed ${bed.bed_number}, ${bed.status === 'reserved' ? holdCopy(bed) : meta.label}`}
                                       sx={{
                                         width: 42,
                                         height: 34,
@@ -584,7 +716,7 @@ const HostelViewPage = () => {
                             <Chip
                               key={bed.id}
                               size="small"
-                              label={`Bed ${bed.bed_number}${bed.currentTenant?.full_name ? ` · ${bed.currentTenant.full_name}` : ` · ${meta.label}`}`}
+                              label={`Bed ${bed.bed_number}${bed.currentTenant?.full_name ? ` · ${bed.currentTenant.full_name}` : bed.status === 'reserved' ? ` · ${formatHeldUntil(bed.hold?.hold_expires_at || bed.hold_expires_at)}` : ` · ${meta.label}`}`}
                               sx={{ bgcolor: alpha(meta.color, 0.15), color: meta.color, fontWeight: 650 }}
                             />
                           );
@@ -606,8 +738,12 @@ const HostelViewPage = () => {
               <Typography fontWeight={750}>
                 Bed {bedAction.bed.bed_number} · Room {bedAction.room.room_number}
               </Typography>
-              <Typography variant="body2" color="success.main" sx={{ mb: 2 }}>
-                Available
+              <Typography
+                variant="body2"
+                color={bedAction.bed.status === 'reserved' ? 'warning.main' : 'success.main'}
+                sx={{ mb: 2 }}
+              >
+                {bedAction.bed.status === 'reserved' ? holdCopy(bedAction.bed) : 'Available'}
               </Typography>
 
               {bedAction.mode === 'choose' && (
@@ -647,6 +783,46 @@ const HostelViewPage = () => {
                   </TextField>
                   <Button variant="contained" color="success" disabled={!pickedTenant || savingBed} onClick={confirmBedAction}>
                     {savingBed ? <CircularProgress size={20} /> : 'Confirm booking'}
+                  </Button>
+                  <Button size="small" onClick={() => navigate(`/tenants/new`)}>Register a new tenant</Button>
+                </Box>
+              )}
+
+              {bedAction.mode === 'override' && (
+                <Box sx={{ display: 'grid', gap: 1.5 }}>
+                  <Alert severity={bedAction.bed.hold?.payment_status === 'paid' ? 'warning' : 'info'}>
+                    {bedAction.bed.hold?.payment_status === 'paid'
+                      ? 'This guest already paid. Taking the bed refunds them in full, cancels the website request, and is audited.'
+                      : 'The website guest keeps this mattress until the hold ends. Taking it now cancels their request. Write why — this is audited.'}
+                  </Alert>
+                  <TextField
+                    size="small"
+                    label="Reason"
+                    value={overrideReason}
+                    onChange={(event) => setOverrideReason(event.target.value)}
+                    helperText="At least 3 characters"
+                  />
+                  <TextField
+                    select
+                    size="small"
+                    label="Walk-in tenant without a bed"
+                    value={pickedTenant}
+                    onChange={(event) => setPickedTenant(event.target.value)}
+                  >
+                    {freeTenants.length === 0 && <MenuItem value="" disabled>No unassigned tenants</MenuItem>}
+                    {freeTenants.map((tenant) => (
+                      <MenuItem key={tenant.id} value={String(tenant.id)}>
+                        {tenant.full_name || `Tenant ${tenant.id}`}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <Button
+                    variant="contained"
+                    color="warning"
+                    disabled={!pickedTenant || overrideReason.trim().length < 3 || savingBed}
+                    onClick={confirmBedAction}
+                  >
+                    {savingBed ? <CircularProgress size={20} /> : 'Take bed for walk-in'}
                   </Button>
                   <Button size="small" onClick={() => navigate(`/tenants/new`)}>Register a new tenant</Button>
                 </Box>
@@ -701,7 +877,7 @@ const HostelViewPage = () => {
                 </Box>
               )}
 
-              {bedAction.mode !== 'choose' && (
+              {bedAction.mode !== 'choose' && bedAction.mode !== 'override' && (
                 <Button size="small" sx={{ mt: 1 }} onClick={() => setBedAction((current) => ({ ...current, mode: 'choose' }))}>
                   Back
                 </Button>
@@ -760,7 +936,7 @@ const HostelViewPage = () => {
             <>
               <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, p: 2, pb: 1.5 }}>
                 <Avatar
-                  src={getMediaUrl(occupant?.photo || occupantUser?.avatar) || undefined}
+                  src={personPhotoSrc(occupant?.photo || occupantUser?.avatar, occupant?.id)}
                   sx={{ width: 56, height: 56, bgcolor: (BED_META[bedDialog.bed.status] || BED_META.vacant).color }}
                 >
                   {(occupantName || 'B').charAt(0)}
@@ -830,24 +1006,159 @@ const HostelViewPage = () => {
                   </Box>
                 )}
                 {!bedDialog.loading && occupant && (
-                  <Button
-                    variant="outlined"
-                    sx={{ mt: 2 }}
-                    onClick={() => setTenantMove({
-                      tenantId: occupant.id,
-                      name: occupantName,
-                      fromLabel: `Room ${bedDialog.room.room_number} · Bed ${bedDialog.bed.bed_number}`,
-                      targetBedId: '',
-                    })}
-                  >
-                    Transfer to another bed
-                  </Button>
+                  <Box sx={{ mt: 2, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                    {occupant.status === 'pending' && (
+                      <Button
+                        variant="contained"
+                        color="success"
+                        disabled={savingBed}
+                        onClick={() => {
+                          const recorded = occupant.move_in_kyc || occupant.aadhar_masked || occupant.pan_masked;
+                          if (!recorded) {
+                            setAskMoveIn(true);
+                            return;
+                          }
+                          setSavingBed(true);
+                          api.post(`/tenants/${occupant.id}/check-in`, { hostel_id: id })
+                            .then(() => {
+                              enqueueSnackbar('Resident checked in', { variant: 'success' });
+                              setBedDialog(null);
+                              return refreshPlan();
+                            })
+                            .catch((err) => enqueueSnackbar(getErrorMessage(err), { variant: 'error' }))
+                            .finally(() => setSavingBed(false));
+                        }}
+                      >
+                        {savingBed ? <CircularProgress size={20} /> : 'Check in'}
+                      </Button>
+                    )}
+                    <Button
+                      variant="outlined"
+                      onClick={() => setTenantMove({
+                        tenantId: occupant.id,
+                        name: occupantName,
+                        fromLabel: `Room ${bedDialog.room.room_number} · Bed ${bedDialog.bed.bed_number}`,
+                        targetBedId: '',
+                      })}
+                    >
+                      Transfer to another bed
+                    </Button>
+                  </Box>
                 )}
               </Box>
             </>
           )}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={planDialog} onClose={() => setPlanDialog(false)} maxWidth="sm" fullWidth>
+        <DialogContent>
+          <Typography fontWeight={700} sx={{ mb: 1 }}>Assign owner plan</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            This changes the package on this hostel. An Active hostel stays on the public site.
+            Write a short reason so the change is on the audit log.
+          </Typography>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Package"
+            value={planForm.plan}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, plan: event.target.value }))}
+            SelectProps={{ MenuProps: { PaperProps: { sx: { bgcolor: '#fff', color: '#0F172A' } } } }}
+            sx={{ mb: 1.5 }}
+          >
+            <MenuItem value="regular">Regular</MenuItem>
+            <MenuItem value="silver">Silver</MenuItem>
+            <MenuItem value="gold">Gold</MenuItem>
+          </TextField>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Period"
+            value={planForm.period}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, period: event.target.value }))}
+            SelectProps={{ MenuProps: { PaperProps: { sx: { bgcolor: '#fff', color: '#0F172A' } } } }}
+            sx={{ mb: 1.5 }}
+          >
+            <MenuItem value="month">Monthly</MenuItem>
+            <MenuItem value="year">Yearly</MenuItem>
+          </TextField>
+          <TextField
+            fullWidth
+            size="small"
+            type="date"
+            label="Comp until (optional)"
+            value={planForm.compUntil}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, compUntil: event.target.value }))}
+            InputLabelProps={{ shrink: true }}
+            helperText="Leave empty to expire after the selected period. Set a date to gift until that day."
+            sx={{ mb: 1.5 }}
+          />
+          <TextField
+            fullWidth
+            multiline
+            minRows={2}
+            label="Reason"
+            value={planForm.reason}
+            onChange={(event) => setPlanForm((prev) => ({ ...prev, reason: event.target.value }))}
+            helperText={`${String(planForm.reason || '').trim().length} of 10 characters`}
+            sx={{ mb: 2 }}
+          />
+          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+            <Button onClick={() => setPlanDialog(false)}>Cancel</Button>
+            <Button
+              variant="contained"
+              disabled={savingPlan}
+              onClick={async () => {
+                if (String(planForm.reason || '').trim().length < 10) {
+                  enqueueSnackbar('Write a reason of at least 10 characters, then assign the plan.', { variant: 'warning' });
+                  return;
+                }
+                setSavingPlan(true);
+                try {
+                  const body = {
+                    plan: planForm.plan,
+                    period: planForm.period,
+                    reason: planForm.reason,
+                  };
+                  if (planForm.compUntil) body.expires_at = planForm.compUntil;
+                  await api.post(`/super-admin/hostels/${id}/plan`, body);
+                  enqueueSnackbar('Plan assigned', { variant: 'success' });
+                  setPlanDialog(false);
+                  await refreshPlan();
+                } catch (err) {
+                  enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+                } finally {
+                  setSavingPlan(false);
+                }
+              }}
+            >
+              {savingPlan ? <CircularProgress size={22} /> : 'Assign'}
+            </Button>
+          </Box>
+        </DialogContent>
+      </Dialog>
+      <MoveInKycDialog
+        open={askMoveIn}
+        saving={savingBed}
+        residentName={occupantName}
+        onClose={() => setAskMoveIn(false)}
+        onConfirm={(fields) => {
+          if (!occupant?.id) return;
+          setSavingBed(true);
+          api.post(`/tenants/${occupant.id}/check-in`, { hostel_id: id, ...fields })
+            .then(() => {
+              enqueueSnackbar('Resident checked in', { variant: 'success' });
+              setAskMoveIn(false);
+              setBedDialog(null);
+              return refreshPlan();
+            })
+            .catch((err) => enqueueSnackbar(getErrorMessage(err), { variant: 'error' }))
+            .finally(() => setSavingBed(false));
+        }}
+      />
     </Box>
   );
 };

@@ -7,6 +7,7 @@ const { authorize } = require('../middleware/rbac');
 router.use(authenticate);
 
 router.get('/notifications', settingsController.getNotifications);
+router.post('/notifications/test-reminder', authorize('owner'), settingsController.sendTestReminder);
 router.patch('/notifications/:id/read', settingsController.markNotificationRead);
 router.patch('/notifications/read-all', settingsController.markAllRead);
 

@@ -10,18 +10,18 @@ import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
 const InventoryListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId: hostelFilter, setHostelId: setHostelFilter } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
+  const [hostelFilter, setHostelFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [adjustDialog, setAdjustDialog] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -39,13 +39,13 @@ const InventoryListPage = () => {
     defaultValues: { quantity: 0, type: 'in', notes: '' },
   });
 
+  useEffect(() => {
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, []);
+
   const fetchInventory = useCallback(async () => {
-    if (!hostelFilter) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
       const { data } = await api.get('/inventory', {
@@ -112,15 +112,15 @@ const InventoryListPage = () => {
     { field: 'category', headerName: 'Category', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
     { field: 'quantity', headerName: 'Qty', align: 'center' },
     { field: 'unit', headerName: 'Unit', align: 'center' },
-    { field: 'min_quantity', headerName: 'Min Qty', align: 'center' },
+    { field: 'min_quantity', headerName: 'Min Qty', align: 'center', renderCell: ({ row, value }) => value ?? row.min_stock ?? '—' },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     {
       field: 'stock_status',
       headerName: 'Stock',
       renderCell: ({ row }) => (
         <StatusChip
-          status={row.quantity <= row.min_quantity ? 'overdue' : 'paid'}
-          label={row.quantity <= row.min_quantity ? 'Low Stock' : 'In Stock'}
+          status={row.quantity <= (row.min_quantity ?? row.min_stock ?? 0) ? 'overdue' : 'paid'}
+          label={row.quantity <= (row.min_quantity ?? row.min_stock ?? 0) ? 'Low Stock' : 'In Stock'}
         />
       ),
     },
@@ -128,7 +128,7 @@ const InventoryListPage = () => {
 
   return (
     <Box>
-      <PageHeader title="Inventory" subtitle="Track hostel supplies and assets" actionLabel="Add Item" onAction={() => { reset({ hostel_id: hostels[0]?.id || '' }); setDialogOpen(true); }} />
+      <PageHeader title="Inventory" subtitle="Stock in the PG." actionLabel="Add Item" onAction={() => { reset({ hostel_id: hostels[0]?.id || '' }); setDialogOpen(true); }} />
 
       <Box sx={{ mb: 2 }}>
         <TextField
@@ -140,7 +140,8 @@ const InventoryListPage = () => {
           sx={{ minWidth: 160, ...atmosphereFilterSx }}
           SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
         >
-          {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
+          <MenuItem value="">All Hostels</MenuItem>
+          {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
         </TextField>
       </Box>
 

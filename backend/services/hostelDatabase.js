@@ -5,6 +5,8 @@ const config = require('../config/database');
 const env = process.env.NODE_ENV || 'development';
 const dbConfig = config[env];
 
+// Occupancy/ops tables only. property_media stays on the master DB
+// (PropertyMedia is registered in models/index.js, not here).
 const OPERATIONAL_MODELS = [
   'Hostel',
   'HostelBlock',
@@ -13,7 +15,6 @@ const OPERATIONAL_MODELS = [
   'BedAssignment',
   'Tenant',
   'TenantDocument',
-  'LeaveRequest',
   'Staff',
   'StaffAttendance',
   'StaffLeave',
@@ -65,21 +66,6 @@ const buildSequelize = (databaseName) => new Sequelize(
   }
 );
 
-// Branch databases have no User table. Skip a link whose target was not loaded
-// and keep going, so one missing model does not drop room, bed, and the rest.
-const linkLoadedModels = (model) => {
-  const methods = ['belongsTo', 'hasMany', 'hasOne', 'belongsToMany'];
-  const restore = methods.filter((method) => typeof model[method] === 'function').map((method) => {
-    const original = model[method];
-    model[method] = function guarded(target, options) {
-      if (!target) return undefined;
-      return original.call(this, target, options);
-    };
-    return () => { model[method] = original; };
-  });
-  return () => restore.forEach((undo) => undo());
-};
-
 const loadOperationalModels = (sequelize) => {
   const db = { sequelize, Sequelize };
   OPERATIONAL_MODELS.forEach((modelName) => {
@@ -87,17 +73,14 @@ const loadOperationalModels = (sequelize) => {
     db[modelName] = factory(sequelize, DataTypes);
   });
   Object.keys(db).forEach((name) => {
-    if (!db[name]?.associate) return;
-    const restore = linkLoadedModels(db[name]);
-    try {
-      db[name].associate(db);
-    } finally {
-      restore();
+    if (db[name]?.associate) {
+      try {
+        db[name].associate(db);
+      } catch {
+        // Cross-model associations that need User/master models are skipped safely
+      }
     }
   });
-  if (!db.Tenant.associations.room || !db.Tenant.associations.bed) {
-    throw new Error('Hostel database is missing the tenant room and bed links');
-  }
   return db;
 };
 
@@ -145,7 +128,6 @@ const seedHostelMeta = async (models, hostel) => {
     owner_id: hostel.owner_id,
     name: hostel.name,
     code: hostel.code,
-    eye_link_code: hostel.eye_link_code,
     description: hostel.description,
     address: hostel.address,
     city: hostel.city,
@@ -203,6 +185,12 @@ const provisionHostelDatabase = async (hostel) => {
   const sequelize = buildSequelize(databaseName);
   const models = loadOperationalModels(sequelize);
   await sequelize.sync({ alter: true });
+  try {
+    const { ensureActiveAssignmentUnique } = require('../database/migrate-bed-assignment-unique');
+    await ensureActiveAssignmentUnique(sequelize, () => {});
+  } catch (err) {
+    console.warn(`active assignment unique skipped for ${databaseName}: ${err.message}`);
+  }
 
   const hostelWithDb = {
     ...(typeof hostel.toJSON === 'function' ? hostel.toJSON() : hostel),

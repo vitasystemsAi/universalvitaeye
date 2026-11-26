@@ -1,0 +1,94 @@
+const dayjs = require('dayjs');
+
+/** Same window as the rent late fee: the due date itself, then 3 more days. */
+const GATE_GRACE_DAYS = 3;
+const OPEN_TZ = '0000000100000000';
+const HOLD_TZ = '0000000000000000';
+
+const owingOf = (row) => {
+  const owing = Math.round(((Number(row.total_amount) || 0) - (Number(row.paid_amount) || 0)) * 100) / 100;
+  return owing > 0 ? owing : 0;
+};
+
+/**
+ * clear: nothing owed for a due date that has arrived.
+ * grace: owed, and today is on the due date or within the next 3 days.
+ * hold: owed, and today is after that. The gate must stay shut.
+ */
+const rentStanding = (invoices, today = new Date()) => {
+  const day = dayjs(today).startOf('day');
+  let grace = null;
+  let hold = null;
+  for (const row of invoices || []) {
+    if (!row || row.status === 'cancelled' || row.status === 'paid') continue;
+    const owing = owingOf(row);
+    if (owing <= 0) continue;
+    const due = dayjs(row.due_date).startOf('day');
+    if (!due.isValid()) continue;
+    const lastOpenDay = due.add(GATE_GRACE_DAYS, 'day');
+    if (day.isAfter(lastOpenDay)) {
+      if (!hold || due.isBefore(hold.due)) hold = { due, owing };
+    } else if (!day.isBefore(due)) {
+      if (!grace || due.isBefore(grace.due)) grace = { due, payBy: lastOpenDay, owing };
+    }
+  }
+  if (hold) {
+    return { state: 'hold', due: hold.due.format('YYYY-MM-DD'), owing: hold.owing, payBy: null };
+  }
+  if (grace) {
+    return {
+      state: 'grace',
+      due: grace.due.format('YYYY-MM-DD'),
+      owing: grace.owing,
+      payBy: grace.payBy.format('YYYY-MM-DD'),
+    };
+  }
+  return { state: 'clear', due: null, owing: 0, payBy: null };
+};
+
+const deviceName = (value) => {
+  const cleaned = String(value || '')
+    .replace(/[\t\r\n]+/g, ' ')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24);
+  return cleaned || 'Resident';
+};
+
+const normalizePin = (value) => {
+  const digits = String(value || '').trim();
+  if (!/^\d{1,9}$/.test(digits)) return '';
+  return String(Number(digits));
+};
+
+/** eSSL / ZKTeco ADMS user command. Hold keeps the face and removes door time. */
+const userCommand = (pin, name, access) => {
+  const id = normalizePin(pin);
+  if (!id) return '';
+  if (access === 'removed') return `DATA DELETE USERINFO PIN=${id}`;
+  const tz = access === 'hold' ? HOLD_TZ : OPEN_TZ;
+  const group = access === 'hold' ? 0 : 1;
+  return `DATA UPDATE USERINFO PIN=${id}\tName=${deviceName(name)}\tPri=0\tPasswd=\tCard=\tGrp=${group}\tTZ=${tz}\tVerify=-1`;
+};
+
+const parseAttlog = (body) => String(body || '')
+  .split(/\r?\n/)
+  .map((line) => line.trim())
+  .filter(Boolean)
+  .map((line) => {
+    const [pin, time] = line.split('\t');
+    return { pin: normalizePin(pin), time: String(time || '').trim() };
+  })
+  .filter((row) => row.pin);
+
+module.exports = {
+  GATE_GRACE_DAYS,
+  OPEN_TZ,
+  HOLD_TZ,
+  rentStanding,
+  deviceName,
+  normalizePin,
+  userCommand,
+  parseAttlog,
+};

@@ -3,11 +3,11 @@ module.exports = (sequelize, DataTypes) => {
     id: { type: DataTypes.INTEGER.UNSIGNED, primaryKey: true, autoIncrement: true },
     email: { type: DataTypes.STRING(255), allowNull: false, unique: true },
     password: { type: DataTypes.STRING(255), allowNull: false },
-    password_plain: { type: DataTypes.STRING(255), allowNull: true },
-    role: { type: DataTypes.ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff'), defaultValue: 'tenant' },
+    role: { type: DataTypes.ENUM('super_admin', 'owner', 'supervisor', 'tenant', 'staff', 'seeker'), defaultValue: 'tenant' },
     first_name: { type: DataTypes.STRING(100), allowNull: false },
     last_name: { type: DataTypes.STRING(100), allowNull: false },
     phone: DataTypes.STRING(20),
+    wa_opt_in: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     avatar: DataTypes.STRING(500),
     is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
     is_locked: { type: DataTypes.BOOLEAN, defaultValue: false },
@@ -27,6 +27,9 @@ module.exports = (sequelize, DataTypes) => {
     User.hasMany(models.LoginHistory, { foreignKey: 'user_id', as: 'loginHistory' });
     User.hasMany(models.Notification, { foreignKey: 'user_id', as: 'notifications' });
     User.belongsToMany(models.Hostel, { through: models.SupervisorHostel, foreignKey: 'supervisor_id', as: 'supervisedHostels' });
+    if (models.Booking) {
+      User.hasMany(models.Booking, { foreignKey: 'seeker_user_id', as: 'bookings' });
+    }
   };
 
   return User;

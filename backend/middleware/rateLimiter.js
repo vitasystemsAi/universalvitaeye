@@ -6,7 +6,10 @@ const config = require('../config');
 const apiLimiter = rateLimit({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.max,
-  skip: (req) => req.method === 'OPTIONS' || (config.nodeEnv === 'development' && !config.rateLimit.enforceInDev),
+  skip: (req) => req.method === 'OPTIONS'
+    || config.nodeEnv === 'test'
+    || String(req.originalUrl || '').startsWith('/api/payments/webhook')
+    || (config.nodeEnv === 'development' && !config.rateLimit.enforceInDev),
   message: { success: false, message: 'Too many requests, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -15,6 +18,7 @@ const apiLimiter = rateLimit({
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
+  skip: () => config.nodeEnv === 'test',
   message: { success: false, message: 'Too many login attempts, please try again later.' },
 });
 

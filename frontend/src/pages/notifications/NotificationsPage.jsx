@@ -15,6 +15,7 @@ import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { markAllNotificationsRead, markNotificationRead, setNotifications } from '../../redux/slices/uiSlice';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { atmosphereOutlinedBtnSx } from '../../styles/atmosphere';
+import { brand } from '../../styles/theme';
 
 const NotificationsPage = () => {
   const dispatch = useDispatch();
@@ -82,8 +83,8 @@ const NotificationsPage = () => {
         <LoadingSkeleton variant="table" rows={5} />
       ) : notifications.length === 0 ? (
         <Box sx={{ textAlign: 'center', py: 8 }}>
-          <NotificationsActiveIcon sx={{ fontSize: 64, color: alpha('#fff', 0.35), mb: 2 }} />
-          <Typography sx={{ color: alpha('#fff', 0.7) }}>No notifications yet</Typography>
+          <NotificationsActiveIcon sx={{ fontSize: 64, color: alpha(brand.navy, 0.28), mb: 2 }} />
+          <Typography color="text.secondary">No notifications yet</Typography>
         </Box>
       ) : (
         <List sx={{ bgcolor: 'background.paper', borderRadius: 3, overflow: 'hidden' }}>

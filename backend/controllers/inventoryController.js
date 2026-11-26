@@ -1,7 +1,6 @@
 const { InventoryItem, InventoryTransaction, Hostel } = require('../models');
 const createCrudController = require('../utils/crudController');
 const { success } = require('../utils/response');
-const { guardHostelRecord } = require('../helpers/hostelAccess');
 
 const base = createCrudController(InventoryItem, {
   includes: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
@@ -23,8 +22,7 @@ exports.remove = base.remove;
 exports.adjustStock = async (req, res, next) => {
   try {
     const item = await InventoryItem.findByPk(req.params.id);
-    const guard = await guardHostelRecord(req, item, 'Item');
-    if (!guard.ok) return require('../utils/response').error(res, guard.message, guard.status);
+    if (!item) return require('../utils/response').error(res, 'Item not found', 404);
 
     const { type, quantity, remarks } = req.body;
     const prevQty = item.quantity;

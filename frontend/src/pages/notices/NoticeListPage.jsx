@@ -11,8 +11,6 @@ import DataTable from '../../components/common/DataTable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
-import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 
 const NoticeListPage = () => {
@@ -20,7 +18,7 @@ const NoticeListPage = () => {
   const { isOwner, isSupervisor } = useAuth();
   const canManage = isOwner || isSupervisor;
   const [rows, setRows] = useState([]);
-  const { hostels, hostelId, setHostelId } = useActiveHostel();
+  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -37,18 +35,18 @@ const NoticeListPage = () => {
     },
   });
 
-  const fetchNotices = useCallback(async () => {
-    if (canManage && !hostelId) {
-      setRows([]);
-      setTotalCount(0);
-      setLoading(false);
-      return;
+  useEffect(() => {
+    if (canManage) {
+      api.get('/hostels', { params: { limit: 100 } })
+        .then(({ data }) => setHostels(extractPaginated(data).data))
+        .catch(() => {});
     }
+  }, [canManage]);
+
+  const fetchNotices = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/notices', {
-        params: { page: page + 1, limit: rowsPerPage, hostelId: canManage ? hostelId : undefined },
-      });
+      const { data } = await api.get('/notices', { params: { page: page + 1, limit: rowsPerPage } });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
       setTotalCount(pagination.total);
@@ -57,7 +55,7 @@ const NoticeListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, enqueueSnackbar, canManage, hostelId]);
+  }, [page, rowsPerPage, enqueueSnackbar]);
 
   useEffect(() => { fetchNotices(); }, [fetchNotices]);
 
@@ -98,7 +96,7 @@ const NoticeListPage = () => {
   const columns = [
     { field: 'title', headerName: 'Title' },
     { field: 'type', headerName: 'Type', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
-    { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
+    { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || 'All Hostels' },
     { field: 'created_at', headerName: 'Published', renderCell: ({ value }) => dayjs(value).format('DD MMM YYYY') },
     {
       field: 'expires_at',
@@ -112,23 +110,10 @@ const NoticeListPage = () => {
     <Box>
       <PageHeader
         title="Notices"
-        subtitle="Announcements and important updates"
+        subtitle="What residents should read."
         actionLabel={canManage ? 'Publish Notice' : undefined}
-        onAction={canManage ? () => { reset({ hostel_id: hostelId, title: '', content: '', type: 'general', is_pinned: false, expires_at: '' }); setDialogOpen(true); } : undefined}
+        onAction={canManage ? () => { reset(); setDialogOpen(true); } : undefined}
       />
-
-      {canManage && (
-        <Box sx={{ mb: 2 }}>
-          <TextField
-            select size="small" label="Hostel" value={hostelId}
-            onChange={(e) => { setHostelId(e.target.value); setPage(0); }}
-            sx={{ minWidth: 180, ...atmosphereFilterSx }}
-            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-          >
-            {hostels.map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
-          </TextField>
-        </Box>
-      )}
 
       <DataTable
         columns={columns}
@@ -150,7 +135,8 @@ const NoticeListPage = () => {
             <Grid container spacing={2}>
               <Grid item xs={12}>
                 <Controller name="hostel_id" control={control} render={({ field }) => (
-                  <TextField select fullWidth label="Hostel" {...field}>
+                  <TextField select fullWidth label="Hostel (optional)" {...field}>
+                    <MenuItem value="">All Hostels</MenuItem>
                     {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
                   </TextField>
                 )} />

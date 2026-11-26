@@ -1,4 +1,5 @@
--- Run once as MySQL root to create the Nivas database and app user
+-- Run once as MySQL root to create the Vita Stay master database and app user.
+-- Physical name remains nivas_hostel until a dedicated rename window.
 -- Windows: & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p < database\setup-local.sql
 
 CREATE DATABASE IF NOT EXISTS nivas_hostel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

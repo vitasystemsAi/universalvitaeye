@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Grid, TextField, MenuItem, Typography, Button, alpha, Card, CardContent,
+  Box, TextField, MenuItem, Typography, Button, Card,
 } from '@mui/material';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
@@ -10,12 +10,18 @@ import { useSnackbar } from 'notistack';
 import dayjs from 'dayjs';
 import PageHeader from '../../components/common/PageHeader';
 import StatCard from '../../components/common/StatCard';
+import PeriodToolbar from '../../components/common/PeriodToolbar';
 import DataTable from '../../components/common/DataTable';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import api, { extractData, getErrorMessage } from '../../services/api';
-import { useActiveHostel } from '../../hooks/useActiveHostel';
+import LineChart from '../../components/charts/LineChart';
+import FitChartBox from '../../components/charts/FitChartBox';
+import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, formatCurrency } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import usePeriod from '../../hooks/usePeriod';
+import ChartEmptyState from '../../components/charts/ChartEmptyState';
+import { brand } from '../../styles/theme';
+import { fillMonthSeries, formatChartMonth } from '../../utils/periodRange';
 
 const filterSx = {
   width: '100%',
@@ -36,24 +42,28 @@ const RevenuePage = () => {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [rows, setRows] = useState([]);
+  const [monthly, setMonthly] = useState([]);
   const [summary, setSummary] = useState({
     totalIncome: 0,
     totalExpenditure: 0,
     netRevenue: 0,
   });
-  const { hostels, hostelId, setHostelId } = useActiveHostel();
-  const [startDate, setStartDate] = useState(dayjs().startOf('month').format('YYYY-MM-DD'));
-  const [endDate, setEndDate] = useState(dayjs().format('YYYY-MM-DD'));
+  const [hostels, setHostels] = useState([]);
+  const [hostelId, setHostelId] = useState('');
+  const { period, setPeriod, bounds, monthKeys } = usePeriod();
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
+  const startDate = bounds.start;
+  const endDate = bounds.end;
+
+  useEffect(() => {
+    api.get('/hostels', { params: { limit: 100 } })
+      .then(({ data }) => setHostels(extractPaginated(data).data))
+      .catch(() => {});
+  }, []);
 
   const fetchRevenue = useCallback(async () => {
-    if (!hostelId) {
-      setRows([]);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
       const { data } = await api.get('/revenue', {
@@ -67,6 +77,7 @@ const RevenuePage = () => {
       });
       const payload = extractData(data) || {};
       setRows(payload.items || []);
+      setMonthly(payload.monthly || []);
       setSummary(payload.summary || {
         totalIncome: 0,
         totalExpenditure: 0,
@@ -79,6 +90,16 @@ const RevenuePage = () => {
       setLoading(false);
     }
   }, [page, rowsPerPage, hostelId, startDate, endDate, enqueueSnackbar]);
+
+  useEffect(() => { setPage(0); }, [period, hostelId]);
+
+  const monthSeries = useMemo(
+    () => fillMonthSeries(
+      (monthly || []).map((row) => ({ month_year: row.month || row.month_year, total: row.total })),
+      monthKeys
+    ),
+    [monthly, monthKeys]
+  );
 
   useEffect(() => { fetchRevenue(); }, [fetchRevenue]);
 
@@ -108,7 +129,7 @@ const RevenuePage = () => {
         ['Revenue Export'],
         ['From', startDate || ''],
         ['To', endDate || ''],
-        ['Hostel', hostels.find((h) => String(h.id) === String(hostelId))?.name || hostelId],
+        ['Hostel', hostelId ? (hostels.find((h) => String(h.id) === String(hostelId))?.name || hostelId) : 'All Hostels'],
         ['Total Income', s.totalIncome ?? 0],
         ['Total Expenditure', s.totalExpenditure ?? 0],
         ['Net Revenue', s.netRevenue ?? 0],
@@ -191,96 +212,92 @@ const RevenuePage = () => {
     <Box>
       <PageHeader
         title="Revenue"
-        subtitle="Track income, expenditure, and net revenue across your hostels"
+        subtitle="Collected, spent, and what is left."
       />
 
-      <Box sx={{ display: 'flex', gap: 2, mb: 2.5, flexWrap: 'wrap', maxWidth: 280 }}>
+      <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField
           select
           size="small"
           label="Hostel"
           value={hostelId}
           onChange={(e) => { setHostelId(e.target.value); setPage(0); }}
-          sx={filterSx}
+          sx={{ ...filterSx, maxWidth: 280 }}
           SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
         >
+          <MenuItem value="">All Hostels</MenuItem>
           {hostels.map((h) => (
-            <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>
+            <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>
           ))}
         </TextField>
+        <PeriodToolbar value={period} onChange={setPeriod} />
       </Box>
 
-      <Grid container spacing={1.5} sx={{ mb: 3 }} alignItems="stretch">
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard
-            size="small"
-            title="Total Income"
-            value={formatCurrency(summary.totalIncome ?? summary.totalRevenue)}
-            icon={TrendingUpIcon}
-            color="success"
-            subtitle="Rent collected"
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard
-            size="small"
-            title="Total Expenditure"
-            value={formatCurrency(summary.totalExpenditure)}
-            icon={TrendingDownIcon}
-            color="error"
-            subtitle="Expenses on date"
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <StatCard
-            size="small"
-            title="Net Revenue"
-            value={formatCurrency(summary.netRevenue)}
-            icon={AccountBalanceWalletIcon}
-            color={netPositive ? 'primary' : 'warning'}
-            subtitle="Income − Expenditure"
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card sx={{ height: '100%' }}>
-            <CardContent
-              sx={{
-                p: 1.75,
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                gap: 1,
-                '&:last-child': { pb: 1.75 },
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' },
+          gap: 1.5,
+          mb: 1.5,
+        }}
+      >
+        <StatCard
+          size="small"
+          title="Total Income"
+          value={formatCurrency(summary.totalIncome ?? summary.totalRevenue)}
+          icon={TrendingUpIcon}
+          color="success"
+          subtitle="Rent collected"
+        />
+        <StatCard
+          size="small"
+          title="Total Expenditure"
+          value={formatCurrency(summary.totalExpenditure)}
+          icon={TrendingDownIcon}
+          color="error"
+          subtitle={summary.bookingRefunds > 0
+            ? `Includes ${formatCurrency(summary.bookingRefunds)} booking refunds`
+            : 'Expenses on date'}
+        />
+        <StatCard
+          size="small"
+          title="Net Revenue"
+          value={formatCurrency(summary.netRevenue)}
+          icon={AccountBalanceWalletIcon}
+          color={netPositive ? 'primary' : 'warning'}
+          subtitle="Income − expenses − booking refunds"
+        />
+      </Box>
+
+      <Card sx={{ mb: 2, p: 2 }}>
+        <Typography fontWeight={800} sx={{ fontSize: '1.05rem', mb: 1, letterSpacing: '-0.02em' }}>
+          Revenue by month
+        </Typography>
+        {monthSeries.some((row) => row.total) ? (
+          <FitChartBox min={180} max={260} vh={24}>
+            <LineChart
+              labels={monthSeries.map((row) => formatChartMonth(row.month_year, monthKeys))}
+              selectedIndex={period.kind === 'month' ? monthKeys.indexOf(period.month) : -1}
+              onLabelClick={(_, index) => {
+                const month = monthKeys[index];
+                if (month) setPeriod({ kind: 'month', month });
               }}
-            >
-              <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.75rem' }}>
-                Date Range
-              </Typography>
-              <TextField
-                size="small"
-                type="date"
-                label="From"
-                value={startDate}
-                onChange={(e) => { setStartDate(e.target.value); setPage(0); }}
-                InputLabelProps={{ shrink: true }}
-                fullWidth
-                sx={{ '& .MuiOutlinedInput-root': { height: 36 } }}
-              />
-              <TextField
-                size="small"
-                type="date"
-                label="To"
-                value={endDate}
-                onChange={(e) => { setEndDate(e.target.value); setPage(0); }}
-                InputLabelProps={{ shrink: true }}
-                fullWidth
-                sx={{ '& .MuiOutlinedInput-root': { height: 36 } }}
-              />
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
+              datasets={[{
+                label: 'Income',
+                data: monthSeries.map((row) => row.total),
+                borderColor: brand.teal,
+              }]}
+            />
+          </FitChartBox>
+        ) : (
+          <ChartEmptyState
+            title="No collections in this period"
+            hint="Pick another month or range, or collect rent to see the trend."
+            actionTo="/rent/collect"
+            actionLabel="Collect rent"
+          />
+        )}
+      </Card>
 
       <Box
         sx={{
@@ -293,10 +310,10 @@ const RevenuePage = () => {
         }}
       >
         <Box>
-          <Typography variant="h6" fontWeight={700} sx={{ color: '#fff' }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: brand.navy }}>
             Tenants Log
           </Typography>
-          <Typography variant="body2" sx={{ color: alpha('#fff', 0.7) }}>
+          <Typography variant="body2" color="text.secondary">
             Payment date, payment method, and amount paid by each tenant
           </Typography>
         </Box>

@@ -5,19 +5,32 @@ import {
   Title, Tooltip, Legend,
 } from 'chart.js';
 import { useTheme, Box } from '@mui/material';
+import { chartTooltipBox, formatAxisRupee } from './chartFormat';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
-const BarChart = ({ labels, datasets, title, height = 300, horizontal = false }) => {
+const BarChart = ({
+  labels,
+  datasets,
+  title,
+  height = '100%',
+  horizontal = false,
+  onLabelClick,
+  currency = true,
+  legend = false,
+}) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
+  const clickable = typeof onLabelClick === 'function';
 
   const data = useMemo(() => ({
     labels,
     datasets: datasets.map((ds) => ({
-      ...ds,
       borderRadius: 8,
       borderSkipped: false,
+      barPercentage: 0.64,
+      categoryPercentage: 0.7,
+      ...ds,
     })),
   }), [labels, datasets]);
 
@@ -25,37 +38,68 @@ const BarChart = ({ labels, datasets, title, height = 300, horizontal = false })
     indexAxis: horizontal ? 'y' : 'x',
     responsive: true,
     maintainAspectRatio: false,
+    resizeDelay: 0,
+    animation: false,
+    layout: { padding: { top: 8, right: 8, left: 4, bottom: 0 } },
+    onClick: (event, _elements, chart) => {
+      if (!clickable || !chart) return;
+      const points = chart.getElementsAtEventForMode(event, 'nearest', { intersect: true }, true);
+      if (!points.length) return;
+      const index = points[0].index;
+      if (labels[index]) onLabelClick(labels[index], index);
+    },
     plugins: {
       legend: {
+        display: legend,
         position: 'top',
-        labels: { color: theme.palette.text.primary, usePointStyle: true, padding: 16 },
+        align: 'end',
+        labels: {
+          color: theme.palette.text.secondary,
+          usePointStyle: true,
+          padding: 12,
+          boxWidth: 8,
+          font: { size: 11, weight: 600 },
+        },
       },
       title: title ? { display: true, text: title, color: theme.palette.text.primary } : { display: false },
-      tooltip: {
-        backgroundColor: isDark ? 'rgba(28,28,30,0.9)' : 'rgba(255,255,255,0.95)',
-        titleColor: theme.palette.text.primary,
-        bodyColor: theme.palette.text.secondary,
-        borderColor: theme.palette.divider,
-        borderWidth: 1,
-        padding: 12,
-        cornerRadius: 8,
-      },
+      tooltip: chartTooltipBox(theme, isDark),
     },
     scales: {
       x: {
-        grid: { display: !horizontal, color: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
-        ticks: { color: theme.palette.text.secondary },
+        border: { display: false },
+        grid: {
+          display: horizontal,
+          color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,45,98,0.06)',
+          drawBorder: false,
+        },
+        ticks: {
+          color: theme.palette.text.secondary,
+          maxRotation: 0,
+          autoSkip: true,
+          font: { size: 11, weight: 500 },
+          callback: horizontal && currency ? formatAxisRupee : undefined,
+        },
       },
       y: {
-        grid: { display: horizontal, color: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
-        ticks: { color: theme.palette.text.secondary },
+        border: { display: false },
+        grid: {
+          display: !horizontal,
+          color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,45,98,0.06)',
+          drawBorder: false,
+        },
+        ticks: {
+          color: theme.palette.text.secondary,
+          font: { size: 11 },
+          callback: !horizontal && currency ? formatAxisRupee : undefined,
+        },
         beginAtZero: true,
+        grace: '8%',
       },
     },
-  }), [theme, isDark, title, horizontal]);
+  }), [theme, isDark, title, horizontal, clickable, onLabelClick, labels, currency, legend]);
 
   return (
-    <Box sx={{ height, width: '100%' }}>
+    <Box sx={{ height, width: '100%', minWidth: 0 }}>
       <Bar data={data} options={options} />
     </Box>
   );

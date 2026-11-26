@@ -16,6 +16,14 @@ module.exports = (sequelize, DataTypes) => {
     notes: DataTypes.TEXT,
     created_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
     assigned_to: DataTypes.INTEGER.UNSIGNED,
+    vendor_id: DataTypes.INTEGER.UNSIGNED,
+    quoted_cost: DataTypes.DECIMAL(10, 2),
+    eta: DataTypes.DATEONLY,
+    approval_status: {
+      type: DataTypes.ENUM('none', 'pending', 'approved', 'rejected'),
+      allowNull: false,
+      defaultValue: 'none',
+    },
   }, { tableName: 'maintenance' });
 
   Maintenance.associate = (models) => {

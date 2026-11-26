@@ -135,7 +135,7 @@ const ResetPasswordPage = () => {
         variant="contained"
         size="large"
         disabled={loading}
-        sx={{ mt: 3, py: 1.5, borderRadius: 2 }}
+        sx={{ mt: 3 }}
       >
         {loading ? <CircularProgress size={24} color="inherit" /> : 'Reset Password'}
       </Button>

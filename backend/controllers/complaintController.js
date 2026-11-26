@@ -21,7 +21,7 @@ const base = createCrudController(Complaint, {
 });
 
 const { applyTenantScope, assertTenantOwnsRecord, getTenantProfile } = require('../helpers/tenantScope');
-const { enforceHostel, guardHostelRecord, assertHostelAccess } = require('../helpers/hostelAccess');
+const { applyStaffJobScope, assignmentIdsFor, isAssignedToStaff } = require('../helpers/staffScope');
 const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
 const { paginated, error, created } = require('../utils/response');
 
@@ -29,10 +29,7 @@ exports.getAll = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
-    if (req.user.role !== 'tenant') {
-      const scopedHostel = await enforceHostel(req, res, where);
-      if (!scopedHostel) return undefined;
-    }
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.status) where.status = req.query.status;
     if (req.query.priority) where.priority = req.query.priority;
     if (req.query.tenantId) where.tenant_id = req.query.tenantId;
@@ -41,6 +38,10 @@ exports.getAll = async (req, res, next) => {
     const scoped = await applyTenantScope(req, res, where);
     if (scoped.forbidden) return scoped.response;
     where = scoped.where;
+
+    const staffScoped = await applyStaffJobScope(req, res, where);
+    if (staffScoped.forbidden) return staffScoped.response;
+    where = staffScoped.where;
 
     const { count, rows } = await Complaint.findAndCountAll({
       where,
@@ -54,7 +55,8 @@ exports.getAll = async (req, res, next) => {
       limit,
       offset,
     });
-    return paginated(res, rows, { page, limit, total: count });
+    const sla = require('../services/complaintSla');
+    return paginated(res, rows.map((row) => sla.decorate(row)), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
@@ -70,11 +72,16 @@ exports.getById = async (req, res, next) => {
         { model: ComplaintTimeline, as: 'timeline' },
       ],
     });
-    const guard = await guardHostelRecord(req, record, 'Complaint');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!record) return error(res, 'Complaint not found', 404);
     const ownership = await assertTenantOwnsRecord(req, res, record.tenant_id);
     if (ownership.forbidden) return ownership.response;
-    return success(res, record);
+    if (req.user.role === 'staff') {
+      const { ids } = await assignmentIdsFor(req.user.id);
+      if (!isAssignedToStaff(record.assigned_to, ids)) {
+        return error(res, 'Forbidden', 403);
+      }
+    }
+    return success(res, require('../services/complaintSla').decorate(record));
   } catch (err) {
     next(err);
   }
@@ -94,9 +101,6 @@ exports.create = async (req, res, next) => {
       tenantId = tenant.id;
       hostelId = tenant.hostel_id;
       roomId = tenant.room_id;
-    } else {
-      const access = await assertHostelAccess(req.user, hostelId);
-      if (!access.ok) return error(res, access.message, access.status);
     }
 
     const data = {
@@ -105,6 +109,7 @@ exports.create = async (req, res, next) => {
       hostel_id: hostelId,
       room_id: roomId,
       images: req.files?.map((f) => `/uploads/complaints/${f.filename}`) || [],
+      due_by: require('../services/complaintSla').dueByFor(req.body.priority || 'medium'),
     };
     const complaint = await Complaint.create(data);
     await ComplaintTimeline.create({
@@ -113,7 +118,7 @@ exports.create = async (req, res, next) => {
       performed_by: req.user.id,
       notes: 'Complaint raised',
     });
-    return created(res, complaint);
+    return created(res, require('../services/complaintSla').decorate(complaint));
   } catch (err) {
     next(err);
   }
@@ -124,8 +129,7 @@ exports.update = base.update;
 exports.assign = async (req, res, next) => {
   try {
     const complaint = await Complaint.findByPk(req.params.id);
-    const guard = await guardHostelRecord(req, complaint, 'Complaint');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!complaint) return require('../utils/response').error(res, 'Complaint not found', 404);
     await complaint.update({ assigned_to: req.body.assigned_to, status: 'assigned' });
     await ComplaintTimeline.create({
       complaint_id: complaint.id,
@@ -133,6 +137,8 @@ exports.assign = async (req, res, next) => {
       performed_by: req.user.id,
       notes: `Assigned to staff #${req.body.assigned_to}`,
     });
+    const { notifyComplaintAssigned } = require('../services/notifyService');
+    await notifyComplaintAssigned(complaint);
     return success(res, complaint, 'Complaint assigned');
   } catch (err) {
     next(err);
@@ -142,8 +148,7 @@ exports.assign = async (req, res, next) => {
 exports.resolve = async (req, res, next) => {
   try {
     const complaint = await Complaint.findByPk(req.params.id);
-    const guard = await guardHostelRecord(req, complaint, 'Complaint');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!complaint) return require('../utils/response').error(res, 'Complaint not found', 404);
     await complaint.update({
       status: 'resolved',
       resolution: req.body.resolution,
@@ -156,6 +161,8 @@ exports.resolve = async (req, res, next) => {
       performed_by: req.user.id,
       notes: req.body.resolution,
     });
+    const { notifyComplaintResolved } = require('../services/notifyService');
+    await notifyComplaintResolved(complaint);
     return success(res, complaint, 'Complaint resolved');
   } catch (err) {
     next(err);
@@ -170,8 +177,7 @@ exports.updateStatus = async (req, res, next) => {
       return require('../utils/response').error(res, 'Invalid status', 400);
     }
     const complaint = await Complaint.findByPk(req.params.id);
-    const guard = await guardHostelRecord(req, complaint, 'Complaint');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!complaint) return require('../utils/response').error(res, 'Complaint not found', 404);
 
     const updates = { status };
     if (status === 'resolved') {
@@ -187,7 +193,13 @@ exports.updateStatus = async (req, res, next) => {
       performed_by: req.user.id,
       notes: notes || (status === 'resolved' ? 'Complaint completed' : `Status changed to ${status}`),
     });
-    return success(res, complaint, status === 'resolved' ? 'Complaint completed' : `Complaint ${status}`);
+    const sla = require('../services/complaintSla');
+    await sla.notifyTenant(complaint, `Status is now ${status.replace(/_/g, ' ')}.${notes ? ` ${notes}` : ''}`);
+    if (status === 'resolved') {
+      const { notifyComplaintResolved } = require('../services/notifyService');
+      await notifyComplaintResolved(complaint);
+    }
+    return success(res, sla.decorate(complaint), status === 'resolved' ? 'Complaint completed' : `Complaint ${status}`);
   } catch (err) {
     next(err);
   }

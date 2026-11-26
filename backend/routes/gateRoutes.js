@@ -1,0 +1,14 @@
+const express = require('express');
+const authenticate = require('../middleware/auth');
+const { authorize } = require('../middleware/rbac');
+const gate = require('../controllers/gateController');
+
+const router = express.Router();
+
+router.use(authenticate, authorize('super_admin', 'owner', 'supervisor', 'staff'));
+router.get('/', gate.overview);
+router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);
+router.post('/devices/:id/passes', authorize('super_admin', 'owner', 'supervisor'), gate.issue);
+router.delete('/passes/:id', authorize('super_admin', 'owner', 'supervisor'), gate.remove);
+
+module.exports = router;

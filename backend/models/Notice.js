@@ -10,6 +10,8 @@ module.exports = (sequelize, DataTypes) => {
     event_date: DataTypes.DATEONLY,
     expires_at: DataTypes.DATE,
     target_roles: DataTypes.JSON,
+    target_floor: DataTypes.INTEGER,
+    target_room_id: DataTypes.INTEGER.UNSIGNED,
     created_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
   }, { tableName: 'notices' });
 

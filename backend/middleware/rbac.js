@@ -23,10 +23,14 @@ const PERMISSIONS = {
   tenant: [
     'profile:read', 'profile:update', 'rent:read', 'rent:pay',
     'complaints:create', 'complaints:read', 'visitors:create', 'visitors:read',
-    'leave:create', 'documents:read', 'notices:read', 'notifications:read',
+    'documents:read', 'notices:read', 'notifications:read',
   ],
   staff: [
     'attendance:read', 'complaints:read', 'maintenance:read', 'notices:read',
+    'visitors:create', 'visitors:read', 'visitors:checkout',
+  ],
+  seeker: [
+    'profile:read', 'profile:update', 'notifications:read', 'bookings:*',
   ],
 };
 

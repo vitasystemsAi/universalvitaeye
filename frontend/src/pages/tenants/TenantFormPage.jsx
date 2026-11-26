@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useForm, Controller, useFieldArray } from 'react-hook-form';
 import {
   Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent,
@@ -23,12 +23,12 @@ import RoomBlueprintDialog from './RoomBlueprintDialog';
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const ID_TYPES = [
   {
-    value: 'aadhar', label: 'Aadhaar Card', pattern: /^[2-9]\d{11}$/, maxLength: 12, numeric: true,
-    example: '234567890123', hint: '12 digits, cannot start with 0 or 1',
+    value: 'aadhar', label: 'Aadhaar Card', pattern: /^\d{12}$/, maxLength: 12, numeric: true,
+    example: '123456789012', hint: '12 digits',
   },
   {
-    value: 'pan', label: 'PAN Card', pattern: /^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$/, maxLength: 10,
-    example: 'ABCPD1234F', hint: '10 characters, 4th letter must be P for an individual',
+    value: 'pan', label: 'PAN Card', pattern: /^[A-Z]{5}[0-9]{4}[A-Z]$/, maxLength: 10,
+    example: 'ABCDE1234F', hint: '5 letters + 4 digits + 1 letter',
   },
   {
     value: 'passport', label: 'Passport', pattern: /^[A-Z][0-9]{7}$/, maxLength: 8,
@@ -67,86 +67,8 @@ const PAYMENT_METHODS = [
   { value: 'online', label: 'Online' },
 ];
 
-const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_MESSAGE = 'Enter 10 digits starting with 6, 7, 8 or 9';
-
-const localIso = (date) => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const shiftYears = (years) => {
-  const date = new Date();
-  date.setFullYear(date.getFullYear() + years);
-  return localIso(date);
-};
-
-const ageInYears = (iso) => {
-  if (!iso) return null;
-  const dob = new Date(`${iso}T00:00:00`);
-  if (Number.isNaN(dob.getTime())) return null;
-  const today = new Date();
-  let age = today.getFullYear() - dob.getFullYear();
-  const month = today.getMonth() - dob.getMonth();
-  if (month < 0 || (month === 0 && today.getDate() < dob.getDate())) age -= 1;
-  return age;
-};
-
-const tidy = (value) => String(value || '').trim().replace(/\s+/g, ' ');
-
-const keepAllowed = (value, pattern, max) => String(value || '')
-  .replace(pattern, '')
-  .replace(/^\s+/, '')
-  .replace(/ {2,}/g, ' ')
-  .slice(0, max);
-
-const isPersonName = (value) => {
-  const v = tidy(value);
-  return v.length >= 2
-    && v.length <= 80
-    && /^[A-Za-z][A-Za-z .'-]*$/.test(v)
-    && (v.match(/[A-Za-z]/g) || []).length >= 2;
-};
-
-const isNationality = (value) => {
-  const v = tidy(value);
-  return v.length >= 2 && v.length <= 40 && /^[A-Za-z]+(?: [A-Za-z]+)*$/.test(v);
-};
-
-const isRelation = (value) => {
-  const v = tidy(value);
-  return v.length >= 2 && v.length <= 40 && /^[A-Za-z]+(?:[ /-][A-Za-z]+)*$/.test(v);
-};
-
-const isOccupation = (value) => {
-  const v = tidy(value);
-  return v.length >= 2 && v.length <= 60 && /^[A-Za-z]+(?:[ .'&-][A-Za-z]+)*$/.test(v);
-};
-
-const isInstitution = (value) => {
-  const v = tidy(value);
-  return v.length >= 2 && v.length <= 120 && /[A-Za-z]/.test(v) && /^[A-Za-z0-9][A-Za-z0-9 .,'&()-]*$/.test(v);
-};
-
-const addressRules = (required) => ({
-  required: required ? 'Required' : false,
-  validate: (value) => {
-    const text = tidy(value);
-    if (!text) return true;
-    if (text.length < 10) return 'Enter the full address (at least 10 characters)';
-    if (text.length > 500) return 'Address is too long';
-    if (!/[A-Za-z]/.test(text)) return 'Address must include letters, not only numbers';
-    return true;
-  },
-});
-
-const TEXT_FIELDS = new Set([
-  'full_name', 'nationality', 'permanent_address', 'current_address',
-  'emergency_contact_name', 'emergency_contact_relation', 'emergency_contact_address',
-  'guardian_name', 'guardian_occupation', 'guardian_address', 'college', 'email', 'guardian_email',
-]);
 
 const needsExpiry = (type) => type === 'passport' || type === 'driving_license';
 const needsBackImage = (type) => type !== 'pan';
@@ -164,12 +86,20 @@ const Section = ({ title, subtitle, children }) => (
   </Box>
 );
 
-const FileField = ({ label, file, onChange, accept = 'image/*,.pdf', required, error }) => (
+const FileField = ({ label, file, onChange, accept = 'image/*,.pdf', required, error, camera = false }) => (
   <Box>
-    <Button variant="outlined" component="label" fullWidth sx={{ justifyContent: 'flex-start', py: 1.5 }}>
-      {file ? file.name : label}
-      <input hidden type="file" accept={accept} onChange={(e) => onChange(e.target.files?.[0] || null)} />
-    </Button>
+    <Box sx={{ display: 'flex', gap: 1 }}>
+      <Button variant="outlined" component="label" fullWidth sx={{ justifyContent: 'flex-start', py: 1.5 }}>
+        {file ? file.name : label}
+        <input hidden type="file" accept={accept} onChange={(e) => onChange(e.target.files?.[0] || null)} />
+      </Button>
+      {camera && (
+        <Button variant="outlined" component="label" sx={{ minWidth: 56, px: 1 }} aria-label="Use camera">
+          <PhotoCameraIcon />
+          <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => onChange(e.target.files?.[0] || null)} />
+        </Button>
+      )}
+    </Box>
     {(error || required) && (
       <FormHelperText error={Boolean(error)}>
         {error || (required && !file ? 'Required' : ' ')}
@@ -188,11 +118,6 @@ const defaultIdentity = () => ({
 
 const TenantFormPage = () => {
   const { id } = useParams();
-  const [searchParams] = useSearchParams();
-  const tenantScope = {
-    hostelId: searchParams.get('hostelId') || undefined,
-    source: searchParams.get('source') || undefined,
-  };
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
@@ -202,7 +127,6 @@ const TenantFormPage = () => {
   const [rooms, setRooms] = useState([]);
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState('');
-  const [rejectedInput, setRejectedInput] = useState({});
   const [existingDocs, setExistingDocs] = useState([]);
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [selectedBed, setSelectedBed] = useState(null);
@@ -213,8 +137,6 @@ const TenantFormPage = () => {
   const {
     register, handleSubmit, control, reset, watch, setValue, getValues, clearErrors, trigger, formState: { errors },
   } = useForm({
-    mode: 'onBlur',
-    reValidateMode: 'onChange',
     defaultValues: {
       full_name: '',
       email: '',
@@ -278,12 +200,13 @@ const TenantFormPage = () => {
   const overpaid = paidTotal - billTotal > 0.009;
 
   const selectedHostel = hostels.find((h) => String(h.id) === String(hostelId));
+  const canInvitePortal = Boolean(selectedHostel?.entitlements?.tenant_portal);
   const roomTypeOptions = useMemo(() => ROOM_TYPES
     .map((type) => {
       const typeRooms = rooms.filter((r) => r.room_type === type.value);
       return { ...type, rooms: typeRooms.length, beds: typeRooms.reduce((s, r) => s + vacantBeds(r), 0) };
     })
-    .filter((type) => type.beds > 0), [rooms]);
+    .filter((type) => type.rooms > 0), [rooms]);
   const roomsOfType = useMemo(() => rooms.filter((r) => r.room_type === roomType), [rooms, roomType]);
 
   useEffect(() => {
@@ -302,18 +225,13 @@ const TenantFormPage = () => {
   useEffect(() => { loadRooms(hostelId); }, [hostelId]);
 
   useEffect(() => {
-    if (!selectedBed || !rooms.length) return;
-    const room = rooms.find((item) => String(item.id) === String(selectedBed.room.id));
-    const bed = room?.beds?.find((item) => String(item.id) === String(selectedBed.bed.id));
-    if (bed?.status === 'vacant') return;
-    setSelectedBed(null);
-    setValue('room_id', '');
-    setValue('bed_id', '');
-    enqueueSnackbar(
-      `Bed ${selectedBed.bed.bed_number} is already taken. Choose one of the free beds.`,
-      { variant: 'warning' },
-    );
-  }, [rooms, selectedBed, setValue, enqueueSnackbar]);
+    if (canInvitePortal || !createLogin) return undefined;
+    setValue('create_login', false);
+    setValue('password', '');
+    setValue('confirm_password', '');
+    clearErrors(['email', 'password', 'confirm_password']);
+    return undefined;
+  }, [canInvitePortal, createLogin, setValue, clearErrors]);
 
   const clearBedSelection = () => {
     setSelectedBed(null);
@@ -330,77 +248,47 @@ const TenantFormPage = () => {
     setBlueprintOpen(false);
   };
 
-  const mobileField = (name, required = false, distinctFrom = []) => {
+  const mobileField = (name, required = false) => {
+    const value = watch(name);
+    const invalid = Boolean(value) && !MOBILE_REGEX.test(value);
+    const field = register(name, {
+      required: required ? 'Required' : false,
+      validate: (v) => !v || MOBILE_REGEX.test(v) || MOBILE_MESSAGE,
+    });
+    return {
+      ...field,
+      onChange: (e) => {
+        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
+        return field.onChange(e);
+      },
+      required,
+      error: !!errors[name] || invalid,
+      helperText: errors[name]?.message || (invalid ? MOBILE_MESSAGE : (required ? '10-digit mobile number' : ' ')),
+      inputProps: { maxLength: 10, inputMode: 'numeric' },
+    };
+  };
+
+  const personField = (name, { required, max, label }) => {
     const field = register(name, {
       required: required ? 'Required' : false,
       validate: (v) => {
-        if (!v) return true;
-        if (!MOBILE_REGEX.test(v)) return MOBILE_MESSAGE;
-        for (const other of distinctFrom) {
-          if (getValues(other.name) && getValues(other.name) === v) return other.message;
-        }
+        const value = String(v || '').trim();
+        if (!value) return true;
+        if (!/^[A-Za-z][A-Za-z .'-]*$/.test(value)) return `${label} uses letters, not numbers`;
+        if (value.length < 2) return `${label} is too short`;
         return true;
       },
     });
     return {
       ...field,
       onChange: (e) => {
-        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
-        const result = field.onChange(e);
-        if (name === 'phone') {
-          ['alternate_phone', 'emergency_contact_phone', 'guardian_phone']
-            .filter((fieldName) => getValues(fieldName))
-            .forEach((fieldName) => trigger(fieldName));
-        }
-        if (name === 'emergency_contact_phone' && getValues('emergency_contact_alternate')) {
-          trigger('emergency_contact_alternate');
-        }
-        return result;
+        e.target.value = e.target.value.replace(/[^A-Za-z .'-]/g, '').replace(/\s{2,}/g, ' ').slice(0, max);
+        return field.onChange(e);
       },
       required,
       error: !!errors[name],
-      helperText: errors[name]?.message || (required ? '10-digit mobile number' : ' '),
-      inputProps: { maxLength: 10, inputMode: 'numeric' },
-    };
-  };
-
-  const maskedField = (name, {
-    required = false, sanitize, isValid, message, digitMessage, helper = ' ', maxLength,
-  }) => {
-    const field = register(name, {
-      required: required ? 'Required' : false,
-      validate: (v) => {
-        const value = tidy(v);
-        if (!value) return true;
-        return isValid(value) || message;
-      },
-    });
-    return {
-      ...field,
-      required,
-      onChange: (e) => {
-        const raw = e.target.value;
-        e.target.value = sanitize(raw);
-        const result = field.onChange(e);
-        if (digitMessage && /\d/.test(raw)) {
-          setRejectedInput((prev) => ({ ...prev, [name]: digitMessage }));
-        } else if (!/\d/.test(raw)) {
-          setRejectedInput((prev) => ({ ...prev, [name]: '' }));
-        }
-        return result;
-      },
-      onBlur: (e) => {
-        const trimmed = tidy(e.target.value);
-        if (e.target.value !== trimmed) {
-          e.target.value = trimmed;
-          field.onChange(e);
-        }
-        field.onBlur(e);
-        setRejectedInput((prev) => ({ ...prev, [name]: '' }));
-      },
-      error: !!errors[name] || Boolean(rejectedInput[name]),
-      helperText: errors[name]?.message || rejectedInput[name] || helper,
-      inputProps: { maxLength },
+      helperText: errors[name]?.message,
+      inputProps: { maxLength: max },
     };
   };
 
@@ -412,7 +300,7 @@ const TenantFormPage = () => {
     if (!isEdit) return;
     const fetchTenant = async () => {
       try {
-        const { data } = await api.get(`/tenants/${id}`, { params: tenantScope });
+        const { data } = await api.get(`/tenants/${id}`);
         const tenant = extractData(data);
         const docs = tenant.documents || [];
         setExistingDocs(docs);
@@ -479,24 +367,20 @@ const TenantFormPage = () => {
   }, [id, isEdit, reset, navigate, enqueueSnackbar]);
 
   const onPhotoChange = (file) => {
-    if (file && file.type && !file.type.startsWith('image/')) {
-      enqueueSnackbar('Profile photo must be an image', { variant: 'error' });
-      return;
-    }
     setPhotoFile(file);
     if (file) setPhotoPreview(URL.createObjectURL(file));
   };
 
   const setIdentityFile = (index, side, file) => {
-    if (file && file.type && !/^(image\/|application\/pdf$)/.test(file.type)) {
-      enqueueSnackbar('Upload an image or PDF', { variant: 'error' });
-      return;
-    }
     const current = identities[index] || defaultIdentity();
     update(index, { ...current, [side]: file });
   };
 
   const onSubmit = async (formData) => {
+    if (!isEdit && !photoFile) {
+      enqueueSnackbar('Profile photo is required', { variant: 'error' });
+      return;
+    }
     if (!formData.identities?.length || !formData.identities[0]?.id_number) {
       enqueueSnackbar('At least one identity proof is required', { variant: 'error' });
       return;
@@ -513,29 +397,13 @@ const TenantFormPage = () => {
         return;
       }
       if (!formData.bed_id) {
-        enqueueSnackbar('Select a room type and pick a free bed', { variant: 'error' });
-        return;
-      }
-      const latest = await api.get('/rooms', { params: { hostelId: formData.hostel_id, limit: 100 } });
-      const latestRooms = extractPaginated(latest.data).data || [];
-      setRooms(latestRooms);
-      const stillFree = latestRooms.some((room) => (room.beds || []).some(
-        (bed) => String(bed.id) === String(formData.bed_id) && bed.status === 'vacant',
-      ));
-      if (!stillFree) {
-        clearBedSelection();
-        enqueueSnackbar('That bed was just taken. Pick another free bed.', { variant: 'warning' });
+        enqueueSnackbar('Select a room type and pick a bed from available rooms', { variant: 'error' });
         return;
       }
       if (overpaid) {
         enqueueSnackbar('Total paid amount cannot exceed rent + deposit', { variant: 'error' });
         return;
       }
-    }
-    const idNumbers = formData.identities.map((row) => String(row.id_number || '').trim()).filter(Boolean);
-    if (new Set(idNumbers).size !== idNumbers.length) {
-      enqueueSnackbar('Each identity must have a different ID number', { variant: 'error' });
-      return;
     }
     if (formData.is_student && !formData.guardian_name) {
       enqueueSnackbar('Parent/Guardian details are mandatory for students', { variant: 'error' });
@@ -559,11 +427,6 @@ const TenantFormPage = () => {
 
       Object.entries(rest).forEach(([key, value]) => {
         if (value === undefined || value === null) return;
-        if (typeof value === 'string' && TEXT_FIELDS.has(key)) {
-          const cleaned = tidy(value);
-          payload.append(key, key === 'email' || key === 'guardian_email' ? cleaned.toLowerCase() : cleaned);
-          return;
-        }
         payload.append(key, value);
       });
       payload.append('same_as_permanent', same_as_permanent ? 'true' : 'false');
@@ -646,8 +509,12 @@ const TenantFormPage = () => {
                       <PhotoCameraIcon />
                     </Avatar>
                     <Button variant="outlined" size="small" component="label">
-                      Profile Photo
+                      Profile Photo {!isEdit && '*'}
                       <input hidden type="file" accept="image/*" onChange={(e) => onPhotoChange(e.target.files?.[0] || null)} />
+                    </Button>
+                    <Button variant="outlined" size="small" component="label" startIcon={<PhotoCameraIcon />}>
+                      Use camera
+                      <input hidden type="file" accept="image/*" capture="environment" onChange={(e) => onPhotoChange(e.target.files?.[0] || null)} />
                     </Button>
                   </Stack>
                 </Grid>
@@ -656,16 +523,11 @@ const TenantFormPage = () => {
                     <Grid item xs={12}>
                       <TextField
                         fullWidth
+                        required
                         label="Full Name (as per ID)"
-                        {...maskedField('full_name', {
-                          required: true,
-                          sanitize: (value) => keepAllowed(value, /[^A-Za-z .'-]/g, 80),
-                          isValid: isPersonName,
-                          message: 'Enter the name in letters, as printed on the ID',
-                          digitMessage: 'Numbers are not allowed in a name',
-                          helper: 'Letters only, as printed on the ID. Numbers are not allowed',
-                          maxLength: 80,
-                        })}
+                        {...register('full_name', { required: 'Required' })}
+                        error={!!errors.full_name}
+                        helperText={errors.full_name?.message}
                       />
                     </Grid>
                     <Grid item xs={12} md={4}>
@@ -675,19 +537,13 @@ const TenantFormPage = () => {
                         label="Date of Birth"
                         type="date"
                         InputLabelProps={{ shrink: true }}
-                        inputProps={{ min: shiftYears(-100), max: shiftYears(-16) }}
+                        inputProps={{ max: new Date().toISOString().split('T')[0] }}
                         {...register('date_of_birth', {
                           required: 'Required',
-                          validate: (v) => {
-                            if (!v) return true;
-                            const age = ageInYears(v);
-                            if (age === null || age < 0) return 'Date of birth must be in the past';
-                            if (age < 16 || age > 100) return 'Tenant must be between 16 and 100 years old';
-                            return true;
-                          },
+                          validate: (v) => !v || new Date(v) < new Date() || 'Date of birth must be in the past',
                         })}
                         error={!!errors.date_of_birth}
-                        helperText={errors.date_of_birth?.message || 'Must be 16 to 100 years old'}
+                        helperText={errors.date_of_birth?.message}
                       />
                     </Grid>
                     <Grid item xs={12} md={4}>
@@ -720,16 +576,11 @@ const TenantFormPage = () => {
                     <Grid item xs={12} md={6}>
                       <TextField
                         fullWidth
+                        required
                         label="Nationality"
-                        {...maskedField('nationality', {
-                          required: true,
-                          sanitize: (value) => keepAllowed(value, /[^A-Za-z ]/g, 40),
-                          isValid: isNationality,
-                          message: 'Enter a valid nationality using letters only',
-                          digitMessage: 'Numbers are not allowed in nationality',
-                          helper: 'Letters only, for example Indian',
-                          maxLength: 40,
-                        })}
+                        {...register('nationality', { required: 'Required' })}
+                        error={!!errors.nationality}
+                        helperText={errors.nationality?.message}
                       />
                     </Grid>
                     <Grid item xs={12} md={6}>
@@ -759,13 +610,7 @@ const TenantFormPage = () => {
                   <TextField fullWidth label="Mobile Number" {...mobileField('phone', true)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="Alternate Mobile Number"
-                    {...mobileField('alternate_phone', false, [
-                      { name: 'phone', message: 'Must be different from the primary mobile number' },
-                    ])}
-                  />
+                  <TextField fullWidth label="Alternate Mobile Number" {...mobileField('alternate_phone')} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
@@ -789,10 +634,9 @@ const TenantFormPage = () => {
                     multiline
                     rows={2}
                     label="Permanent Address"
-                    inputProps={{ maxLength: 500 }}
-                    {...register('permanent_address', addressRules(true))}
+                    {...register('permanent_address', { required: 'Required' })}
                     error={!!errors.permanent_address}
-                    helperText={errors.permanent_address?.message || 'House number, street, city and PIN'}
+                    helperText={errors.permanent_address?.message}
                   />
                 </Grid>
                 <Grid item xs={12}>
@@ -815,10 +659,9 @@ const TenantFormPage = () => {
                       multiline
                       rows={2}
                       label="Current Address"
-                      inputProps={{ maxLength: 500 }}
-                      {...register('current_address', addressRules(!sameAsPermanent))}
+                      {...register('current_address', { required: !sameAsPermanent ? 'Required' : false })}
                       error={!!errors.current_address}
-                      helperText={errors.current_address?.message || 'House number, street, city and PIN'}
+                      helperText={errors.current_address?.message}
                     />
                   </Grid>
                 )}
@@ -826,75 +669,85 @@ const TenantFormPage = () => {
 
               {!isEdit && (
                 <Paper variant="outlined" sx={{ mt: 2, p: 2 }}>
-                  <Controller
-                    name="create_login"
-                    control={control}
-                    render={({ field }) => (
-                      <FormControlLabel
-                        control={(
-                          <Checkbox
-                            checked={Boolean(field.value)}
-                            onChange={(e) => {
-                              field.onChange(e.target.checked);
-                              if (!e.target.checked) {
-                                setValue('password', '');
-                                setValue('confirm_password', '');
-                                clearErrors(['email', 'password', 'confirm_password']);
-                              }
-                            }}
+                  {canInvitePortal ? (
+                    <>
+                      <Controller
+                        name="create_login"
+                        control={control}
+                        render={({ field }) => (
+                          <FormControlLabel
+                            control={(
+                              <Checkbox
+                                checked={Boolean(field.value)}
+                                onChange={(e) => {
+                                  field.onChange(e.target.checked);
+                                  if (!e.target.checked) {
+                                    setValue('password', '');
+                                    setValue('confirm_password', '');
+                                    clearErrors(['email', 'password', 'confirm_password']);
+                                  }
+                                }}
+                              />
+                            )}
+                            label={<Typography fontWeight={600}>Create tenant login account</Typography>}
                           />
                         )}
-                        label={<Typography fontWeight={600}>Create tenant login account</Typography>}
                       />
-                    )}
-                  />
-                  <Typography variant="body2" color="text.secondary" sx={{ ml: 4 }}>
-                    {createLogin
-                      ? 'The tenant will sign in to the tenant portal with the email and password below.'
-                      : 'No login will be created. Tick this box only if the tenant needs portal access.'}
-                  </Typography>
-                  {createLogin && (
-                    <Grid container spacing={2} sx={{ mt: 0.5 }}>
-                      <Grid item xs={12} md={4}>
-                        <TextField
-                          fullWidth
-                          label="Login ID (email)"
-                          value={loginEmail || ''}
-                          InputProps={{ readOnly: true }}
-                          error={!loginEmail}
-                          helperText={loginEmail ? 'Taken from Email Address above' : 'Enter the Email Address above'}
-                        />
-                      </Grid>
-                      <Grid item xs={12} md={4}>
-                        <TextField
-                          fullWidth
-                          required
-                          label="Password"
-                          type="password"
-                          autoComplete="new-password"
-                          {...register('password', {
-                            required: createLogin ? 'Required' : false,
-                            minLength: { value: 6, message: 'Min 6 characters' },
-                          })}
-                          error={!!errors.password}
-                          helperText={errors.password?.message || 'Minimum 6 characters'}
-                        />
-                      </Grid>
-                      <Grid item xs={12} md={4}>
-                        <TextField
-                          fullWidth
-                          required
-                          label="Confirm Password"
-                          type="password"
-                          autoComplete="new-password"
-                          {...register('confirm_password', {
-                            validate: (v) => !createLogin || v === getValues('password') || 'Passwords do not match',
-                          })}
-                          error={!!errors.confirm_password}
-                          helperText={errors.confirm_password?.message || ' '}
-                        />
-                      </Grid>
-                    </Grid>
+                      <Typography variant="body2" color="text.secondary" sx={{ ml: 4 }}>
+                        {createLogin
+                          ? 'The tenant will sign in to the tenant portal with the email and password below.'
+                          : 'No login will be created. Tick this box only if the tenant needs portal access.'}
+                      </Typography>
+                      {createLogin && (
+                        <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                          <Grid item xs={12} md={4}>
+                            <TextField
+                              fullWidth
+                              label="Login ID (email)"
+                              value={loginEmail || ''}
+                              InputProps={{ readOnly: true }}
+                              error={!loginEmail}
+                              helperText={loginEmail ? 'Taken from Email Address above' : 'Enter the Email Address above'}
+                            />
+                          </Grid>
+                          <Grid item xs={12} md={4}>
+                            <TextField
+                              fullWidth
+                              required
+                              label="Password"
+                              type="password"
+                              autoComplete="new-password"
+                              {...register('password', {
+                                required: createLogin ? 'Required' : false,
+                                minLength: { value: 6, message: 'Min 6 characters' },
+                              })}
+                              error={!!errors.password}
+                              helperText={errors.password?.message || 'Minimum 6 characters'}
+                            />
+                          </Grid>
+                          <Grid item xs={12} md={4}>
+                            <TextField
+                              fullWidth
+                              required
+                              label="Confirm Password"
+                              type="password"
+                              autoComplete="new-password"
+                              {...register('confirm_password', {
+                                validate: (v) => !createLogin || v === getValues('password') || 'Passwords do not match',
+                              })}
+                              error={!!errors.confirm_password}
+                              helperText={errors.confirm_password?.message || ' '}
+                            />
+                          </Grid>
+                        </Grid>
+                      )}
+                    </>
+                  ) : (
+                    <Alert severity="info">
+                      {hostelId
+                        ? 'Upgrade to Silver for tenant logins. You can still add this resident without a portal account.'
+                        : 'Select a hostel first. Tenant portal logins need Silver or Gold while the plan is live.'}
+                    </Alert>
                   )}
                 </Paper>
               )}
@@ -952,14 +805,7 @@ const TenantFormPage = () => {
                           required: 'Required',
                           validate: (v) => {
                             const fmt = idFormat(getValues(`identities.${index}.id_type`));
-                            if (!v) return true;
-                            if (!fmt.pattern.test(v)) return `Invalid ${fmt.label} number (${fmt.hint}, e.g. ${fmt.example})`;
-                            if (fmt.value === 'aadhar' && /^(\d)\1{11}$/.test(v)) return 'Invalid Aadhaar number';
-                            const others = (getValues('identities') || [])
-                              .filter((_, row) => row !== index)
-                              .map((row) => String(row?.id_number || '').toUpperCase());
-                            if (others.includes(String(v).toUpperCase())) return 'This ID number is already entered';
-                            return true;
+                            return !v || fmt.pattern.test(v) || `Invalid ${fmt.label} number (${fmt.hint}, e.g. ${fmt.example})`;
                           },
                         });
                         return (
@@ -992,13 +838,7 @@ const TenantFormPage = () => {
                           label="Expiry Date"
                           type="date"
                           InputLabelProps={{ shrink: true }}
-                          inputProps={{ min: localIso(new Date()) }}
-                          {...register(`identities.${index}.expiry_date`, {
-                            required: 'Required for this ID',
-                            validate: (v) => !v || v >= localIso(new Date()) || 'Document has expired',
-                          })}
-                          error={!!errors.identities?.[index]?.expiry_date}
-                          helperText={errors.identities?.[index]?.expiry_date?.message || 'Must be a future date'}
+                          {...register(`identities.${index}.expiry_date`, { required: 'Required for this ID' })}
                         />
                       </Grid>
                     )}
@@ -1008,6 +848,7 @@ const TenantFormPage = () => {
                         file={identities?.[index]?.front}
                         onChange={(file) => setIdentityFile(index, 'front', file)}
                         required={!isEdit}
+                        camera
                       />
                     </Grid>
                     <Grid item xs={12} md={6}>
@@ -1018,6 +859,7 @@ const TenantFormPage = () => {
                         file={identities?.[index]?.back}
                         onChange={(file) => setIdentityFile(index, 'back', file)}
                         required={!isEdit && needsBackImage(identities?.[index]?.id_type)}
+                        camera
                       />
                     </Grid>
                   </Grid>
@@ -1030,64 +872,36 @@ const TenantFormPage = () => {
               )}
             </Section>
 
-            <Section title="4. Emergency Contact" subtitle="Optional. Add someone to reach if needed">
+            <Section title="4. Emergency Contact" subtitle="Mandatory emergency contact person">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
                     label="Contact Person Name"
-                    {...maskedField('emergency_contact_name', {
-                      required: false,
-                      sanitize: (value) => keepAllowed(value, /[^A-Za-z .'-]/g, 80),
-                      isValid: isPersonName,
-                      message: 'Enter the contact name in letters only',
-                      digitMessage: 'Numbers are not allowed in a name',
-                      helper: 'Letters only. Numbers are not allowed',
-                      maxLength: 80,
-                    })}
+                    {...personField('emergency_contact_name', { required: true, max: 100, label: 'Contact name' })}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
                     label="Relationship"
-                    {...maskedField('emergency_contact_relation', {
-                      required: false,
-                      sanitize: (value) => keepAllowed(value, /[^A-Za-z /-]/g, 40),
-                      isValid: isRelation,
-                      message: 'Enter the relationship in letters, for example Father or Mother',
-                      digitMessage: 'Numbers are not allowed in relationship',
-                      helper: 'Letters only, for example Father or Mother',
-                      maxLength: 40,
-                    })}
+                    {...personField('emergency_contact_relation', { required: true, max: 50, label: 'Relationship' })}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="Mobile Number"
-                    {...mobileField('emergency_contact_phone', false, [
-                      { name: 'phone', message: 'Must be different from the tenant mobile number' },
-                    ])}
-                  />
+                  <TextField fullWidth label="Mobile Number" {...mobileField('emergency_contact_phone', true)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="Alternate Number"
-                    {...mobileField('emergency_contact_alternate', false, [
-                      { name: 'emergency_contact_phone', message: 'Must be different from the emergency mobile number' },
-                    ])}
-                  />
+                  <TextField fullWidth label="Alternate Number" {...mobileField('emergency_contact_alternate')} />
                 </Grid>
                 <Grid item xs={12} md={8}>
                   <TextField
                     fullWidth
+                    required
                     label="Address"
-                    inputProps={{ maxLength: 500 }}
-                    {...register('emergency_contact_address', addressRules(false))}
+                    {...register('emergency_contact_address', { required: 'Required' })}
                     error={!!errors.emergency_contact_address}
-                    helperText={errors.emergency_contact_address?.message || 'House number, street, city and PIN'}
+                    helperText={errors.emergency_contact_address?.message}
                   />
                 </Grid>
               </Grid>
@@ -1109,26 +923,15 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
+                    required={isStudent}
                     label="Father / Mother / Guardian Name"
-                    {...maskedField('guardian_name', {
-                      required: isStudent,
-                      sanitize: (value) => keepAllowed(value, /[^A-Za-z .'-]/g, 80),
-                      isValid: isPersonName,
-                      message: 'Enter the guardian name in letters only',
-                      digitMessage: 'Numbers are not allowed in a name',
-                      helper: isStudent ? 'Required for students. Letters only' : 'Letters only. Numbers are not allowed',
-                      maxLength: 80,
-                    })}
+                    {...register('guardian_name', { required: isStudent ? 'Required for students' : false })}
+                    error={!!errors.guardian_name}
+                    helperText={errors.guardian_name?.message}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="Mobile Number"
-                    {...mobileField('guardian_phone', isStudent, [
-                      { name: 'phone', message: 'Must be different from the tenant mobile number' },
-                    ])}
-                  />
+                  <TextField fullWidth label="Mobile Number" {...mobileField('guardian_phone', isStudent)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
@@ -1141,42 +944,17 @@ const TenantFormPage = () => {
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="Occupation"
-                    {...maskedField('guardian_occupation', {
-                      sanitize: (value) => keepAllowed(value, /[^A-Za-z .'&-]/g, 60),
-                      isValid: isOccupation,
-                      message: 'Enter the occupation in letters only',
-                      digitMessage: 'Numbers are not allowed in occupation',
-                      helper: 'Letters only, for example Teacher or Engineer',
-                      maxLength: 60,
-                    })}
-                  />
+                  <TextField fullWidth label="Occupation" {...register('guardian_occupation')} />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    label="College / Institution"
-                    {...maskedField('college', {
-                      sanitize: (value) => keepAllowed(value, /[^A-Za-z0-9 .,'&()-]/g, 120),
-                      isValid: isInstitution,
-                      message: 'Enter a valid institution name',
-                      helper: ' ',
-                      maxLength: 120,
-                    })}
-                  />
+                  <TextField fullWidth label="College / Institution" {...register('college')} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
                     required={isStudent}
                     label="Guardian Address"
-                    inputProps={{ maxLength: 500 }}
-                    {...register('guardian_address', {
-                      ...addressRules(isStudent),
-                      required: isStudent ? 'Required for students' : false,
-                    })}
+                    {...register('guardian_address', { required: isStudent ? 'Required for students' : false })}
                     error={!!errors.guardian_address}
                     helperText={errors.guardian_address?.message}
                   />
@@ -1254,8 +1032,8 @@ const TenantFormPage = () => {
                           >
                             <MenuItem value="">Select Room Type</MenuItem>
                             {roomTypeOptions.map((t) => (
-                              <MenuItem key={t.value} value={t.value}>
-                                {t.label} · {t.beds} beds free
+                              <MenuItem key={t.value} value={t.value} disabled={t.beds === 0}>
+                                {t.label} — {t.beds} bed(s) free
                               </MenuItem>
                             ))}
                             {hostelId && roomTypeOptions.length === 0 && (
@@ -1271,7 +1049,7 @@ const TenantFormPage = () => {
                         variant={selectedBed ? 'outlined' : 'contained'}
                         startIcon={<MeetingRoomIcon />}
                         disabled={!roomType}
-                        onClick={() => { loadRooms(hostelId); setBlueprintOpen(true); }}
+                        onClick={() => setBlueprintOpen(true)}
                         sx={{ height: 56 }}
                       >
                         {selectedBed ? 'Change Bed' : 'View Available Rooms'}
@@ -1301,20 +1079,7 @@ const TenantFormPage = () => {
                     label="Move-in Date"
                     type="date"
                     InputLabelProps={{ shrink: true }}
-                    {...register('move_in_date', {
-                      required: !isEdit ? 'Required' : false,
-                      validate: (v) => {
-                        if (!v) return true;
-                        const date = new Date(`${v}T00:00:00`);
-                        if (Number.isNaN(date.getTime())) return 'Enter a valid move-in date';
-                        const latest = new Date();
-                        latest.setFullYear(latest.getFullYear() + 1);
-                        if (date < new Date('1990-01-01T00:00:00') || date > latest) {
-                          return 'Move-in date must be between 1990 and one year from today';
-                        }
-                        return true;
-                      },
-                    })}
+                    {...register('move_in_date', { required: !isEdit ? 'Required' : false })}
                     error={!!errors.move_in_date}
                     helperText={errors.move_in_date?.message}
                   />
@@ -1406,32 +1171,11 @@ const TenantFormPage = () => {
                           />
                         </Grid>
                         <Grid item xs={10} sm={5}>
-                          {(() => {
-                            const isCash = (payments?.[index]?.method || 'cash') === 'cash';
-                            const referenceField = register(`payments.${index}.reference`, {
-                              validate: (v) => {
-                                if (!v) return true;
-                                if (isCash) return tidy(v).length <= 80 || 'Note is too long';
-                                return /^[A-Za-z0-9][A-Za-z0-9/_-]{1,39}$/.test(v) || 'Use 2–40 letters or numbers';
-                              },
-                            });
-                            return (
-                              <TextField
-                                fullWidth
-                                label={isCash ? 'Note (optional)' : 'Transaction / Reference No.'}
-                                {...referenceField}
-                                onChange={(e) => {
-                                  e.target.value = isCash
-                                    ? keepAllowed(e.target.value, /[^A-Za-z0-9 .,/-]/g, 80)
-                                    : e.target.value.replace(/[^A-Za-z0-9/_-]/g, '').slice(0, 40);
-                                  return referenceField.onChange(e);
-                                }}
-                                inputProps={{ maxLength: isCash ? 80 : 40 }}
-                                error={!!errors.payments?.[index]?.reference}
-                                helperText={errors.payments?.[index]?.reference?.message}
-                              />
-                            );
-                          })()}
+                          <TextField
+                            fullWidth
+                            label={payments?.[index]?.method === 'cash' ? 'Note (optional)' : 'Transaction / Reference No.'}
+                            {...register(`payments.${index}.reference`)}
+                          />
                         </Grid>
                         <Grid item xs={2} sm={1}>
                           {paymentFields.length > 1 && (
