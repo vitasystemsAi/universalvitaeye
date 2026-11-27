@@ -7,7 +7,7 @@ const { resetAndSeed, assertSafeTestDatabase } = require('./helpers/fixtures');
 const skipReset = () => {
   try {
     const file = String(expect.getState().testPath || '');
-    return /legacyMedia|preflight|restoreGuard|paymentGateway|mailQueue|notifyTemplates|brand|dockerCompose|mediaStorage|mediaCache|listingCover|mediaQaContract|pwaContract|gateRules|securityDefaults/.test(file);
+    return /legacyMedia|preflight|restoreGuard|paymentGateway|mailQueue|notifyTemplates|brand|dockerCompose|mediaStorage|mediaCache|listingCover|mediaQaContract|pwaContract|gateRules|securityDefaults|registrationCash/.test(file);
   } catch {
     return false;
   }

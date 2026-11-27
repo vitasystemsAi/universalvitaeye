@@ -223,7 +223,7 @@ const getPendingDues = async (db, tenantId, transaction) => {
 };
 
 const PERSON_NAME = /^[A-Za-z][A-Za-z .'-]{1,99}$/;
-const FULL_NAME = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
+const FULL_NAME = /^[A-Za-z][A-Za-z .'-]*$/;
 const RELATION = /^[A-Za-z][A-Za-z .'-]{1,49}$/;
 
 const validateMobileFields = (body) => {
@@ -872,16 +872,17 @@ exports.create = async (req, res, next) => {
         collected_by: paidTotal > 0 ? req.user.id : null,
       }, { transaction: hostelTx });
 
-      for (const p of payments) {
+      const { splitRegistrationCash } = require('../services/registrationCash');
+      for (const part of splitRegistrationCash(payments, rentAmount, depositAmount)) {
         await db.FinanceTransaction.create({
           hostel_id,
           type: 'income',
-          category: 'rent',
-          amount: p.amount,
+          category: part.category,
+          amount: part.amount,
           reference_id: registrationPayment.id,
           reference_type: 'rent_payment',
           transaction_date: today,
-          description: `Registration payment (${PAYMENT_METHOD_LABELS[p.method]}) - ${fullName}${p.reference ? ` - Ref ${p.reference}` : ''}`,
+          description: `Registration ${part.category} (${PAYMENT_METHOD_LABELS[part.method]}) - ${fullName}${part.reference ? ` - Ref ${part.reference}` : ''}`,
           created_by: req.user.id,
         }, { transaction: hostelTx });
       }
@@ -897,6 +898,7 @@ exports.create = async (req, res, next) => {
     await t.commit();
     if (ctx.isolated && hostelTx) await hostelTx.commit();
     require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel_id);
+    require('../services/gateSync').syncPerson(hostel_id, 'resident', tenant.id).catch(() => {});
 
     const result = await db.Tenant.findByPk(tenant.id, {
       include: [
@@ -1142,6 +1144,7 @@ exports.checkIn = async (req, res, next) => {
     }
 
     await tenant.update({ ...idPatch, status: 'active' });
+    require('../services/gateSync').syncPerson(ctx.hostel.id, 'resident', tenant.id).catch(() => {});
     await createAuditLog({
       userId: req.user.id,
       action: 'TENANT_CHECK_IN',
@@ -1157,49 +1160,7 @@ exports.checkIn = async (req, res, next) => {
   }
 };
 
-exports.moveOut = async (req, res, next) => {
-  const { sequelize } = require('../models');
-  const t = await sequelize.transaction();
-  try {
-    const tenant = await Tenant.findByPk(req.params.id, { transaction: t });
-    if (!tenant) {
-      await t.rollback();
-      return error(res, 'Tenant not found', 404);
-    }
-
-    await tenant.update({
-      status: 'moved_out',
-      move_out_date: req.body.move_out_date || dayjs().format('YYYY-MM-DD'),
-    }, { transaction: t });
-
-    if (tenant.bed_id) {
-      await Bed.update({ status: 'vacant' }, { where: { id: tenant.bed_id }, transaction: t });
-      await BedAssignment.update(
-        { status: 'vacated', vacated_at: new Date() },
-        { where: { tenant_id: tenant.id, status: 'active' }, transaction: t }
-      );
-      const vacantBeds = await Bed.count({ where: { room_id: tenant.room_id, status: 'vacant' }, transaction: t });
-      const totalBeds = await Bed.count({ where: { room_id: tenant.room_id }, transaction: t });
-      if (vacantBeds === totalBeds) {
-        await Room.update({ status: 'vacant' }, { where: { id: tenant.room_id }, transaction: t });
-      }
-    }
-
-    await t.commit();
-    require('../services/occupancySnapshot').scheduleOccupancyRefresh(tenant.hostel_id);
-    require('../services/vitaEyePrivacy').revokeStayForPerson({
-      hostelId: tenant.hostel_id,
-      personType: 'resident',
-      personId: tenant.id,
-      reason: 'moved_out',
-    }).catch(() => {});
-    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
-    return success(res, tenant, 'Tenant moved out successfully');
-  } catch (err) {
-    await t.rollback();
-    next(err);
-  }
-};
+exports.moveOut = (req, res, next) => exports.deactivate(req, res, next);
 
 exports.getDues = async (req, res, next) => {
   try {

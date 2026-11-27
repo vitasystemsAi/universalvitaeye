@@ -9,7 +9,5 @@ router.use(authorize('owner', 'supervisor'));
 
 router.get('/room/:roomId', bedController.getByRoom);
 router.get('/:id/history', bedController.getHistory);
-router.post('/:id/assign', bedController.assignTenant);
-router.post('/:id/vacate', bedController.vacate);
 
 module.exports = router;

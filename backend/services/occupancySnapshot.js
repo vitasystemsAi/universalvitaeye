@@ -29,8 +29,6 @@ const computeHostelStats = async (hostelOrId) => {
   const roomIds = rooms.map((row) => row.id);
   const occupiedRooms = rooms.filter((row) => row.status === 'occupied').length;
   const vacantRooms = rooms.filter((row) => row.status === 'vacant').length;
-  const roomTotal = occupiedRooms + vacantRooms;
-  const occupancyRate = roomTotal > 0 ? Math.round((occupiedRooms / roomTotal) * 100) : 0;
 
   let occupiedBeds = 0;
   let vacantBeds = 0;
@@ -38,6 +36,8 @@ const computeHostelStats = async (hostelOrId) => {
     occupiedBeds = await db.Bed.count({ where: { room_id: { [Op.in]: roomIds }, status: 'occupied' } });
     vacantBeds = await db.Bed.count({ where: { room_id: { [Op.in]: roomIds }, status: 'vacant' } });
   }
+  const bedTotal = occupiedBeds + vacantBeds;
+  const occupancyRate = bedTotal > 0 ? Math.round((occupiedBeds / bedTotal) * 100) : 0;
 
   const openRent = { hostel_id: hostelId, status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
   const today = dayjs().format('YYYY-MM-DD');

@@ -6,10 +6,9 @@
  * including soft-deleted hostels. scope "main" stays on the catalog database.
  *
  * Data transforms (not just new columns):
- * - migrate-super-admin: main only. Rewrites the super-admin password from
- *   SUPER_ADMIN_PASSWORD and backfills hostels.features. Run before
- *   migrate-hostel-approval, which widens hostels.status after this script
- *   narrows it.
+ * - migrate-super-admin: main only. Creates the super-admin with
+ *   SUPER_ADMIN_PASSWORD only when the account is missing; an existing
+ *   password is kept. Backfills hostels.features where it is NULL.
  * - migrate-brand-emails: main only. Renames leftover seed logins
  *   (*@nivas.com → *@vitastay.com) when the new address is free.
  * - migrate-drop-password-plain: drops users.password_plain. Safe to re-run;
@@ -50,11 +49,13 @@ const STEPS = [
   { file: 'migrate-tenant-kyc-encrypt.js', fn: 'ensureTenantKycEncryptSchema', scope: 'all', transforms: true },
   { file: 'migrate-tenant-sos.js', fn: 'ensureTenantSosSchema', scope: 'all' },
   { file: 'migrate-room-active.js', fn: 'ensureRoomActiveSchema', scope: 'all' },
+  { file: 'migrate-room-number-unique.js', fn: 'ensureRoomNumberUnique', scope: 'all' },
   { file: 'migrate-room-assets.js', fn: 'ensureRoomAssetsSchema', scope: 'all' },
   { file: 'migrate-360-optional.js', fn: 'ensureOptional360Schema', scope: 'all' },
   { file: 'migrate-bed-assignment-unique.js', fn: 'ensureActiveAssignmentUnique', scope: 'all' },
   { file: 'migrate-rent-lines.js', fn: 'ensureRentLinesSchema', scope: 'all' },
   { file: 'migrate-rent-gst.js', fn: 'ensureRentGstSchema', scope: 'all' },
+  { file: 'migrate-rent-month.js', fn: 'ensureRentMonthSchema', scope: 'all' },
   { file: 'migrate-rent-autopay.js', fn: 'ensureRentAutopaySchema', scope: 'all' },
   { file: 'migrate-deposit-ledger.js', fn: 'ensureDepositLedgerSchema', scope: 'all' },
   { file: 'migrate-rent-agreements.js', fn: 'ensureRentAgreementsSchema', scope: 'all' },

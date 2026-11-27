@@ -73,8 +73,9 @@ describe('BKG-005 listing availability projection', () => {
     expect(searchCard(found).beds_available).toBe(after.beds_available);
 
     const vacated = await request(app)
-      .post(`/api/beds/${vacant.id}/vacate`)
-      .set(auth(ownerToken));
+      .post(`/api/tenants/${tenant.id}/deactivate`)
+      .set(auth(ownerToken))
+      .send({ hostel_id: fx().hostel.id });
     expect(vacated.status).toBe(200);
     const restored = await readListingAvailability(fx().hostel.id);
     expect(restored.beds_available).toBe(before.beds_available);

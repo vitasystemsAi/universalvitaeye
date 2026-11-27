@@ -16,7 +16,10 @@ module.exports = (sequelize, DataTypes) => {
     maintenance_status: { type: DataTypes.ENUM('none', 'pending', 'in_progress', 'completed'), defaultValue: 'none' },
     images: DataTypes.JSON,
     description: DataTypes.TEXT,
-  }, { tableName: 'rooms' });
+  }, {
+    tableName: 'rooms',
+    indexes: [{ unique: true, fields: ['hostel_id', 'room_number'], name: 'uq_room_hostel_number' }],
+  });
 
   Room.associate = (models) => {
     Room.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' });

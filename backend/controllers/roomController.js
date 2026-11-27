@@ -124,12 +124,12 @@ const syncBedsToCapacity = async (models, room, capacity) => {
   return null;
 };
 
-const createBedsForRoom = async (BedModel, room, sharingType) => {
+const createBedsForRoom = async (BedModel, room, sharingType, transaction) => {
   const beds = [];
   for (let i = 1; i <= sharingType; i++) {
     beds.push({ room_id: room.id, bed_number: String(i), status: 'vacant' });
   }
-  await BedModel.bulkCreate(beds);
+  await BedModel.bulkCreate(beds, { transaction });
 };
 
 const ROOM_ORDER = [['floor', 'ASC'], ['room_number', 'ASC']];
@@ -302,9 +302,20 @@ exports.create = async (req, res, next) => {
       hostel_id: hostelId,
     };
 
-    const room = await ctx.models.Room.create(payload);
+    const t = await ctx.sequelize.transaction();
+    let room;
+    try {
+      room = await ctx.models.Room.create(payload, { transaction: t });
+      await createBedsForRoom(ctx.models.Bed, room, sharingType, t);
+      await t.commit();
+    } catch (err) {
+      await t.rollback();
+      if (err?.name === 'SequelizeUniqueConstraintError') {
+        return error(res, `Room number ${roomNumber} already exists in this hostel`, 409);
+      }
+      throw err;
+    }
     await syncRoomJsonImagesSafe(catalogHostel, room, { uploadedBy: req.user.id });
-    await createBedsForRoom(ctx.models.Bed, room, sharingType);
     const result = await ctx.models.Room.findByPk(room.id, {
       include: [{ model: ctx.models.Bed, as: 'beds', required: false }],
     });
@@ -484,17 +495,32 @@ exports.details = async (req, res, next) => {
 exports.remove = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
-    let room;
-    if (hostelId) {
-      const ctx = await getModelsForHostel(hostelId);
-      room = await ctx.models.Room.findByPk(req.params.id);
-    } else {
-      room = await Room.findByPk(req.params.id);
-    }
+    const ctx = hostelId ? await getModelsForHostel(hostelId) : null;
+    const RoomModel = ctx?.models?.Room || Room;
+    const BedModel = ctx?.models?.Bed || Bed;
+    const room = await RoomModel.findByPk(req.params.id);
     if (!room) return error(res, 'Room not found', 404);
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (ownedIds && !ownedIds.includes(Number(room.hostel_id))) {
+      return error(res, 'This PG is not yours', 403);
+    }
+    const beds = await BedModel.findAll({ where: { room_id: room.id } });
+    if (beds.some((bed) => bed.status !== 'vacant')) {
+      return error(res, 'Free every bed before deleting this room', 409);
+    }
     const hostelIdForMedia = room.hostel_id;
     const roomId = room.id;
-    await room.destroy();
+    const t = await (ctx?.sequelize || masterDb.sequelize).transaction();
+    try {
+      if (beds.length) {
+        await BedModel.destroy({ where: { id: beds.map((bed) => bed.id) }, transaction: t });
+      }
+      await room.destroy({ transaction: t });
+      await t.commit();
+    } catch (err) {
+      await t.rollback();
+      throw err;
+    }
     await PropertyMedia.destroy({ where: { hostel_id: hostelIdForMedia, room_id: roomId } });
     return success(res, null, 'Room deleted successfully');
   } catch (err) {

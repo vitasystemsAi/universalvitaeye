@@ -225,9 +225,21 @@ const TenantFormPage = () => {
 
   const loadRooms = (forHostelId) => {
     if (!forHostelId) { setRooms([]); return; }
-    api.get('/rooms', { params: { hostelId: forHostelId, limit: 100 } })
-      .then(({ data }) => setRooms(extractPaginated(data).data))
-      .catch(() => setRooms([]));
+    const pull = async () => {
+      const all = [];
+      let page = 1;
+      let total = Infinity;
+      while (all.length < total && page <= 20) {
+        const { data } = await api.get('/rooms', { params: { hostelId: forHostelId, limit: 100, page } });
+        const parsed = extractPaginated(data);
+        all.push(...parsed.data);
+        total = Number(parsed.pagination?.total) || all.length;
+        if (!parsed.data.length) break;
+        page += 1;
+      }
+      setRooms(all);
+    };
+    pull().catch(() => setRooms([]));
   };
 
   useEffect(() => { loadRooms(hostelId); }, [hostelId]);
