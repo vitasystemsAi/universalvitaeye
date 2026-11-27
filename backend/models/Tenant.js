@@ -67,7 +67,7 @@ module.exports = (sequelize, DataTypes) => {
   }, { tableName: 'tenants' });
 
   Tenant.associate = (models) => {
-    Tenant.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
+    if (models.User) Tenant.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
     Tenant.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' });
     Tenant.belongsTo(models.Room, { foreignKey: 'room_id', as: 'room' });
     Tenant.belongsTo(models.Bed, { foreignKey: 'bed_id', as: 'bed' });

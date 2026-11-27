@@ -1,0 +1,40 @@
+# dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# build output
+.next/
+dist/
+*.tsbuildinfo
+
+# secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# local Windows binaries
+tools/redis/
+tools/nginx/
+
+# runtime data
+storage/evidence/*
+!storage/evidence/.gitkeep
+tests/artifacts/
+
+# model weights (see question below)
+ai-service/models/*
+!ai-service/models/.gitkeep
+
+# misc
+*.log
+.DS_Store
+
+tests/fixtures/*.y4m
+
+# server-only files
+infra/nginx/certs/*.pem
+secrets/

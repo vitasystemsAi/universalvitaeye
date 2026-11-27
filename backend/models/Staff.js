@@ -13,7 +13,7 @@ module.exports = (sequelize, DataTypes) => {
   }, { tableName: 'staff' });
 
   Staff.associate = (models) => {
-    Staff.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
+    if (models.User) Staff.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
     Staff.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' });
     Staff.hasMany(models.StaffAttendance, { foreignKey: 'staff_id', as: 'attendance' });
     Staff.hasMany(models.StaffLeave, { foreignKey: 'staff_id', as: 'leaves' });

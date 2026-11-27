@@ -40,22 +40,30 @@ const areaOf = (hostel) => {
   return address ? address.slice(0, 120) : null;
 };
 
+const ROOM_FIELDS = ['id', 'room_type', 'rent', 'daily_rent', 'is_ac', 'has_attached_bath'];
+
+const findRooms = async (Room, Bed, where) => {
+  const include = [{ model: Bed, as: 'beds', attributes: ['id', 'status'], required: false }];
+  try {
+    return await Room.findAll({ where, attributes: ROOM_FIELDS, include });
+  } catch (err) {
+    if (!String(err.message).includes('daily_rent')) throw err;
+    return Room.findAll({
+      where,
+      attributes: ROOM_FIELDS.filter((name) => name !== 'daily_rent'),
+      include,
+    });
+  }
+};
+
 const loadRooms = async (hostel) => {
   try {
     const ctx = await getModelsForHostel(hostel);
-    return ctx.models.Room.findAll({
-      where: ctx.isolated ? {} : { hostel_id: hostel.id },
-      attributes: ['id', 'room_type', 'rent', 'daily_rent', 'is_ac', 'has_attached_bath'],
-      include: [{ model: ctx.models.Bed, as: 'beds', attributes: ['id', 'status'], required: false }],
-    });
+    return findRooms(ctx.models.Room, ctx.models.Bed, ctx.isolated ? {} : { hostel_id: hostel.id });
   } catch (err) {
     logger.warn(`Listing projection rooms fallback for hostel ${hostel.id}: ${err.message}`);
     const { Room, Bed } = require('../models');
-    return Room.findAll({
-      where: { hostel_id: hostel.id },
-      attributes: ['id', 'room_type', 'rent', 'daily_rent', 'is_ac', 'has_attached_bath'],
-      include: [{ model: Bed, as: 'beds', attributes: ['id', 'status'], required: false }],
-    });
+    return findRooms(Room, Bed, { hostel_id: hostel.id });
   }
 };
 

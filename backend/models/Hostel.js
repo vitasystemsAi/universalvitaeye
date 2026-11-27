@@ -138,7 +138,7 @@ module.exports = (sequelize, DataTypes) => {
   });
 
   Hostel.associate = (models) => {
-    Hostel.belongsTo(models.User, { foreignKey: 'owner_id', as: 'owner' });
+    if (models.User) Hostel.belongsTo(models.User, { foreignKey: 'owner_id', as: 'owner' });
     Hostel.hasMany(models.HostelBlock, { foreignKey: 'hostel_id', as: 'blocks' });
     Hostel.hasMany(models.Room, { foreignKey: 'hostel_id', as: 'rooms' });
     Hostel.hasMany(models.Tenant, { foreignKey: 'hostel_id', as: 'tenants' });
@@ -149,7 +149,9 @@ module.exports = (sequelize, DataTypes) => {
     Hostel.hasMany(models.Maintenance, { foreignKey: 'hostel_id', as: 'maintenanceRecords' });
     Hostel.hasMany(models.Notice, { foreignKey: 'hostel_id', as: 'notices' });
     Hostel.hasMany(models.InventoryItem, { foreignKey: 'hostel_id', as: 'inventory' });
-    Hostel.belongsToMany(models.User, { through: models.SupervisorHostel, foreignKey: 'hostel_id', as: 'supervisors' });
+    if (models.User && models.SupervisorHostel) {
+      Hostel.belongsToMany(models.User, { through: models.SupervisorHostel, foreignKey: 'hostel_id', as: 'supervisors' });
+    }
     if (models.PropertyMedia) {
       Hostel.hasMany(models.PropertyMedia, { foreignKey: 'hostel_id', as: 'media' });
     }

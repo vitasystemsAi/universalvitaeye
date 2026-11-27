@@ -76,6 +76,9 @@ const COLUMNS = {
   beds: {
     hold_expires_at: { type: DataTypes.DATE, allowNull: true },
   },
+  rooms: {
+    daily_rent: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+  },
   bookings: {
     reject_reason: { type: DataTypes.STRING(500), allowNull: true },
     decided_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
