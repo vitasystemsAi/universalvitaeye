@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 
-const secret = () => process.env.PAYMENT_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || 'mock-webhook-secret';
+const secret = () => process.env.PAYMENT_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || '';
 
 const hmac = (payload, key = secret()) => crypto.createHmac('sha256', key).update(payload).digest('hex');
 
@@ -17,13 +17,15 @@ const createOrder = async ({ amountRupees, receipt }) => {
 };
 
 const verifyWebhook = (rawBody, signature) => {
-  const expected = hmac(rawBody);
-  return Boolean(signature) && expected === String(signature);
+  const key = secret();
+  if (!key || !signature) return false;
+  return hmac(rawBody, key) === String(signature);
 };
 
 const verifyCheckout = ({ orderId, paymentId, signature }) => {
-  const expected = hmac(`${orderId}|${paymentId}`);
-  return Boolean(signature) && expected === String(signature);
+  const key = secret();
+  if (!key || !signature) return false;
+  return hmac(`${orderId}|${paymentId}`, key) === String(signature);
 };
 
 const { parseGatewayEvent } = require('./parseEvent');

@@ -22,14 +22,18 @@ const encryptText = (plain) => {
 
 const decryptText = (ciphertext) => {
   if (!ciphertext) return null;
-  const buf = Buffer.from(String(ciphertext), 'base64');
-  if (buf.length < 29) return null;
-  const iv = buf.subarray(0, 12);
-  const tag = buf.subarray(12, 28);
-  const enc = buf.subarray(28);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  try {
+    const buf = Buffer.from(String(ciphertext), 'base64');
+    if (buf.length < 29) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const enc = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 };
 
 const maskId = (value) => {

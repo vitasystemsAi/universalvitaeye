@@ -164,7 +164,7 @@ const RentListPage = () => {
     if (!window.confirm(`Waive late fee of ${formatCurrency(fee)} on this invoice?`)) return;
     setBusyId(`${row.id}-waive`);
     try {
-      await api.post(`/rent/${row.id}/waive-late-fee`, { reason: 'Waived from rent list' });
+      await api.post(`/rent/${row.id}/waive-late-fee`, { reason: 'Waived from rent list' }, { params: { hostelId: row.hostel?.id } });
       enqueueSnackbar('Late fee waived', { variant: 'success' });
       fetchRent();
       fetchDue();
@@ -176,7 +176,7 @@ const RentListPage = () => {
   };
 
   const loadInvoice = async (row) => {
-    const { data } = await api.get(`/rent/${row.id}`);
+    const { data } = await api.get(`/rent/${row.id}`, { params: { hostelId: row.hostel?.id } });
     return extractData(data);
   };
 
@@ -430,7 +430,7 @@ const RentListPage = () => {
                 size="small"
                 variant="contained"
                 startIcon={<PaymentsIcon />}
-                onClick={() => navigate(`/rent/collect/${row.id}`)}
+                onClick={() => navigate(`/rent/collect/${row.id}?hostelId=${row.hostel?.id || ''}`)}
               >
                 Collect
               </Button>
@@ -475,6 +475,7 @@ const RentListPage = () => {
                     size="small"
                     onClick={() => openDueDateDialog({
                       id: row.id,
+                      hostel_id: row.hostel?.id,
                       tenant_name: tenantNameOf(row),
                       invoice_number: row.invoice_number,
                       month_year: row.month_year,

@@ -7,7 +7,7 @@ const { Op } = require('sequelize');
 const { sequelize, RentPayment, PaymentOrder, PaymentEvent, Tenant, User, Hostel } = require('../models');
 const logger = require('../config/logger');
 const { getGateway } = require('./paymentGateway');
-const { remainingOf, mapGatewayMethod, applyCollection, UNPAID_STATUSES } = require('./rentCollect');
+const { remainingOf, round2, mapGatewayMethod, applyCollection, UNPAID_STATUSES } = require('./rentCollect');
 
 const ORDER_REUSE_MS = 25 * 60 * 1000;
 
@@ -201,59 +201,71 @@ const captureOrder = async ({
       return { payment, order, duplicate: true };
     }
 
-    if (recorded.duplicate && order.status === 'paid') {
-      const payment = await RentPayment.findByPk(order.rent_payment_id, { transaction: t });
-      await t.commit();
-      return { payment, order, duplicate: true };
+    const invoice = await RentPayment.findByPk(order.rent_payment_id, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!invoice) {
+      await t.rollback();
+      const err = new Error('Payment not found');
+      err.statusCode = 404;
+      throw err;
     }
 
-    let result;
-    try {
-      result = await applyCollection({
+    const captured = round2(order.amount);
+    const remaining = remainingOf(invoice);
+    const keep = remaining > 0.009 ? round2(Math.min(captured, remaining)) : 0;
+    const result = keep > 0
+      ? await applyCollection({
         paymentId: order.rent_payment_id,
-        paidAmount: Number(order.amount),
+        paidAmount: keep,
         method: mapGatewayMethod(method),
         reference: gatewayPaymentId,
         collectedBy,
         paidDate: dayjs().format('YYYY-MM-DD'),
         transaction: t,
-      });
-    } catch (err) {
-      if (err.statusCode === 400 && /exceeds/i.test(err.message)) {
-        await order.update({ status: 'cancelled' }, { transaction: t });
-        const payment = await RentPayment.findByPk(order.rent_payment_id, { transaction: t });
-        await t.commit();
-        return { payment, order, duplicate: false, alreadyPaid: true };
-      }
-      throw err;
-    }
+      })
+      : { payment: invoice, duplicate: false, alreadyPaid: true };
 
-    const resolvedMethod = mapGatewayMethod(method);
-    if (result.alreadyPaid && !result.duplicate) {
-      await order.update({
-        status: 'cancelled',
-        gateway_payment_id: gatewayPaymentId || order.gateway_payment_id,
-        payment_method: resolvedMethod,
-      }, { transaction: t });
-    } else {
-      await order.update({
-        status: 'paid',
-        gateway_payment_id: gatewayPaymentId || order.gateway_payment_id,
-        payment_method: resolvedMethod,
-      }, { transaction: t });
-    }
+    const paymentId = gatewayPaymentId || order.gateway_payment_id;
+    await order.update({
+      status: 'paid',
+      gateway_payment_id: paymentId,
+      payment_method: mapGatewayMethod(method),
+    }, { transaction: t });
 
+    const excess = result.duplicate ? 0 : round2(captured - keep);
     await t.commit();
     require('./gateSync').syncPerson(result.payment.hostel_id, 'resident', result.payment.tenant_id).catch(() => {});
+    await refundCapturedExcess({ gatewayPaymentId: paymentId, excess, gatewayOrderId: order.gateway_order_id });
     return {
       payment: result.payment,
       order,
       duplicate: result.duplicate || recorded.duplicate,
       alreadyPaid: result.alreadyPaid,
+      refunded: excess,
     };
   } catch (err) {
-    await t.rollback();
+    if (!t.finished) await t.rollback();
     throw err;
+  }
+};
+
+// shortcut: a failed refund is not retried, send it again from the gateway dashboard when this is logged
+const refundCapturedExcess = async ({ gatewayPaymentId, excess, gatewayOrderId }) => {
+  if (!(excess > 0.009)) return;
+  if (!gatewayPaymentId) {
+    logger.error(`rent capture kept the invoice but could not refund ₹${excess} for ${gatewayOrderId}: missing payment id`);
+    return;
+  }
+  try {
+    await getGateway().refund({
+      paymentId: gatewayPaymentId,
+      amountRupees: excess,
+      notes: { reason: 'above invoice balance' },
+    });
+  } catch (err) {
+    logger.error(`rent capture refund failed for ${gatewayOrderId}: ${err.message}`);
   }
 };
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm, Controller, useFieldArray } from 'react-hook-form';
 import {
   Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent,
@@ -120,6 +120,11 @@ const defaultIdentity = () => ({
 
 const TenantFormPage = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const tenantScope = {
+    hostelId: searchParams.get('hostelId') || undefined,
+    source: searchParams.get('source') || undefined,
+  };
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
@@ -185,6 +190,7 @@ const TenantFormPage = () => {
     fields: paymentFields, append: appendPayment, remove: removePayment,
   } = useFieldArray({ control, name: 'payments' });
   const hostelId = watch('hostel_id');
+  const roomId = watch('room_id');
   const roomType = watch('room_type');
   const sameAsPermanent = watch('same_as_permanent');
   const isStudent = watch('is_student');
@@ -227,6 +233,15 @@ const TenantFormPage = () => {
   useEffect(() => { loadRooms(hostelId); }, [hostelId]);
 
   useEffect(() => {
+    if (!isEdit || !rooms.length) return;
+    const bedId = getValues('bed_id');
+    const room = rooms.find((item) => (item.beds || []).some((bed) => String(bed.id) === String(bedId)))
+      || rooms.find((item) => String(item.id) === String(getValues('room_id')));
+    const bed = room?.beds?.find((item) => String(item.id) === String(bedId));
+    if (room && bed) setSelectedBed({ room, bed });
+  }, [isEdit, rooms, getValues]);
+
+  useEffect(() => {
     if (canInvitePortal || !createLogin) return undefined;
     setValue('create_login', false);
     setValue('password', '');
@@ -245,7 +260,7 @@ const TenantFormPage = () => {
     setSelectedBed({ room, bed });
     setValue('room_id', room.id);
     setValue('bed_id', bed.id);
-    setValue('monthly_rent', Number(room.rent) || 0);
+    if (!isEdit) setValue('monthly_rent', Number(room.rent) || 0);
     clearErrors('bed_id');
     setBlueprintOpen(false);
   };
@@ -287,7 +302,7 @@ const TenantFormPage = () => {
     if (!isEdit) return;
     const fetchTenant = async () => {
       try {
-        const { data } = await api.get(`/tenants/${id}`);
+        const { data } = await api.get(`/tenants/${id}`, { params: tenantScope });
         const tenant = extractData(data);
         const docs = tenant.documents || [];
         setExistingDocs(docs);
@@ -442,7 +457,7 @@ const TenantFormPage = () => {
       });
 
       if (isEdit) {
-        await api.put(`/tenants/${id}`, payload);
+        await api.put(`/tenants/${id}`, payload, { params: tenantScope });
         enqueueSnackbar('Tenant updated successfully', { variant: 'success' });
         navigate('/tenants');
       } else {
@@ -995,18 +1010,60 @@ const TenantFormPage = () => {
                   />
                 </Grid>
                 {isEdit ? (
-                  <Grid item xs={12} md={4}>
-                    <Controller
-                      name="room_id"
-                      control={control}
-                      render={({ field }) => (
-                        <TextField select fullWidth label="Room" {...field}>
-                          <MenuItem value="">Select Room</MenuItem>
-                          {rooms.map((r) => <MenuItem key={r.id} value={r.id}>{r.room_number} (Floor {r.floor})</MenuItem>)}
-                        </TextField>
-                      )}
-                    />
-                  </Grid>
+                  <>
+                    <Grid item xs={12} md={4}>
+                      <Controller
+                        name="room_id"
+                        control={control}
+                        render={({ field }) => (
+                          <TextField
+                            select
+                            fullWidth
+                            label="Room"
+                            {...field}
+                            onChange={(event) => {
+                              const roomId = event.target.value;
+                              field.onChange(roomId);
+                              const room = rooms.find((item) => String(item.id) === String(roomId));
+                              const currentBed = room?.beds?.find((bed) => String(bed.id) === String(getValues('bed_id')));
+                              const nextBed = currentBed || room?.beds?.find((bed) => bed.status === 'vacant') || null;
+                              setValue('bed_id', nextBed ? nextBed.id : '');
+                              setSelectedBed(room && nextBed ? { room, bed: nextBed } : null);
+                            }}
+                          >
+                            <MenuItem value="">Select Room</MenuItem>
+                            {rooms.map((r) => <MenuItem key={r.id} value={r.id}>{r.room_number} (Floor {r.floor})</MenuItem>)}
+                          </TextField>
+                        )}
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <Controller
+                        name="bed_id"
+                        control={control}
+                        rules={{ required: 'Pick a bed' }}
+                        render={({ field }) => {
+                          const room = rooms.find((item) => String(item.id) === String(roomId));
+                          const beds = (room?.beds || []).filter((bed) => bed.status === 'vacant' || String(bed.id) === String(field.value));
+                          return (
+                            <TextField select fullWidth required label="Bed" {...field} error={!!errors.bed_id} helperText={errors.bed_id?.message || ' '}>
+                              <MenuItem value="">Select Bed</MenuItem>
+                              {beds.map((bed) => (
+                                <MenuItem key={bed.id} value={bed.id}>
+                                  Bed {bed.bed_number}{bed.status === 'vacant' ? '' : ' · current'}
+                                </MenuItem>
+                              ))}
+                            </TextField>
+                          );
+                        }}
+                      />
+                    </Grid>
+                    <Grid item xs={12}>
+                      <Button variant="outlined" startIcon={<MeetingRoomIcon />} disabled={!hostelId} onClick={() => setBlueprintOpen(true)}>
+                        {selectedBed ? `Change bed · Room ${selectedBed.room.room_number} · Bed ${selectedBed.bed.bed_number}` : 'Choose a bed on the floor plan'}
+                      </Button>
+                    </Grid>
+                  </>
                 ) : (
                   <>
                     <Grid item xs={12} md={4}>
@@ -1247,17 +1304,16 @@ const TenantFormPage = () => {
         </CardContent>
       </Card>
 
-      {!isEdit && (
-        <RoomBlueprintDialog
-          open={blueprintOpen}
-          onClose={() => setBlueprintOpen(false)}
-          rooms={roomsOfType}
-          roomTypeLabel={ROOM_TYPES.find((t) => t.value === roomType)?.label || ''}
-          hostelName={selectedHostel?.name}
-          selectedBedId={selectedBed?.bed.id}
-          onConfirm={onBedConfirmed}
-        />
-      )}
+      <RoomBlueprintDialog
+        open={blueprintOpen}
+        onClose={() => setBlueprintOpen(false)}
+        rooms={isEdit ? rooms : roomsOfType}
+        roomTypeLabel={isEdit ? 'this PG' : (ROOM_TYPES.find((t) => t.value === roomType)?.label || '')}
+        hostelName={selectedHostel?.name}
+        selectedBedId={selectedBed?.bed.id}
+        allowBedId={isEdit ? getValues('bed_id') : undefined}
+        onConfirm={onBedConfirmed}
+      />
 
       <Dialog open={Boolean(createdTenant)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

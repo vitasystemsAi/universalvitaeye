@@ -9,7 +9,7 @@ const STATEMENTS = [
   'ALTER TABLE rooms ADD COLUMN deactivated_by INT UNSIGNED NULL AFTER deactivation_reason',
 ];
 
-const migrate = async (sequelize, label) => {
+const ensureRoomActiveSchema = async (sequelize, label = 'db') => {
   for (const sql of STATEMENTS) {
     try {
       await sequelize.query(sql);
@@ -27,17 +27,18 @@ const migrate = async (sequelize, label) => {
   }
 };
 
+if (require.main === module) {
 (async () => {
   try {
     await masterDb.sequelize.authenticate();
-    await migrate(masterDb.sequelize, 'master');
+    await ensureRoomActiveSchema(masterDb.sequelize, 'master');
 
     const hostels = await masterDb.Hostel.findAll({ attributes: ['id', 'name', 'database_name'] });
     const databases = [...new Set(hostels.map((h) => h.database_name).filter(Boolean))];
     for (const databaseName of databases) {
       try {
         const conn = await getHostelConnection(databaseName);
-        await migrate(conn.sequelize, databaseName);
+        await ensureRoomActiveSchema(conn.sequelize, databaseName);
       } catch (err) {
         console.warn(`[${databaseName}] skipped: ${err.message}`);
       }
@@ -49,3 +50,6 @@ const migrate = async (sequelize, label) => {
     process.exit(1);
   }
 })();
+}
+
+module.exports = { ensureRoomActiveSchema };

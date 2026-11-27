@@ -50,7 +50,7 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
     setApplyFuture(false);
     setReason('');
     setLoading(true);
-    api.get(`/rent/${invoice.id}/due-date`)
+    api.get(`/rent/${invoice.id}/due-date`, { params: { hostelId: invoice.hostel_id || undefined } })
       .then(({ data }) => {
         const res = extractData(data);
         setInfo(res);
@@ -91,6 +91,7 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
     setSaving(true);
     try {
       const { data } = await api.patch(`/rent/${invoice.id}/due-date`, {
+        hostel_id: invoice.hostel_id || undefined,
         due_date: newDue,
         extension_charge: chargeNum,
         apply_to_future: applyFuture,

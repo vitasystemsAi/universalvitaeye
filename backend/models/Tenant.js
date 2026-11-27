@@ -67,15 +67,23 @@ module.exports = (sequelize, DataTypes) => {
   }, { tableName: 'tenants' });
 
   Tenant.associate = (models) => {
-    if (models.User) Tenant.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' });
-    Tenant.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' });
-    Tenant.belongsTo(models.Room, { foreignKey: 'room_id', as: 'room' });
-    Tenant.belongsTo(models.Bed, { foreignKey: 'bed_id', as: 'bed' });
-    Tenant.hasMany(models.TenantDocument, { foreignKey: 'tenant_id', as: 'documents' });
-    Tenant.hasMany(models.RentPayment, { foreignKey: 'tenant_id', as: 'rentPayments' });
-    Tenant.hasMany(models.Visitor, { foreignKey: 'tenant_id', as: 'visitors' });
-    Tenant.hasMany(models.Complaint, { foreignKey: 'tenant_id', as: 'complaints' });
-    Tenant.hasMany(models.BedAssignment, { foreignKey: 'tenant_id', as: 'bedAssignments' });
+    const link = (target, fn) => {
+      if (!target) return;
+      try {
+        fn();
+      } catch (err) {
+        if (!/alias|already associated/i.test(String(err.message))) throw err;
+      }
+    };
+    link(models.User, () => Tenant.belongsTo(models.User, { foreignKey: 'user_id', as: 'user' }));
+    link(models.Hostel, () => Tenant.belongsTo(models.Hostel, { foreignKey: 'hostel_id', as: 'hostel' }));
+    link(models.Room, () => Tenant.belongsTo(models.Room, { foreignKey: 'room_id', as: 'room' }));
+    link(models.Bed, () => Tenant.belongsTo(models.Bed, { foreignKey: 'bed_id', as: 'bed' }));
+    link(models.TenantDocument, () => Tenant.hasMany(models.TenantDocument, { foreignKey: 'tenant_id', as: 'documents' }));
+    link(models.RentPayment, () => Tenant.hasMany(models.RentPayment, { foreignKey: 'tenant_id', as: 'rentPayments' }));
+    link(models.Visitor, () => Tenant.hasMany(models.Visitor, { foreignKey: 'tenant_id', as: 'visitors' }));
+    link(models.Complaint, () => Tenant.hasMany(models.Complaint, { foreignKey: 'tenant_id', as: 'complaints' }));
+    link(models.BedAssignment, () => Tenant.hasMany(models.BedAssignment, { foreignKey: 'tenant_id', as: 'bedAssignments' }));
   };
 
   return Tenant;

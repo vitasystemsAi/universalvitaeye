@@ -44,7 +44,7 @@ exports.getRevenue = async (req, res, next) => {
     }
 
     const { page, limit, offset } = getPagination(req.query);
-    const where = {
+    let where = {
       paid_amount: { [Op.gt]: 0 },
       status: { [Op.in]: ['paid', 'partial'] },
     };

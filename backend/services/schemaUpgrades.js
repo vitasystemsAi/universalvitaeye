@@ -67,6 +67,19 @@ const COLUMNS = {
   tenants: {
     rent_due_day: { type: DataTypes.TINYINT.UNSIGNED, allowNull: true },
     next_rent_due_date: { type: DataTypes.DATEONLY, allowNull: true },
+    deposit_balance: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+    rent_mandate_id: { type: DataTypes.STRING(64), allowNull: true },
+    rent_mandate_status: {
+      type: DataTypes.ENUM('none', 'pending', 'active', 'paused', 'revoked', 'failed'),
+      allowNull: false,
+      defaultValue: 'none',
+    },
+    rent_mandate_max_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+    rent_mandate_provider: { type: DataTypes.STRING(32), allowNull: true },
+    rent_mandate_consent_at: { type: DataTypes.DATE, allowNull: true },
+    rent_mandate_next_debit_at: { type: DataTypes.DATEONLY, allowNull: true },
+    rent_mandate_last_debit_at: { type: DataTypes.DATE, allowNull: true },
+    rent_mandate_fail_count: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
   },
   rent_payments: {
     original_due_date: { type: DataTypes.DATEONLY, allowNull: true },

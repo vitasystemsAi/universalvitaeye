@@ -17,6 +17,8 @@ import LoginIcon from '@mui/icons-material/Login';
 import { useSnackbar } from 'notistack';
 import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import InactivateTenantDialog from './InactivateTenantDialog';
+import ChangeBedDialog from './ChangeBedDialog';
+import CollectStayDialog from './CollectStayDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, withDemo } from '../../utils/constants';
 import { personPhotoSrc } from '../../utils/demoImages';
@@ -29,13 +31,22 @@ const tenantName = (row) => row?.full_name
 
 const rowKey = (row) => `${row.hostel_id || row.hostel?.id || 'pg'}-${row.id}`;
 
-const deskPath = (row) => {
+const tenantQuery = (row) => {
   const params = new URLSearchParams();
   const hostelId = row.hostel_id || row.hostel?.id;
   if (hostelId) params.set('hostelId', hostelId);
   if (row.source) params.set('source', row.source);
-  const query = params.toString();
+  return params.toString();
+};
+
+const deskPath = (row) => {
+  const query = tenantQuery(row);
   return `/tenants/${row.id}${query ? `?${query}` : ''}`;
+};
+
+const editPath = (row) => {
+  const query = tenantQuery(row);
+  return `/tenants/${row.id}/edit${query ? `?${query}` : ''}`;
 };
 
 const floorName = (floor) => (Number(floor) === 0 ? 'Ground floor' : `Floor ${floor}`);
@@ -72,6 +83,8 @@ const TenantListPage = () => {
   const [accessFilter, setAccessFilter] = useState('');
   const [selected, setSelected] = useState([]);
   const [inactivateTarget, setInactivateTarget] = useState(null);
+  const [bedTarget, setBedTarget] = useState(null);
+  const [collectTarget, setCollectTarget] = useState(null);
   const [moveInTarget, setMoveInTarget] = useState(null);
   const [movingIn, setMovingIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -339,13 +352,13 @@ const TenantListPage = () => {
                       <IconButton size="small" onClick={() => navigate(withDemo(deskPath(row)))}><VisibilityOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     <Tooltip title="Edit profile">
-                      <IconButton size="small" onClick={() => navigate(withDemo(`/tenants/${row.id}/edit`))}><EditOutlinedIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" onClick={() => navigate(withDemo(editPath(row)))}><EditOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     <Tooltip title="Change bed">
-                      <IconButton size="small" onClick={() => navigate(withDemo(`/tenants/${row.id}/edit`))}><MeetingRoomOutlinedIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" onClick={() => setBedTarget(row)}><MeetingRoomOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     <Tooltip title="Record payment">
-                      <IconButton size="small" onClick={() => navigate(withDemo(`/rent/collect`))}><PaymentsOutlinedIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" onClick={() => setCollectTarget(row)}><PaymentsOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                   </TableCell>
                 </TableRow>
@@ -364,6 +377,8 @@ const TenantListPage = () => {
         />
       </Paper>
 
+      <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />
+      <CollectStayDialog tenant={collectTarget} open={Boolean(collectTarget)} onClose={() => setCollectTarget(null)} onDone={fetchTenants} />
       <InactivateTenantDialog
         tenant={inactivateTarget}
         onClose={() => setInactivateTarget(null)}

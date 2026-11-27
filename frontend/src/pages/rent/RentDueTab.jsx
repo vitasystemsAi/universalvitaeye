@@ -347,7 +347,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate }
         <Tooltip title={grouped ? 'Collect oldest invoice first' : 'Collect payment'}>
           <IconButton
             size="small"
-            onClick={() => navigate(`/rent/collect/${invoiceId}`)}
+            onClick={() => navigate(`/rent/collect/${invoiceId}${invoiceRow.hostel_id ? `?hostelId=${invoiceRow.hostel_id}` : ''}`)}
             sx={{ color: brand.greenText, '&:hover': { bgcolor: alpha(brand.greenText, 0.12) } }}
           >
             <PaymentsIcon fontSize="small" />

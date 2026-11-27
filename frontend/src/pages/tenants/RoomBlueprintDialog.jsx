@@ -19,7 +19,7 @@ const sortBeds = (beds = []) => [...beds].sort(
 const floorLabel = (floor) => (Number(floor) === 0 ? 'Ground Floor' : `Floor ${floor}`);
 
 const RoomBlueprintDialog = ({
-  open, onClose, rooms, roomTypeLabel, hostelName, selectedBedId, onConfirm,
+  open, onClose, rooms, roomTypeLabel, hostelName, selectedBedId, allowBedId, onConfirm,
 }) => {
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [pick, setPick] = useState(null);
@@ -127,7 +127,7 @@ const RoomBlueprintDialog = ({
                     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75, mt: 1 }}>
                       {sortBeds(room.beds).map((bed) => {
                         const meta = BED_META[bed.status] || BED_META.maintenance;
-                        const selectable = bed.status === 'vacant';
+                        const selectable = bed.status === 'vacant' || Number(bed.id) === Number(allowBedId);
                         const selected = pick?.bed.id === bed.id;
                         return (
                           <Tooltip key={bed.id} title={`Bed ${bed.bed_number} · ${meta.label}`}>

@@ -78,11 +78,17 @@ const loadOperationalModels = (sequelize) => {
     if (db[name]?.associate) {
       try {
         db[name].associate(db);
-      } catch {
-        // Cross-model associations that need User/master models are skipped safely
+      } catch (err) {
+        console.warn(`Association skipped for ${name}: ${err.message}`);
       }
     }
   });
+  if (db.Tenant && db.Room && !db.Tenant.associations?.room) {
+    db.Tenant.belongsTo(db.Room, { foreignKey: 'room_id', as: 'room' });
+  }
+  if (db.Tenant && db.Bed && !db.Tenant.associations?.bed) {
+    db.Tenant.belongsTo(db.Bed, { foreignKey: 'bed_id', as: 'bed' });
+  }
   return db;
 };
 

@@ -1,31 +1,35 @@
 require('dotenv').config();
-const { sequelize } = require('../models');
 
-(async () => {
+const ensureHostelDatabasesSchema = async (db, log = console.log) => {
   try {
-    await sequelize.authenticate();
-    try {
-      await sequelize.query(`
-        ALTER TABLE hostels
-        ADD COLUMN database_name VARCHAR(64) NULL AFTER contact_email
-      `);
-      console.log('Added hostels.database_name');
-    } catch (err) {
-      if (String(err.message).includes('Duplicate column')) {
-        console.log('hostels.database_name already exists');
-      } else {
-        throw err;
-      }
-    }
-    try {
-      await sequelize.query(`CREATE INDEX idx_hostel_database_name ON hostels (database_name)`);
-    } catch {
-      // index may already exist
-    }
-    console.log('Migration complete');
-    process.exit(0);
-  } catch (error) {
-    console.error(error);
-    process.exit(1);
+    await db.query(`
+      ALTER TABLE hostels
+      ADD COLUMN database_name VARCHAR(64) NULL AFTER contact_email
+    `);
+    log('Added hostels.database_name');
+  } catch (err) {
+    const message = String(err.message);
+    if (/Duplicate column|doesn't exist/i.test(message)) log('hostels.database_name already exists or hostels table is absent');
+    else throw err;
   }
-})();
+  try {
+    await db.query('CREATE INDEX idx_hostel_database_name ON hostels (database_name)');
+  } catch (err) {
+    if (!/doesn't exist/i.test(String(err.message))) log('idx_hostel_database_name already exists');
+  }
+};
+
+if (require.main === module) {
+  const { sequelize } = require('../models');
+  ensureHostelDatabasesSchema(sequelize)
+    .then(() => {
+      console.log('Migration complete');
+      process.exit(0);
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });
+}
+
+module.exports = { ensureHostelDatabasesSchema };

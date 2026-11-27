@@ -76,6 +76,7 @@ const decryptIdNumber = (cipher) => decryptText(cipher);
 const serializeDocument = (doc, { signUrl } = {}) => {
   const json = typeof doc.toJSON === 'function' ? doc.toJSON() : doc;
   const plain = json.id_number_cipher ? decryptIdNumber(json.id_number_cipher) : json.id_number;
+  const masked = plain ? maskId(plain) : (json.id_number_cipher ? '****' : null);
   const filePath = json.file_path;
   const backPath = json.back_file_path;
   const sign = typeof signUrl === 'function' ? signUrl : ((p) => p);
@@ -84,8 +85,8 @@ const serializeDocument = (doc, { signUrl } = {}) => {
     tenant_id: json.tenant_id,
     document_type: json.document_type,
     title: String(json.title || '').replace(/\s-\s[\w\d-]{4,}$/i, ' - ****'),
-    id_number: plain ? maskId(plain) : null,
-    id_mask: plain ? maskId(plain) : null,
+    id_number: masked,
+    id_mask: masked,
     file_path: filePath ? sign(filePath) : null,
     back_file_path: backPath ? sign(backPath) : null,
     expiry_date: json.expiry_date || null,

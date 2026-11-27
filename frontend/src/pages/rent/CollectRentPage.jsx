@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import {
   Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent, Typography, Divider,
@@ -17,6 +17,8 @@ import { METHOD_LABELS } from './rentUtils';
 
 const CollectRentPage = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const hostelId = searchParams.get('hostelId') || undefined;
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [payment, setPayment] = useState(null);
@@ -35,7 +37,7 @@ const CollectRentPage = () => {
   useEffect(() => {
     const fetchPayment = async () => {
       try {
-        const { data } = await api.get(`/rent/${id}`);
+        const { data } = await api.get(`/rent/${id}`, { params: { hostelId } });
         const record = extractData(data);
         setPayment(record);
         const remainingAmt = Math.max(
@@ -55,14 +57,14 @@ const CollectRentPage = () => {
       enqueueSnackbar('Select a rent invoice to collect', { variant: 'warning' });
       navigate('/rent');
     }
-  }, [id, navigate, enqueueSnackbar, setValue]);
+  }, [id, hostelId, navigate, enqueueSnackbar, setValue]);
 
   const onSubmit = async (formData) => {
     setSubmitting(true);
     try {
-      await api.post(`/rent/${id}/collect`, formData);
+      await api.post(`/rent/${id}/collect`, formData, { params: { hostelId } });
       enqueueSnackbar('Payment collected successfully', { variant: 'success' });
-      const { data } = await api.get(`/rent/${id}`);
+      const { data } = await api.get(`/rent/${id}`, { params: { hostelId } });
       const updated = extractData(data);
       setPayment(updated);
       printRentInvoice({

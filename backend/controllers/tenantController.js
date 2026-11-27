@@ -54,6 +54,10 @@ const normalizeAndValidateIdentities = (identities) => {
   for (let i = 0; i < identities.length; i += 1) {
     const identity = identities[i];
     if (!identity?.id_number) continue;
+    if (/^\*+$/.test(String(identity.id_number).trim())) {
+      identity.id_number = '';
+      continue;
+    }
     identity.id_number = String(identity.id_number).toUpperCase().replace(/[\s-]/g, '');
     const format = ID_FORMATS[identity.document_type || identity.id_type];
     if (format && !format.pattern.test(identity.id_number)) {
@@ -137,6 +141,49 @@ const stampGateAccess = async (rows) => {
 
 const INACTIVE_STATUSES = ['inactive', 'moved_out'];
 const DUE_STATUSES = ['pending', 'partial', 'overdue'];
+
+const locateTenantForRequest = async (req, tenantId) => {
+  const master = require('../models');
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const { hostelIdsFor } = require('../helpers/hostelAccess');
+  const id = Number(tenantId);
+  if (!id) return null;
+  const requested = Number(req.query?.hostelId || req.body?.hostel_id || req.body?.hostelId) || null;
+  const owned = await hostelIdsFor(req);
+  if (requested && owned && !owned.includes(requested)) return null;
+
+  const fromHostel = async (hostelId) => {
+    const ctx = await getModelsForHostel(hostelId);
+    if (!ctx.hostel) return null;
+    const tenant = await ctx.models.Tenant.findByPk(id);
+    if (!tenant) return null;
+    if (!ctx.isolated && Number(tenant.hostel_id) !== Number(ctx.hostel.id)) return null;
+    return { ctx, tenant };
+  };
+
+  if (requested) {
+    const hit = await fromHostel(requested);
+    if (hit) return hit;
+  }
+
+  const hostelIds = owned || (await master.Hostel.findAll({
+    where: { database_name: { [Op.ne]: null } },
+    attributes: ['id'],
+  })).map((hostel) => hostel.id);
+  const hits = [];
+  for (const hostelId of hostelIds) {
+    const hit = await fromHostel(hostelId);
+    if (hit) hits.push(hit);
+  }
+  if (hits.length === 1) return hits[0];
+  if (!owned) {
+    const masterTenant = await master.Tenant.findByPk(id);
+    if (!masterTenant) return null;
+    const ctx = await getModelsForHostel(masterTenant.hostel_id);
+    if (!ctx.isolated) return { ctx, tenant: masterTenant };
+  }
+  return null;
+};
 
 /** Rows listed from a branch database carry source=branch; everything else lives in the master DB. */
 const resolveTenantDb = async (req) => {
@@ -490,7 +537,7 @@ exports.getById = async (req, res, next) => {
     if (requestedHostel && await foreignHostel(req, requestedHostel)) {
       return error(res, 'Tenant not found', 404);
     }
-    const db = await resolveTenantDb(req);
+    let db = await resolveTenantDb(req);
 
     if (db === master) {
       const tenant = await Tenant.findByPk(req.params.id, {
@@ -499,9 +546,12 @@ exports.getById = async (req, res, next) => {
           'hostel', 'room', 'bed', 'documents', 'rentPayments',
         ],
       });
-      if (!tenant) return error(res, 'Tenant not found', 404);
-      if (await foreignHostel(req, tenant.hostel_id)) return error(res, 'Tenant not found', 404);
-      return success(res, sanitizeTenantPayload(tenant));
+      if (tenant && !(await foreignHostel(req, tenant.hostel_id))) {
+        return success(res, sanitizeTenantPayload(tenant));
+      }
+      const located = await locateTenantForRequest(req, req.params.id);
+      if (!located?.ctx.isolated) return error(res, 'Tenant not found', 404);
+      db = located.ctx.models;
     }
 
     const tenant = await db.Tenant.findByPk(req.params.id, {
@@ -884,43 +934,54 @@ exports.create = async (req, res, next) => {
 };
 
 exports.update = async (req, res, next) => {
-  const { sequelize } = require('../models');
-  const t = await sequelize.transaction();
+  const master = require('../models');
+  const located = await locateTenantForRequest(req, req.params.id);
+  if (!located) return error(res, 'Tenant not found', 404);
+  const { ctx, tenant } = located;
+  const db = ctx.models;
+  const t = await master.sequelize.transaction();
+  const hostelTx = ctx.isolated ? await ctx.sequelize.transaction() : t;
+  const rollback = async () => {
+    if (ctx.isolated) {
+      try { await hostelTx.rollback(); } catch { /* ignore */ }
+    }
+    try { await t.rollback(); } catch { /* ignore */ }
+  };
   try {
-    const tenant = await Tenant.findByPk(req.params.id, { include: ['user'], transaction: t });
-    if (!tenant) {
-      await t.rollback();
+    const user = await master.User.findByPk(tenant.user_id, { transaction: t });
+    if (!user) {
+      await rollback();
       return error(res, 'Tenant not found', 404);
     }
 
     const body = req.body || {};
     const mobileError = validateMobileFields(body);
     if (mobileError) {
-      await t.rollback();
+      await rollback();
       return error(res, mobileError, 400);
     }
     if (body.status && INACTIVE_STATUSES.includes(body.status) && !INACTIVE_STATUSES.includes(tenant.status)) {
-      await t.rollback();
+      await rollback();
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
     const fullName = body.full_name || tenant.full_name;
     if (body.full_name && !FULL_NAME.test(String(body.full_name).trim())) {
-      await t.rollback();
+      await rollback();
       return error(res, 'Full name must contain letters only', 400);
     }
     const names = splitFullName(fullName, body.first_name, body.last_name);
     const identities = parseMaybeJson(body.identities, []);
     const idError = normalizeAndValidateIdentities(identities);
     if (idError) {
-      await t.rollback();
+      await rollback();
       return error(res, idError, 400);
     }
 
-    await tenant.user.update({
+    await user.update({
       first_name: names.first_name,
       last_name: names.last_name,
-      phone: body.phone !== undefined ? body.phone : tenant.user.phone,
-      email: body.email || tenant.user.email,
+      phone: body.phone !== undefined ? body.phone : user.phone,
+      email: body.email || user.email,
     }, { transaction: t });
 
     const tenantData = pickTenantFields(body);
@@ -928,40 +989,92 @@ exports.update = async (req, res, next) => {
     if (req.files?.photo?.[0]) {
       tenantData.photo = `/uploads/tenants/${req.files.photo[0].filename}`;
     }
-    if (identities.length) syncIdNumberColumns(tenantData, identities);
+    if (identities.some((row) => row.id_number)) syncIdNumberColumns(tenantData, identities);
 
     if (body.hostel_id) tenantData.hostel_id = Number(body.hostel_id);
-    if (body.room_id !== undefined) tenantData.room_id = body.room_id ? Number(body.room_id) : null;
-    if (body.bed_id !== undefined) tenantData.bed_id = body.bed_id ? Number(body.bed_id) : null;
+    const nextBedId = body.bed_id !== undefined && body.bed_id !== '' ? Number(body.bed_id) : tenant.bed_id;
+    if (body.bed_id !== undefined && !body.bed_id) tenantData.bed_id = null;
+    if (nextBedId && Number(nextBedId) !== Number(tenant.bed_id)) {
+      const bed = await db.Bed.findByPk(nextBedId, { transaction: hostelTx });
+      const roomId = body.room_id ? Number(body.room_id) : null;
+      if (!bed || (roomId && bed.room_id !== roomId)) {
+        await rollback();
+        return error(res, 'Selected bed not found in this room', 404);
+      }
+      if (bed.status !== 'vacant') {
+        await rollback();
+        return error(res, `Bed ${bed.bed_number} is no longer available. Please pick another bed.`, 409);
+      }
+      if (tenant.bed_id) {
+        await db.Bed.update({ status: 'vacant' }, { where: { id: tenant.bed_id }, transaction: hostelTx });
+        const stillOccupied = await db.Bed.count({
+          where: { room_id: tenant.room_id, status: 'occupied' },
+          transaction: hostelTx,
+        });
+        if (!stillOccupied && tenant.room_id) {
+          await db.Room.update({ status: 'vacant' }, { where: { id: tenant.room_id }, transaction: hostelTx });
+        }
+        await db.BedAssignment.update({
+          status: 'transferred',
+          vacated_at: new Date(),
+        }, {
+          where: { tenant_id: tenant.id, bed_id: tenant.bed_id, status: 'active' },
+          transaction: hostelTx,
+        });
+      }
+      await bed.update({ status: 'occupied' }, { transaction: hostelTx });
+      await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id }, transaction: hostelTx });
+      await db.BedAssignment.create({
+        bed_id: bed.id,
+        tenant_id: tenant.id,
+        assigned_by: req.user.id,
+        status: 'active',
+      }, { transaction: hostelTx });
+      tenantData.bed_id = bed.id;
+      tenantData.room_id = bed.room_id;
+    } else if (body.room_id !== undefined) {
+      tenantData.room_id = body.room_id ? Number(body.room_id) : null;
+    }
     if (body.rent_due_day !== undefined && body.rent_due_day !== '') {
       const day = Number(body.rent_due_day);
       if (!Number.isInteger(day) || day < 1 || day > 28) {
-        await t.rollback();
+        await rollback();
         return error(res, 'Rent due day must be between 1 and 28', 422);
       }
       tenantData.rent_due_day = day;
     }
     if (body.status) tenantData.status = body.status;
 
-    await tenant.update(tenantData, { transaction: t });
+    await tenant.update(tenantData, { transaction: hostelTx });
 
-    if (identities.length) {
+    if (identities.some((row) => row.id_number)) {
       await saveIdentityDocuments({
         tenantId: tenant.id,
         identities,
         files: req.files,
         userId: req.user.id,
-        transaction: t,
+        transaction: hostelTx,
+        DocumentModel: db.TenantDocument,
       });
     }
 
+    if (ctx.isolated) await hostelTx.commit();
     await t.commit();
-    const result = await Tenant.findByPk(tenant.id, {
-      include: ['user', 'hostel', 'room', 'bed', 'documents'],
+    const fresh = await db.Tenant.findByPk(tenant.id, {
+      include: [
+        { model: db.Room, as: 'room', required: false },
+        { model: db.Bed, as: 'bed', required: false },
+      ],
     });
-    return success(res, result, 'Tenant updated successfully');
+    const json = sanitizeTenantPayload(fresh || tenant);
+    json.user = user;
+    json.hostel = ctx.hostel
+      ? { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName }
+      : null;
+    if (ctx.isolated) json.source = 'branch';
+    return success(res, json, 'Tenant updated successfully');
   } catch (err) {
-    await t.rollback();
+    await rollback();
     next(err);
   }
 };

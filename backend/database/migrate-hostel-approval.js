@@ -1,10 +1,8 @@
 require('dotenv').config();
-const { sequelize } = require('../models');
 
-(async () => {
+const ensureHostelApprovalSchema = async (db, log = console.log) => {
   try {
-    await sequelize.authenticate();
-    await sequelize.query(`
+    await db.query(`
       ALTER TABLE hostels
       MODIFY COLUMN status ENUM(
         'pending_approval',
@@ -15,10 +13,21 @@ const { sequelize } = require('../models');
         'rejected'
       ) DEFAULT 'pending_approval'
     `);
-    console.log('Hostel approval statuses ready');
-    process.exit(0);
-  } catch (error) {
-    console.error(error);
-    process.exit(1);
+    log('Hostel approval statuses ready');
+  } catch (err) {
+    if (/doesn't exist/i.test(String(err.message))) log('hostels table absent, approval statuses skipped');
+    else throw err;
   }
-})();
+};
+
+if (require.main === module) {
+  const { sequelize } = require('../models');
+  ensureHostelApprovalSchema(sequelize)
+    .then(() => process.exit(0))
+    .catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });
+}
+
+module.exports = { ensureHostelApprovalSchema };

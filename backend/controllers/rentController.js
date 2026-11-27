@@ -128,7 +128,7 @@ exports.getAll = async (req, res, next) => {
     }
 
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
-    if (ownedIds) return listOwnedRent(req, res, ownedIds);
+    if (ownedIds && req.user?.role !== 'tenant') return listOwnedRent(req, res, ownedIds);
 
     await runRentCycle().catch(() => {});
     const { page, limit, offset } = getPagination(req.query);
@@ -182,8 +182,107 @@ exports.getAll = async (req, res, next) => {
   }
 };
 
+const locateRentPayment = async (req, paymentId) => {
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const access = require('../helpers/hostelAccess');
+  const id = Number(paymentId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+
+  const requested = Number(req.query?.hostelId || req.body?.hostel_id) || null;
+  const owned = await access.hostelIdsFor(req);
+  if (requested && owned && !owned.includes(requested)) return null;
+
+  const search = async (hostelId) => {
+    const ctx = await getModelsForHostel(hostelId);
+    if (!ctx.hostel) return null;
+    const payment = await ctx.models.RentPayment.findByPk(id);
+    if (!payment) return null;
+    if (!ctx.isolated && Number(payment.hostel_id) !== Number(ctx.hostel.id)) return null;
+    if (!ctx.isolated && await access.foreignHostel(req, payment.hostel_id)) return null;
+    return { ...ctx, payment };
+  };
+
+  if (requested) return search(requested);
+
+  if (owned) {
+    const hits = [];
+    for (const hostelId of owned) {
+      const hit = await search(hostelId);
+      if (hit) hits.push(hit);
+    }
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  const masterPayment = await RentPayment.findByPk(id);
+  if (masterPayment && !(await access.foreignHostel(req, masterPayment.hostel_id))) {
+    const master = require('../models');
+    return {
+      hostel: null,
+      models: master,
+      sequelize: master.sequelize,
+      isolated: false,
+      databaseName: null,
+      payment: masterPayment,
+    };
+  }
+
+  const branches = await Hostel.findAll({
+    where: { database_name: { [Op.ne]: null } },
+    attributes: ['id'],
+  });
+  const hits = [];
+  for (const hostel of branches) {
+    const hit = await search(hostel.id);
+    if (hit?.isolated) hits.push(hit);
+  }
+  return hits.length === 1 ? hits[0] : null;
+};
+
+const branchInvoiceJson = async (located) => {
+  const master = require('../models');
+  const json = located.payment.toJSON();
+  const tenant = located.payment.tenant_id
+    ? await located.models.Tenant.findByPk(located.payment.tenant_id)
+    : null;
+  const room = located.payment.room_id
+    ? await located.models.Room.findByPk(located.payment.room_id, { attributes: ['id', 'room_number'] })
+    : null;
+  const user = tenant?.user_id
+    ? await master.User.findByPk(tenant.user_id, { attributes: ['first_name', 'last_name', 'email', 'phone'] })
+    : null;
+  json.tenant = tenant ? { ...tenant.toJSON(), user: user ? user.toJSON() : null } : null;
+  json.room = room ? room.toJSON() : null;
+  json.hostel = located.hostel ? {
+    id: located.hostel.id,
+    name: located.hostel.name,
+    address: located.hostel.address,
+    city: located.hostel.city,
+    state: located.hostel.state,
+    pincode: located.hostel.pincode,
+    contact_phone: located.hostel.contact_phone,
+    contact_email: located.hostel.contact_email,
+  } : null;
+  if (!json.lines?.length) {
+    json.lines = [{
+      category: 'rent',
+      label: 'Room rent',
+      amount: Number(json.amount || json.total_amount) || 0,
+      sort_order: 0,
+    }];
+  }
+  return json;
+};
+
 exports.getById = async (req, res, next) => {
   try {
+    const located = await locateRentPayment(req, req.params.id);
+    if (!located) return error(res, 'Payment not found', 404);
+    if (located.isolated) {
+      const ownership = await assertTenantOwnsRecord(req, res, located.payment.tenant_id);
+      if (ownership.forbidden) return ownership.response;
+      return success(res, await branchInvoiceJson(located));
+    }
+
     const { RentPaymentLine } = require('../models');
     const payment = await RentPayment.findByPk(req.params.id, {
       include: [
@@ -266,9 +365,67 @@ exports.setLines = async (req, res, next) => {
   }
 };
 
+exports.recordCharge = async (req, res, next) => {
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const { foreignHostel } = require('../helpers/hostelAccess');
+  const hostelId = Number(req.body.hostel_id || req.body.hostelId);
+  const tenantId = Number(req.body.tenant_id);
+  if (!hostelId || !tenantId) return error(res, 'Select a hostel and tenant', 400);
+  if (await foreignHostel(req, hostelId)) return error(res, 'Tenant not found', 404);
+  const ctx = await getModelsForHostel(hostelId);
+  if (!ctx.hostel) return error(res, 'Hostel not found', 404);
+  const tenant = await ctx.models.Tenant.findByPk(tenantId);
+  if (!tenant) return error(res, 'Tenant not found', 404);
+  const amount = round2(req.body.amount);
+  if (!(amount > 0)) return error(res, 'Amount must be greater than 0', 400);
+  const paidNow = req.body.paid_amount === undefined || req.body.paid_amount === ''
+    ? amount
+    : round2(req.body.paid_amount);
+  if (paidNow - amount > 0.009) return error(res, 'Paid amount cannot exceed the charge', 400);
+
+  const t = await ctx.sequelize.transaction();
+  try {
+    const payment = await ctx.models.RentPayment.create({
+      tenant_id: tenant.id,
+      hostel_id: ctx.hostel.id,
+      room_id: tenant.room_id,
+      amount,
+      total_amount: amount,
+      paid_amount: 0,
+      due_date: dayjs().format('YYYY-MM-DD'),
+      month_year: dayjs().format('YYYY-MM'),
+      status: 'pending',
+      notes: String(req.body.notes || 'Additional charge').slice(0, 500),
+      receipt_number: generateReceiptNumber(),
+      invoice_number: generateInvoiceNumber(),
+    }, { transaction: t });
+    let saved = payment;
+    if (paidNow > 0) {
+      const result = await applyCollection({
+        paymentId: payment.id,
+        paidAmount: paidNow,
+        method: req.body.payment_method,
+        reference: req.body.payment_reference,
+        collectedBy: req.user.id,
+        paidDate: req.body.paid_date,
+        transaction: t,
+        models: ctx.models,
+      });
+      saved = result.payment;
+    }
+    await t.commit();
+    return created(res, saved, 'Payment recorded');
+  } catch (err) {
+    await t.rollback();
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    next(err);
+  }
+};
+
 exports.collectPayment = async (req, res, next) => {
-  const { sequelize } = require('../models');
-  const t = await sequelize.transaction();
+  const located = await locateRentPayment(req, req.params.id);
+  if (!located) return error(res, 'Payment not found', 404);
+  const t = await located.sequelize.transaction();
   try {
     const result = await applyCollection({
       paymentId: req.params.id,
@@ -278,9 +435,11 @@ exports.collectPayment = async (req, res, next) => {
       collectedBy: req.user.id,
       paidDate: req.body.paid_date,
       transaction: t,
+      models: located.models,
     });
     await t.commit();
-    require('../services/gateSync').syncPerson(result.payment.hostel_id, 'resident', result.payment.tenant_id).catch(() => {});
+    const hostelId = located.hostel?.id || result.payment.hostel_id;
+    require('../services/gateSync').syncPerson(hostelId, 'resident', result.payment.tenant_id).catch(() => {});
     return success(
       res,
       result.payment,
@@ -296,7 +455,8 @@ exports.collectPayment = async (req, res, next) => {
 /** BIC-054 — owner/supervisor clears automated late fee; balance drops by penalty_amount. */
 exports.waiveLateFee = async (req, res, next) => {
   try {
-    const payment = await RentPayment.findByPk(req.params.id);
+    const located = await locateRentPayment(req, req.params.id);
+    const payment = located?.payment;
     if (!payment) return error(res, 'Payment not found', 404);
     if (!UNPAID_STATUSES.includes(payment.status)) {
       return error(res, 'Only unpaid invoices can waive a late fee', 422);
@@ -326,8 +486,8 @@ exports.waiveLateFee = async (req, res, next) => {
   }
 };
 
-const isLatestInvoice = async (payment, transaction) => {
-  const later = await RentPayment.count({
+const isLatestInvoice = async (payment, transaction, RentPaymentModel = RentPayment) => {
+  const later = await RentPaymentModel.count({
     where: {
       tenant_id: payment.tenant_id,
       id: { [Op.ne]: payment.id },
@@ -342,9 +502,10 @@ const isLatestInvoice = async (payment, transaction) => {
 /** Data the "Change due date" dialog needs: actual due date, pro-rata basis and billing cycle. */
 exports.getDueDateInfo = async (req, res, next) => {
   try {
-    const payment = await RentPayment.findByPk(req.params.id);
+    const located = await locateRentPayment(req, req.params.id);
+    const payment = located?.payment;
     if (!payment) return error(res, 'Payment not found', 404);
-    const tenant = await Tenant.findByPk(payment.tenant_id, {
+    const tenant = await located.models.Tenant.findByPk(payment.tenant_id, {
       attributes: ['id', 'move_in_date', 'monthly_rent', 'rent_due_day', 'next_rent_due_date'],
     });
     const actualDue = payment.original_due_date || payment.due_date;
@@ -358,7 +519,7 @@ exports.getDueDateInfo = async (req, res, next) => {
       due_date: payment.due_date,
       actual_due_date: actualDue,
       month_days: dayjs(actualDue).daysInMonth(),
-      is_latest: await isLatestInvoice(payment),
+      is_latest: await isLatestInvoice(payment, undefined, located.models.RentPayment),
       tenant: tenant ? {
         move_in_date: tenant.move_in_date,
         monthly_rent: Number(tenant.monthly_rent) || 0,
@@ -376,14 +537,15 @@ exports.getDueDateInfo = async (req, res, next) => {
  * pro-rata by default; the charge is editable and replaces any earlier extension charge.
  */
 exports.updateDueDate = async (req, res, next) => {
-  const { sequelize } = require('../models');
-  const t = await sequelize.transaction();
+  const located = await locateRentPayment(req, req.params.id);
+  if (!located) return error(res, 'Payment not found', 404);
+  const t = await located.sequelize.transaction();
   const fail = async (message, status = 400) => {
     await t.rollback();
     return error(res, message, status);
   };
   try {
-    const payment = await RentPayment.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
+    const payment = await located.models.RentPayment.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
     if (!payment) return fail('Payment not found', 404);
     if (['paid', 'cancelled'].includes(payment.status)) return fail('Due date can only be changed on unpaid invoices');
 
@@ -404,7 +566,7 @@ exports.updateDueDate = async (req, res, next) => {
     const newTotal = round2(Number(payment.total_amount) - (Number(payment.extension_charge) || 0) + charge);
     if (paid - newTotal > 0.009) return fail('Invoice total cannot be less than the amount already paid');
 
-    if (req.body.apply_to_future && !(await isLatestInvoice(payment, t))) {
+    if (req.body.apply_to_future && !(await isLatestInvoice(payment, t, located.models.RentPayment))) {
       return fail('"Apply to future months" is only available on the tenant\'s latest invoice');
     }
 
@@ -429,7 +591,7 @@ exports.updateDueDate = async (req, res, next) => {
 
     let future = null;
     if (req.body.apply_to_future) {
-      const tenant = await Tenant.findByPk(payment.tenant_id, { transaction: t });
+      const tenant = await located.models.Tenant.findByPk(payment.tenant_id, { transaction: t });
       const day = newDue.date();
       const nextDue = nextCycleAfter(newDue, day).format('YYYY-MM-DD');
       await tenant.update({ rent_due_day: day, next_rent_due_date: nextDue }, { transaction: t });
@@ -449,6 +611,79 @@ exports.updateDueDate = async (req, res, next) => {
  * Payment log for a date range. Uses finance transactions (one per collection / split) and falls back
  * to the invoice itself for paid invoices that pre-date transaction logging.
  */
+const historyEntriesForHostel = async (ctx, range) => {
+  const hostelFilter = ctx.isolated ? {} : { hostel_id: ctx.hostel.id };
+  const txns = await ctx.models.FinanceTransaction.findAll({
+    where: {
+      ...hostelFilter,
+      type: 'income',
+      reference_type: 'rent_payment',
+      transaction_date: { [Op.between]: range },
+    },
+    order: [['transaction_date', 'DESC'], ['id', 'DESC']],
+  });
+  const payIds = [...new Set(txns.map((ft) => ft.reference_id).filter(Boolean))];
+  const payments = payIds.length
+    ? await ctx.models.RentPayment.findAll({
+      where: { id: { [Op.in]: payIds } },
+      include: [
+        { model: ctx.models.Tenant, as: 'tenant', required: false },
+        { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+      ],
+    })
+    : [];
+  const byId = new Map(payments.map((payment) => [payment.id, payment]));
+  const userIds = payments.map((payment) => payment.tenant?.user_id).filter(Boolean);
+  const users = userIds.length
+    ? await User.findAll({ where: { id: userIds }, attributes: ['id', 'first_name', 'last_name', 'phone'] })
+    : [];
+  const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+  return txns.map((ft) => {
+    const payment = byId.get(ft.reference_id);
+    const tenant = payment?.tenant;
+    const user = tenant ? userMap[tenant.user_id] : null;
+    const desc = ft.description || '';
+    const methodMatch = /\(([^)]+)\)/.exec(desc);
+    const refMatch = / - Ref (.+)$/.exec(desc);
+    return {
+      id: `b${ctx.hostel.id}-t${ft.id}`,
+      date: ft.transaction_date,
+      amount: Number(ft.amount) || 0,
+      method: (methodMatch && METHOD_BY_LABEL[methodMatch[1]]) || payment?.payment_method || 'cash',
+      reference: refMatch ? refMatch[1] : (payment?.payment_reference || ''),
+      type: desc.startsWith('Registration') ? 'Registration' : 'Rent',
+      rent_payment_id: payment?.id || null,
+      invoice_number: payment?.invoice_number || null,
+      month_year: payment?.month_year || null,
+      tenant_name: tenant?.full_name?.trim()
+        || `${user?.first_name || ''} ${user?.last_name || ''}`.trim()
+        || '—',
+      tenant_phone: user?.phone || '',
+      hostel_name: ctx.hostel.name,
+      room_number: payment?.room?.room_number || '—',
+    };
+  });
+};
+
+const historyResponse = (res, range, entries) => {
+  const byMethod = Object.fromEntries(PAYMENT_METHODS.map((method) => [method, { amount: 0, count: 0 }]));
+  entries.forEach((entry) => {
+    const bucket = byMethod[entry.method] || (byMethod[entry.method] = { amount: 0, count: 0 });
+    bucket.amount += entry.amount;
+    bucket.count += 1;
+  });
+  return success(res, {
+    from: range[0],
+    to: range[1],
+    entries,
+    summary: {
+      total: entries.reduce((sum, entry) => sum + entry.amount, 0),
+      count: entries.length,
+      by_method: byMethod,
+    },
+  });
+};
+
 exports.getHistory = async (req, res, next) => {
   try {
     const from = dayjs(req.query.from || dayjs().subtract(29, 'day'));
@@ -457,6 +692,20 @@ exports.getHistory = async (req, res, next) => {
       return error(res, 'Invalid date range', 400);
     }
     const range = [from.format('YYYY-MM-DD'), to.format('YYYY-MM-DD')];
+    const owned = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (owned) {
+      const { getModelsForHostel } = require('../helpers/hostelContext');
+      const requested = req.query.hostelId ? Number(req.query.hostelId) : null;
+      const ids = requested ? (owned.includes(requested) ? [requested] : []) : owned;
+      const entries = [];
+      for (const hostelId of ids) {
+        const ctx = await getModelsForHostel(hostelId);
+        if (!ctx.hostel) continue;
+        entries.push(...await historyEntriesForHostel(ctx, range));
+      }
+      entries.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      return historyResponse(res, range, entries);
+    }
     const hostelWhere = req.query.hostelId ? { hostel_id: Number(req.query.hostelId) } : {};
 
     const txns = await FinanceTransaction.findAll({

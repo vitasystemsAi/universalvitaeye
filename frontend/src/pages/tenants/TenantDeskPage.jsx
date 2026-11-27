@@ -20,6 +20,8 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { displayEmail, formatCurrency, withDemo } from '../../utils/constants';
 import { personPhotoSrc } from '../../utils/demoImages';
 import InactivateTenantDialog from './InactivateTenantDialog';
+import ChangeBedDialog from './ChangeBedDialog';
+import CollectStayDialog from './CollectStayDialog';
 
 const cardSx = { p: 2, border: '1px solid #E6E8EF', borderRadius: 3, bgcolor: '#fff', height: '100%' };
 const labelSx = { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', color: '#94A3B8', textTransform: 'uppercase' };
@@ -67,6 +69,8 @@ const TenantDeskPage = () => {
   const [savingDay, setSavingDay] = useState(false);
   const [menuEl, setMenuEl] = useState(null);
   const [inactivate, setInactivate] = useState(false);
+  const [changeBed, setChangeBed] = useState(false);
+  const [collectOpen, setCollectOpen] = useState(false);
   const [openDay, setOpenDay] = useState('');
   const [visibleDays, setVisibleDays] = useState(5);
   const [syncing, setSyncing] = useState(false);
@@ -104,8 +108,6 @@ const TenantDeskPage = () => {
   const device = log?.devices?.[0];
   const days = log?.days || [];
   const shown = days.slice(0, visibleDays);
-  const openInvoice = (Array.isArray(payments) ? payments : []).find((row) => row.status && row.status !== 'paid' && row.status !== 'cancelled');
-
   const saveDueDay = async () => {
     const day = Number(dueDay);
     if (!Number.isInteger(day) || day < 1 || day > 28) {
@@ -191,11 +193,11 @@ const TenantDeskPage = () => {
             </Box>
           </Box>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <Button variant="contained" startIcon={<PaymentsOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2, bgcolor: '#4F46E5' }} onClick={() => navigate(withDemo(openInvoice ? `/rent/collect/${openInvoice.id}` : '/rent'))}>
+            <Button variant="contained" startIcon={<PaymentsOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2, bgcolor: '#4F46E5' }} onClick={() => setCollectOpen(true)}>
               Record Payment
             </Button>
-            <Button variant="outlined" startIcon={<EditOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit`))}>Edit Profile</Button>
-            <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit`))}>Change Bed</Button>
+            <Button variant="outlined" startIcon={<EditOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit?hostelId=${tenant.hostel_id || ''}&source=${tenant.source || 'branch'}`))}>Edit Profile</Button>
+            <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setChangeBed(true)}>Change Bed</Button>
             <Button variant="outlined" startIcon={<MoreHorizIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={(event) => setMenuEl(event.currentTarget)}>More Actions</Button>
             <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setInactivate(true)}>Delete</Button>
           </Box>
@@ -231,6 +233,41 @@ const TenantDeskPage = () => {
           <Field label="Monthly rent due day" value={tenant.rent_due_day ? `Day ${tenant.rent_due_day}` : 'Not set'} />
         </Paper>
       </Box>
+
+      <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+          <Typography sx={{ fontWeight: 800 }}>Payment history</Typography>
+          <Button size="small" variant="contained" onClick={() => setCollectOpen(true)} sx={{ textTransform: 'none', bgcolor: '#4F46E5' }}>Collect</Button>
+        </Box>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>Month</TableCell>
+              <TableCell align="right">Total</TableCell>
+              <TableCell align="right">Paid</TableCell>
+              <TableCell align="right">Due</TableCell>
+              <TableCell>Status</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {payments.length === 0 && (
+              <TableRow><TableCell colSpan={5} sx={{ color: '#64748B' }}>No invoices yet</TableCell></TableRow>
+            )}
+            {payments.map((row) => {
+              const due = Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
+              return (
+                <TableRow key={row.id}>
+                  <TableCell>{row.month_year ? dayjs(`${row.month_year}-01`).format('MMM YYYY') : row.invoice_number || 'Charge'}</TableCell>
+                  <TableCell align="right">{formatCurrency(row.total_amount)}</TableCell>
+                  <TableCell align="right">{formatCurrency(row.paid_amount)}</TableCell>
+                  <TableCell align="right">{formatCurrency(due)}</TableCell>
+                  <TableCell>{row.status}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </Paper>
 
       <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5, display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
         <Box>
@@ -358,6 +395,8 @@ const TenantDeskPage = () => {
         )}
       </Paper>
 
+      <ChangeBedDialog tenant={changeBed ? tenant : null} open={changeBed} onClose={() => setChangeBed(false)} onDone={load} />
+      <CollectStayDialog tenant={tenant} payments={payments} open={collectOpen} onClose={() => setCollectOpen(false)} onDone={load} />
       <InactivateTenantDialog
         tenant={inactivate ? tenant : null}
         onClose={() => setInactivate(false)}

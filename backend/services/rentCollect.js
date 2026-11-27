@@ -3,7 +3,7 @@
  * Never create a second rent table — both paths update rent_payments + finance_transactions.
  */
 const dayjs = require('dayjs');
-const { RentPayment, FinanceTransaction } = require('../models');
+const masterModels = require('../models');
 
 const PAYMENT_METHODS = ['cash', 'upi', 'card', 'bank', 'online'];
 const PAYMENT_METHOD_LABELS = {
@@ -40,8 +40,10 @@ const applyCollection = async ({
   collectedBy,
   paidDate,
   transaction,
+  models,
 }) => {
-  const payment = await RentPayment.findByPk(paymentId, {
+  const db = models || masterModels;
+  const payment = await db.RentPayment.findByPk(paymentId, {
     transaction,
     lock: transaction.LOCK.UPDATE,
   });
@@ -91,7 +93,7 @@ const applyCollection = async ({
     collected_by: collectedBy || payment.collected_by,
   }, { transaction });
 
-  await FinanceTransaction.create({
+  await db.FinanceTransaction.create({
     hostel_id: payment.hostel_id,
     type: 'income',
     category: 'rent',

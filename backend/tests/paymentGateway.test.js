@@ -58,4 +58,22 @@ describe('payment gateway adapter', () => {
       .digest('hex');
     expect(mock.verifyWebhook(raw, good)).toBe(true);
   });
+
+  it('rejects the old built-in mock secret when none is configured', () => {
+    const prev = process.env.PAYMENT_WEBHOOK_SECRET;
+    const prevKey = process.env.RAZORPAY_KEY_SECRET;
+    delete process.env.PAYMENT_WEBHOOK_SECRET;
+    delete process.env.RAZORPAY_KEY_SECRET;
+    try {
+      const raw = '{"event":"payment.captured"}';
+      const forged = require('crypto').createHmac('sha256', 'mock-webhook-secret').update(raw).digest('hex');
+      expect(mock.verifyWebhook(raw, forged)).toBe(false);
+      expect(mock.verifyCheckout({ orderId: 'order_1', paymentId: 'pay_1', signature: forged })).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.PAYMENT_WEBHOOK_SECRET;
+      else process.env.PAYMENT_WEBHOOK_SECRET = prev;
+      if (prevKey === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+      else process.env.RAZORPAY_KEY_SECRET = prevKey;
+    }
+  });
 });

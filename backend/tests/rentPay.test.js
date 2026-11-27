@@ -163,4 +163,60 @@ describe('TC-E tenant self-pay', () => {
       .send({ gateway_order_id: created.body.data.order_id });
     expect(other.status).toBe(403);
   });
+
+  test('TC-E-21 cash collected after the order keeps the capture and refunds the extra', async () => {
+    const { RentPayment, PaymentOrder, FinanceTransaction } = require('../models');
+    const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
+    const mock = require('../services/gateways/mock');
+    const dayjs = require('dayjs');
+    const invoice = await RentPayment.create({
+      tenant_id: fx().tenant.id,
+      hostel_id: fx().hostel.id,
+      amount: 10000,
+      total_amount: 10000,
+      paid_amount: 0,
+      due_date: dayjs().format('YYYY-MM-DD'),
+      status: 'pending',
+      receipt_number: generateReceiptNumber(),
+      invoice_number: generateInvoiceNumber(),
+      month_year: dayjs().format('YYYY-MM'),
+    });
+
+    const created = await request(app)
+      .post(`/api/rent/${invoice.id}/pay`)
+      .set(auth(tenantToken));
+    expect(created.status).toBe(200);
+    expect(created.body.data.amount).toBe(10000);
+
+    const cash = await request(app)
+      .post(`/api/rent/${invoice.id}/collect`)
+      .set(auth(ownerToken))
+      .send({ paid_amount: 2000, payment_method: 'cash' });
+    expect(cash.status).toBe(200);
+
+    const before = mock.refundsIssued.length;
+    const body = capturedPayload(created.body.data.order_id, 'pay_tc_partial', 1000000);
+    const res = await request(app)
+      .post('/api/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('X-Razorpay-Signature', sign(body))
+      .send(body);
+    expect(res.status).toBe(200);
+
+    const saved = await RentPayment.findByPk(invoice.id);
+    expect(saved.status).toBe('paid');
+    expect(Number(saved.paid_amount)).toBe(10000);
+
+    const order = await PaymentOrder.findOne({ where: { gateway_order_id: created.body.data.order_id } });
+    expect(order.status).toBe('paid');
+
+    const refund = mock.refundsIssued.slice(before).find((row) => row.payment_id === 'pay_tc_partial');
+    expect(refund).toBeTruthy();
+    expect(refund.amount).toBe(200000);
+
+    const txns = await FinanceTransaction.findAll({
+      where: { reference_type: 'rent_payment', reference_id: invoice.id },
+    });
+    expect(txns.map((row) => Number(row.amount)).sort((a, b) => a - b)).toEqual([2000, 8000]);
+  });
 });
