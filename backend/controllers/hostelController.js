@@ -281,6 +281,7 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const data = { ...req.body, owner_id: req.user.id };
+    if (data.code != null) data.code = String(data.code).trim();
     sanitizeListingFields(data, req.user.role);
     if (req.user.role === 'super_admin' && req.body.owner_id) {
       data.owner_id = req.body.owner_id;
@@ -344,6 +345,7 @@ exports.update = async (req, res, next) => {
     if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
 
     const payload = { ...req.body };
+    if (payload.code != null) payload.code = String(payload.code).trim();
     sanitizeListingFields(payload, req.user.role);
     // Owners may only flip an approved hostel between active and inactive.
     // Approval, rejection, and hold stay with Super Admin.

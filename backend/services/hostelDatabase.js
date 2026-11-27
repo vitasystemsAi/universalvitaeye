@@ -136,7 +136,7 @@ const seedHostelMeta = async (models, hostel) => {
     id: hostel.id,
     owner_id: hostel.owner_id,
     name: hostel.name,
-    code: hostel.code,
+    code: hostel.code == null ? hostel.code : String(hostel.code).trim(),
     description: hostel.description,
     address: hostel.address,
     city: hostel.city,

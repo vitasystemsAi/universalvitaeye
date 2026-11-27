@@ -8,7 +8,13 @@ const { sequelize } = require('../models');
 const ensureDailyStaySchema = async (db = sequelize, log = console.log) => {
   const qi = db.getQueryInterface();
   const add = async (table, col, ddl) => {
-    const desc = await qi.describeTable(table);
+    let desc;
+    try {
+      desc = await qi.describeTable(table);
+    } catch {
+      log(`${table} missing — skip ${col}`);
+      return;
+    }
     if (!desc[col]) await db.query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
   };
   await add('hostels', 'stay_mode', "stay_mode ENUM('monthly','daily','both') NOT NULL DEFAULT 'monthly'");

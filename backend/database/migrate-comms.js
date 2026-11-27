@@ -70,7 +70,13 @@ const ensureCommsSchema = async (db = sequelize, log = console.log) => {
     catch { await db.query(sql); log(`Created ${name}`); }
   }
   const add = async (table, col, ddl) => {
-    const desc = await qi.describeTable(table);
+    let desc;
+    try {
+      desc = await qi.describeTable(table);
+    } catch {
+      log(`${table} missing — skip ${col}`);
+      return;
+    }
     if (!desc[col]) await db.query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
   };
   await add('users', 'wa_opt_in', 'wa_opt_in TINYINT(1) NOT NULL DEFAULT 0');

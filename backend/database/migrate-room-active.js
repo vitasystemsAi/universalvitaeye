@@ -10,15 +10,16 @@ const STATEMENTS = [
 ];
 
 const ensureRoomActiveSchema = async (sequelize, label = 'db') => {
+  const log = typeof label === 'function' ? label : (msg) => console.log(`[${label}] ${msg}`);
   for (const sql of STATEMENTS) {
     try {
       await sequelize.query(sql);
-      console.log(`[${label}] OK: ${sql.slice(23, 70)}`);
+      log(`OK: ${sql.slice(23, 70)}`);
     } catch (err) {
       if (String(err.message).includes('Duplicate column')) {
-        console.log(`[${label}] exists: ${sql.slice(23, 70)}`);
+        log(`exists: ${sql.slice(23, 70)}`);
       } else if (String(err.message).includes("doesn't exist")) {
-        console.log(`[${label}] no rooms table, skipped`);
+        log('no rooms table, skipped');
         return;
       } else {
         throw err;

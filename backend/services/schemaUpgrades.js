@@ -112,8 +112,12 @@ const upgradeDatabase = async (sequelize, label) => {
     }
     for (const [column, definition] of Object.entries(columns)) {
       if (existing[column]) continue;
-      await qi.addColumn(table, column, definition);
-      logger.info(`Schema upgrade: added ${table}.${column} (${label})`);
+      try {
+        await qi.addColumn(table, column, definition);
+        logger.info(`Schema upgrade: added ${table}.${column} (${label})`);
+      } catch (err) {
+        logger.warn(`Schema upgrade: ${table}.${column} skipped (${label}): ${err.message}`);
+      }
     }
   }
 };
@@ -399,7 +403,12 @@ const runSchemaUpgrades = async () => {
   }
 
   const { getHostelConnection } = require('./hostelDatabase');
-  const branches = await Hostel.findAll({ where: {}, attributes: ['id', 'database_name'] });
+  // Soft-deleted hostels stay out of the default scope, but their database_name
+  // still points at a schema the code can open after restore.
+  const branches = await Hostel.unscoped().findAll({
+    paranoid: false,
+    attributes: ['id', 'database_name'],
+  });
   for (const hostel of branches.filter((h) => h.database_name)) {
     try {
       const conn = await getHostelConnection(hostel.database_name);

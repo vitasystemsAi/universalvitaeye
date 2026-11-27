@@ -83,7 +83,13 @@ const addColumnIfMissing = async (db, table, column, ddl, log) => {
 };
 
 const ensureIndex = async (db, table, name, sql, log) => {
-  const [indexes] = await db.query(`SHOW INDEX FROM ${table}`);
+  let indexes;
+  try {
+    [indexes] = await db.query(`SHOW INDEX FROM ${table}`);
+  } catch (err) {
+    if (/doesn't exist/i.test(String(err.message))) return;
+    throw err;
+  }
   const names = (indexes || []).map((row) => String(row.Key_name || ''));
   if (names.includes(name)) return;
   try {
