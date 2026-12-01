@@ -253,7 +253,7 @@ const TenantListPage = () => {
         </Box>
       </Box>
 
-      <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflow: 'hidden' }}>
+      <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflowX: 'auto' }}>
         <Box sx={{ display: 'flex', gap: 1, p: 1.5, flexWrap: 'wrap', borderBottom: '1px solid #E6E8EF', bgcolor: '#FAFBFD' }}>
           <TextField
             size="small"
@@ -381,7 +381,9 @@ const TenantListPage = () => {
                             color="success"
                             onClick={async () => {
                               try {
-                                await api.post(`/tenants/${row.id}/rejoin`);
+                                await api.post(`/tenants/${row.id}/rejoin`, {}, {
+                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source },
+                                });
                                 enqueueSnackbar('Tenant moved in and marked active', { variant: 'success' });
                                 fetchTenants();
                               } catch (err) {
@@ -399,7 +401,9 @@ const TenantListPage = () => {
                             onClick={async () => {
                               if (!window.confirm(`Delete ${tenantName(row)} from archive?`)) return;
                               try {
-                                await api.delete(`/tenants/${row.id}`);
+                                await api.delete(`/tenants/${row.id}`, {
+                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source },
+                                });
                                 enqueueSnackbar('Archived tenant deleted', { variant: 'success' });
                                 fetchTenants();
                               } catch (err) {
