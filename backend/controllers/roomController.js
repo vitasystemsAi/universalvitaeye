@@ -9,12 +9,12 @@ const { createAuditLog } = require('../helpers/audit');
 const masterDb = require('../models');
 const { syncRoomJsonImagesSafe } = require('../services/legacyMedia');
 
-const ROOM_NUMBER = /^(?:[A-Z]\d{3}|\d{3})$/;
+const ROOM_NUMBER = /^(?:[A-Z]\d{1,3}|\d{3})$/;
 const normalizeRoomNumber = (value) => String(value || '').trim().toUpperCase();
 const roomNumberError = (value) => (
   ROOM_NUMBER.test(normalizeRoomNumber(value))
     ? null
-    : 'Room number must be 3 digits, or one letter A-Z and 3 digits'
+    : 'Room number must be 3 digits, or one letter A-Z and 1 to 3 digits (G1 to G999)'
 );
 
 const capacityFor = (roomType, sharingType) => {

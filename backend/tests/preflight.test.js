@@ -79,7 +79,7 @@ describe('production env guard', () => {
     process.env.RAZORPAY_KEY_SECRET = 'rzp_live_testsecret';
     process.env.RAZORPAY_WEBHOOK_SECRET = 'whsec_test_secret_value';
     process.env.DEMO_MODE = 'true';
-    expect(() => assertProductionEnv()).toThrow(/DEMO_MODE=false/);
+    expect(() => assertProductionEnv()).toThrow(/DEMO_MODE=true is forbidden/);
   });
 
   it('throws when production still has example secrets', () => {

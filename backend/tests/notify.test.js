@@ -165,7 +165,7 @@ describe('TC-E outbound notifications', () => {
       status: 'pending',
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
-      month_year: dayjs().format('YYYY-MM'),
+      month_year: '2099-06',
     });
     const far = await RentPayment.create({
       tenant_id: fx().tenant.id,

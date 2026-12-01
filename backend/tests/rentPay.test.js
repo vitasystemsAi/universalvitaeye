@@ -130,7 +130,7 @@ describe('TC-E tenant self-pay', () => {
       status: 'pending',
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
-      month_year: dayjs().format('YYYY-MM'),
+      month_year: '2099-07',
     });
 
     const created = await request(app)
@@ -179,7 +179,7 @@ describe('TC-E tenant self-pay', () => {
       status: 'pending',
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
-      month_year: dayjs().format('YYYY-MM'),
+      month_year: '2099-08',
     });
 
     const created = await request(app)

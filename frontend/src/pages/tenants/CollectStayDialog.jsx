@@ -7,6 +7,7 @@ import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { METHOD_LABELS } from '../rent/rentUtils';
+import DateField from '../../components/common/DateField';
 
 const balanceOf = (row) => Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
 
@@ -153,7 +154,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
           {Object.entries(METHOD_LABELS).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
         <TextField label="Reference" value={reference} onChange={(event) => setReference(event.target.value)} />
-        <TextField label="Date" type="date" value={paidDate} onChange={(event) => setPaidDate(event.target.value)} InputLabelProps={{ shrink: true }} />
+        <DateField label="Date" value={paidDate} onChange={setPaidDate} helperText="dd/mm/yyyy" />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>

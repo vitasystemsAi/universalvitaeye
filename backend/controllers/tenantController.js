@@ -252,6 +252,9 @@ const parsePaymentSplits = (value) => parseMaybeJson(value, [])
     method: String(row?.method || '').toLowerCase(),
     amount: Math.round((Number(row?.amount) || 0) * 100) / 100,
     reference: row?.reference ? String(row.reference).trim().slice(0, 100) : '',
+    allocate_to: ['rent', 'deposit', 'auto'].includes(String(row?.allocate_to || '').toLowerCase())
+      ? String(row.allocate_to).toLowerCase()
+      : 'auto',
   }))
   .filter((row) => row.amount > 0);
 
@@ -831,7 +834,18 @@ exports.create = async (req, res, next) => {
     }
 
     let registrationPayment = null;
-    const rentAmount = Number(tenantData.monthly_rent) || 0;
+    const stayType = String(body.stay_type || 'monthly').toLowerCase() === 'daily' ? 'daily' : 'monthly';
+    const stayDays = Math.max(1, parseInt(body.stay_days, 10) || 1);
+    const dailyRate = Math.max(0, Number(body.daily_rate) || 0);
+    const moveInDateStr = tenantData.move_in_date || dayjs().format('YYYY-MM-DD');
+    if (stayType === 'daily') {
+      const calcMoveOut = body.move_out_date || dayjs(moveInDateStr).add(stayDays, 'day').format('YYYY-MM-DD');
+      await tenant.update({ stay_type: 'daily', move_out_date: calcMoveOut }, { transaction: hostelTx });
+    }
+
+    const rentAmount = stayType === 'daily'
+      ? Math.round(dailyRate * stayDays * 100) / 100
+      : (Number(tenantData.monthly_rent) || 0);
     const depositAmount = Number(tenantData.deposit_amount) || 0;
     const billTotal = rentAmount + depositAmount;
     const paidTotal = payments.reduce((sum, p) => sum + p.amount, 0);
@@ -845,12 +859,20 @@ exports.create = async (req, res, next) => {
     if (billTotal > 0) {
       const moveIn = dayjs(tenant.move_in_date || undefined);
       const today = dayjs().format('YYYY-MM-DD');
-      let paymentStatus = 'pending';
-      if (paidTotal > 0) paymentStatus = paidTotal + 0.009 >= billTotal ? 'paid' : 'partial';
       const primary = [...payments].sort((a, b) => b.amount - a.amount)[0];
       const splitSummary = payments
         .map((p) => `${PAYMENT_METHOD_LABELS[p.method]} ₹${p.amount}${p.reference ? ` (Ref: ${p.reference})` : ''}`)
         .join(', ');
+
+      const { splitRegistrationCash } = require('../services/registrationCash');
+      const cashParts = splitRegistrationCash(payments, rentAmount, depositAmount);
+      const rentParts = cashParts.filter((p) => p.category === 'rent');
+      const depositParts = cashParts.filter((p) => p.category === 'deposit');
+      const rentPaid = rentParts.reduce((s, p) => s + p.amount, 0);
+      const depositPaid = depositParts.reduce((s, p) => s + p.amount, 0);
+
+      const statusFor = (paid, total) => (paid <= 0 ? 'pending' : (paid + 0.009 >= total ? 'paid' : 'partial'));
+      const baseInvoiceNo = generateInvoiceNumber();
 
       registrationPayment = await db.RentPayment.create({
         tenant_id: tenant.id,
@@ -865,15 +887,16 @@ exports.create = async (req, res, next) => {
         payment_method: primary?.method || 'cash',
         payment_reference: payments.map((p) => p.reference).filter(Boolean).join(', ').slice(0, 255) || null,
         month_year: moveIn.format('YYYY-MM'),
-        receipt_number: generateReceiptNumber(),
-        invoice_number: generateInvoiceNumber(),
-        status: paymentStatus,
-        notes: payments.length > 1 ? `Split payment: ${splitSummary}` : (splitSummary || null),
+        receipt_number: paidTotal > 0 ? `${baseInvoiceNo}-1` : generateReceiptNumber(),
+        invoice_number: baseInvoiceNo,
+        status: statusFor(paidTotal, billTotal),
+        notes: payments.length > 1
+          ? `Split payment: ${splitSummary}`
+          : (splitSummary || null),
         collected_by: paidTotal > 0 ? req.user.id : null,
       }, { transaction: hostelTx });
 
-      const { splitRegistrationCash } = require('../services/registrationCash');
-      for (const part of splitRegistrationCash(payments, rentAmount, depositAmount)) {
+      for (const part of cashParts) {
         await db.FinanceTransaction.create({
           hostel_id,
           type: 'income',
@@ -1229,8 +1252,12 @@ exports.deactivate = async (req, res, next) => {
     }
 
     const dues = await getPendingDues(db, tenant.id, t);
-    if (dues.total > 0) {
+    const waiveDues = Boolean(req.body?.waive_dues);
+    const waiveReason = String(req.body?.waive_reason || '').trim();
+    const waiveNote = String(req.body?.waive_note || '').trim();
+    if (dues.total > 0 && !waiveDues) {
       await t.rollback();
+      t = null;
       return error(
         res,
         `Tenant has pending dues of ₹${dues.total}. Collect the pending amount before marking inactive.`,
@@ -1238,6 +1265,17 @@ exports.deactivate = async (req, res, next) => {
         { pending_amount: dues.total, pending_items: dues.items },
       );
     }
+    if (dues.total > 0 && waiveDues && waiveReason === 'others' && !waiveNote) {
+      await t.rollback();
+      t = null;
+      return error(res, 'Please enter a reason for waiving pending dues', 400);
+    }
+
+    const depositReturned = Boolean(req.body?.deposit_returned);
+    const returnedAmt = depositReturned ? Math.max(0, Number(req.body?.deposit_returned_amount) || 0) : 0;
+    const currentDeposit = Number(tenant.deposit_amount) || 0;
+    const newDeposit = depositReturned ? Math.max(0, currentDeposit - returnedAmt) : currentDeposit;
+    const moveOutDate = req.body.move_out_date || dayjs().format('YYYY-MM-DD');
 
     const bedId = tenant.bed_id;
     const roomId = tenant.room_id;
@@ -1257,10 +1295,35 @@ exports.deactivate = async (req, res, next) => {
 
     await tenant.update({
       status: 'inactive',
-      move_out_date: req.body.move_out_date || dayjs().format('YYYY-MM-DD'),
+      move_out_date: moveOutDate,
+      deposit_amount: newDeposit,
       bed_id: null,
       room_id: null,
     }, { transaction: t });
+
+    if (waiveDues && dues.total > 0) {
+      await db.RentPayment.destroy({
+        where: {
+          tenant_id: tenant.id,
+          status: { [Op.in]: ['pending', 'partial', 'overdue'] },
+        },
+        transaction: t,
+      });
+    }
+
+    if (depositReturned && returnedAmt > 0 && db.FinanceTransaction) {
+      await db.FinanceTransaction.create({
+        hostel_id: tenant.hostel_id,
+        type: 'expense',
+        category: 'deposit_refund',
+        amount: returnedAmt,
+        reference_id: tenant.id,
+        reference_type: 'tenant',
+        transaction_date: moveOutDate,
+        description: `Security deposit returned - ${tenant.full_name || `Tenant #${tenant.id}`}`,
+        created_by: req.user?.id || null,
+      }, { transaction: t });
+    }
 
     if (roomId) {
       const totalBeds = await db.Bed.count({ where: { room_id: roomId }, transaction: t });
@@ -1288,6 +1351,106 @@ exports.deactivate = async (req, res, next) => {
     return success(res, { id: tenant.id, status: tenant.status, vacated_bed: vacatedBed }, vacatedBed
       ? `Tenant marked inactive and bed ${vacatedBed.bed_number} is now available`
       : 'Tenant marked inactive');
+  } catch (err) {
+    if (t) {
+      try { await t.rollback(); } catch { /* ignore */ }
+    }
+    next(err);
+  }
+};
+
+exports.rejoin = async (req, res, next) => {
+  try {
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id);
+    if (!tenant) return error(res, 'Tenant not found', 404);
+    if (tenant.status === 'active') return error(res, 'Tenant is already active', 400);
+
+    await tenant.update({
+      status: 'active',
+      move_out_date: null,
+      move_in_date: req.body?.move_in_date || dayjs().format('YYYY-MM-DD'),
+    });
+
+    if (tenant.user_id) {
+      await User.update({ is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
+    }
+
+    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
+
+    return success(res, { id: tenant.id, status: tenant.status }, 'Tenant rejoined and marked active');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.remove = async (req, res, next) => {
+  try {
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id);
+    if (!tenant) return error(res, 'Tenant not found', 404);
+    if (tenant.status === 'active') {
+      return error(res, 'Vacate the active tenant before deleting from archive', 400);
+    }
+    await db.RentPayment.destroy({
+      where: {
+        tenant_id: tenant.id,
+        status: { [Op.in]: ['pending', 'partial', 'overdue'] },
+      },
+    });
+    await tenant.destroy();
+    return success(res, { id: req.params.id }, 'Archived tenant deleted');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.extendStay = async (req, res, next) => {
+  let t = null;
+  try {
+    const db = await resolveTenantDb(req);
+    const tenant = await db.Tenant.findByPk(req.params.id);
+    if (!tenant) return error(res, 'Tenant not found', 404);
+    if (tenant.status !== 'active') return error(res, 'Only active tenants can extend stay', 400);
+
+    const baseDate = tenant.move_out_date ? dayjs(tenant.move_out_date) : dayjs();
+    const extraDays = parseInt(req.body?.extra_days, 10) || 0;
+    const newMoveOut = req.body?.new_move_out_date
+      ? dayjs(req.body.new_move_out_date).format('YYYY-MM-DD')
+      : (extraDays > 0 ? baseDate.add(extraDays, 'day').format('YYYY-MM-DD') : null);
+
+    if (!newMoveOut || !dayjs(newMoveOut).isValid()) {
+      return error(res, 'Provide extra_days or a valid new_move_out_date', 400);
+    }
+
+    const daysAdded = Math.max(0, dayjs(newMoveOut).startOf('day').diff(baseDate.startOf('day'), 'day'));
+    const dailyRate = Math.max(0, Number(req.body?.daily_rate) || 0);
+    const extraCharge = Math.round(daysAdded * dailyRate * 100) / 100;
+
+    t = await db.sequelize.transaction();
+    await tenant.update({ move_out_date: newMoveOut }, { transaction: t });
+
+    if (extraCharge > 0 && db.RentPayment) {
+      await db.RentPayment.create({
+        tenant_id: tenant.id,
+        hostel_id: tenant.hostel_id,
+        room_id: tenant.room_id,
+        amount: extraCharge,
+        deposit_amount: 0,
+        total_amount: extraCharge,
+        paid_amount: 0,
+        due_date: newMoveOut,
+        month_year: dayjs(newMoveOut).format('YYYY-MM'),
+        invoice_number: generateInvoiceNumber(),
+        receipt_number: generateReceiptNumber(),
+        status: 'pending',
+        notes: `Stay extended by ${daysAdded} day(s) @ ₹${dailyRate}/day`,
+      }, { transaction: t });
+    }
+
+    await t.commit();
+    t = null;
+    return success(res, { id: tenant.id, move_out_date: newMoveOut, extra_charge: extraCharge }, `Stay extended to ${newMoveOut}`);
   } catch (err) {
     if (t) {
       try { await t.rollback(); } catch { /* ignore */ }

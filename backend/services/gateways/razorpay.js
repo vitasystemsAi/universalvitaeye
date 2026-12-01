@@ -50,7 +50,7 @@ const parseCapture = (event) => parseGatewayEvent(event);
 
 const publicKey = () => keyId();
 
-const refund = async ({ paymentId, amountRupees, notes }) => {
+const refund = async ({ paymentId, amountRupees, notes, receipt }) => {
   if (!keyId() || !keySecret()) {
     throw new Error('Razorpay keys are not configured (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET)');
   }
@@ -67,6 +67,7 @@ const refund = async ({ paymentId, amountRupees, notes }) => {
     },
     body: JSON.stringify({
       amount: paise,
+      receipt: receipt || undefined,
       notes: notes || {},
     }),
   });

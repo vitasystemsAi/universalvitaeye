@@ -343,6 +343,10 @@ exports.create = async (req, res, next) => {
     const lines = await rentLines.listFor(payment.id);
     return created(res, { ...payment.toJSON(), lines }, 'Rent invoice created');
   } catch (err) {
+    const detail = `${err.message || ''} ${err.parent?.sqlMessage || ''}`;
+    if (err.name === 'SequelizeUniqueConstraintError' && /uq_rent_tenant_month|open_month/i.test(detail)) {
+      return error(res, 'This resident already has an invoice for that month', 409);
+    }
     if (err.statusCode) return error(res, err.message, err.statusCode);
     next(err);
   }
@@ -425,6 +429,18 @@ exports.recordCharge = async (req, res, next) => {
 exports.collectPayment = async (req, res, next) => {
   const located = await locateRentPayment(req, req.params.id);
   if (!located) return error(res, 'Payment not found', 404);
+  const tenant = await located.models.Tenant.findByPk(located.payment.tenant_id);
+  if (!tenant || ['inactive', 'moved_out'].includes(tenant.status)) {
+    return error(res, 'Cannot collect payment for a vacated or deleted tenant', 400);
+  }
+  const remaining = Math.max(0, Number(located.payment.total_amount || 0) - Number(located.payment.paid_amount || 0));
+  const requested = parseFloat(req.body.paid_amount);
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return error(res, 'Collected amount must be greater than 0', 400);
+  }
+  if (requested > remaining + 0.01) {
+    return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
+  }
   const t = await located.sequelize.transaction();
   try {
     const result = await applyCollection({
@@ -464,21 +480,16 @@ exports.waiveLateFee = async (req, res, next) => {
     const penalty = round2(payment.penalty_amount);
     if (penalty <= 0) return error(res, 'No late fee on this invoice', 422);
 
-    const nextTotal = round2(
-      (Number(payment.amount) || 0)
-      + (Number(payment.advance_amount) || 0)
-      + (Number(payment.deposit_amount) || 0)
-      - (Number(payment.discount_amount) || 0)
-    );
     const reason = String(req.body?.reason || '').trim();
     const line = reason
       ? `Late fee ₹${penalty.toFixed(2)} waived: ${reason}`
       : `Late fee ₹${penalty.toFixed(2)} waived by staff.`;
     await payment.update({
       penalty_amount: 0,
-      total_amount: nextTotal,
+      late_fee_waived: true,
       notes: payment.notes ? `${payment.notes}\n${line}` : line,
     });
+    await require('../services/rentGst').applyToInvoice(payment);
     require('../services/gateSync').syncPerson(payment.hostel_id, 'resident', payment.tenant_id).catch(() => {});
     return success(res, payment, 'Late fee waived');
   } catch (err) {
@@ -539,6 +550,18 @@ exports.getDueDateInfo = async (req, res, next) => {
 exports.updateDueDate = async (req, res, next) => {
   const located = await locateRentPayment(req, req.params.id);
   if (!located) return error(res, 'Payment not found', 404);
+  const tenant = await located.models.Tenant.findByPk(located.payment.tenant_id);
+  if (!tenant || ['inactive', 'moved_out'].includes(tenant.status)) {
+    return error(res, 'Cannot collect payment for a vacated or deleted tenant', 400);
+  }
+  const remaining = Math.max(0, Number(located.payment.total_amount || 0) - Number(located.payment.paid_amount || 0));
+  const requested = parseFloat(req.body.paid_amount);
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return error(res, 'Collected amount must be greater than 0', 400);
+  }
+  if (requested > remaining + 0.01) {
+    return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
+  }
   const t = await located.sequelize.transaction();
   const fail = async (message, status = 400) => {
     await t.rollback();

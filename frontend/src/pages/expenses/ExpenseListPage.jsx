@@ -12,6 +12,8 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, EXPENSE_CATEGORIES, formatCurrency } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import DateField from '../../components/common/DateField';
+import { dateInputRules } from '../../utils/dateFormat';
 
 const ExpenseListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -96,7 +98,7 @@ const ExpenseListPage = () => {
   };
 
   const columns = [
-    { field: 'expense_date', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD MMM YYYY') },
+    { field: 'expense_date', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD/MM/YYYY') },
     { field: 'category', headerName: 'Category', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
     { field: 'description', headerName: 'Description' },
     { field: 'amount', headerName: 'Amount', renderCell: ({ value }) => formatCurrency(value) },
@@ -158,7 +160,24 @@ const ExpenseListPage = () => {
                 <TextField fullWidth label="Amount (₹)" type="number" {...register('amount', { valueAsNumber: true, required: true })} error={!!errors.amount} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Date" type="date" InputLabelProps={{ shrink: true }} {...register('expense_date', { required: true })} />
+                <Controller
+                  name="expense_date"
+                  control={control}
+                  rules={dateInputRules({ required: true })}
+                  render={({ field }) => (
+                    <DateField
+                      fullWidth
+                      required
+                      label="Date"
+                      propagateDraft
+                      value={field.value}
+                      onChange={field.onChange}
+                      onBlur={field.onBlur}
+                      error={!!errors.expense_date}
+                      helperText={errors.expense_date ? 'Use dd/mm/yyyy' : 'dd/mm/yyyy'}
+                    />
+                  )}
+                />
               </Grid>
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="Vendor" {...register('vendor_name')} />

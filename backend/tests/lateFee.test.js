@@ -41,7 +41,7 @@ describe('BIC-054 late fee engine', () => {
       paid_amount: 0,
       penalty_amount: 0,
       due_date: due,
-      month_year: dayjs(due).format('YYYY-MM'),
+      month_year: '2097-06',
       status: 'pending',
       invoice_number: generateInvoiceNumber(),
       receipt_number: generateReceiptNumber(),
@@ -73,5 +73,50 @@ describe('BIC-054 late fee engine', () => {
     expect(Number(res.body.data.penalty_amount)).toBe(0);
     expect(Number(res.body.data.total_amount)).toBe(10000);
     expect(String(res.body.data.notes)).toMatch(/waived/i);
+    expect(Boolean(res.body.data.late_fee_waived)).toBe(true);
+
+    await applyLateFeesForDatabase(require('../models'));
+    const { RentPayment } = require('../models');
+    const saved = await RentPayment.findByPk(invoiceId);
+    expect(Number(saved.penalty_amount)).toBe(0);
+    expect(Number(saved.total_amount)).toBe(10000);
+  });
+
+  test('late fee and waive keep GST on the total', async () => {
+    const { Hostel, RentPayment } = require('../models');
+    const hostel = await Hostel.findByPk(fx().hostel.id);
+    const previous = { gstin: hostel.gstin, gst_rate: hostel.gst_rate };
+    await hostel.update({ gstin: '29ABCDE1234F1Z5', gst_rate: 18 });
+    try {
+      const due = dayjs().subtract(LATE_FEE_GRACE_DAYS + 2, 'day').format('YYYY-MM-DD');
+      const invoice = await RentPayment.create({
+        tenant_id: fx().tenant.id,
+        hostel_id: hostel.id,
+        amount: 10000,
+        total_amount: 10000,
+        paid_amount: 0,
+        penalty_amount: 0,
+        due_date: due,
+        month_year: '2097-07',
+        status: 'pending',
+        invoice_number: generateInvoiceNumber(),
+        receipt_number: generateReceiptNumber(),
+      });
+      await applyLateFeesForDatabase(require('../models'));
+      await invoice.reload();
+      expect(Number(invoice.penalty_amount)).toBe(1000);
+      expect(Number(invoice.cgst_amount) + Number(invoice.sgst_amount)).toBe(1800);
+      expect(Number(invoice.total_amount)).toBe(12800);
+
+      const res = await request(app)
+        .post(`/api/rent/${invoice.id}/waive-late-fee`)
+        .set(auth(ownerToken))
+        .send({ reason: 'GST check' });
+      expect(res.status).toBe(200);
+      expect(Number(res.body.data.penalty_amount)).toBe(0);
+      expect(Number(res.body.data.total_amount)).toBe(11800);
+    } finally {
+      await hostel.update(previous);
+    }
   });
 });

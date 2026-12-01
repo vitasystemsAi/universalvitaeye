@@ -133,7 +133,7 @@ const VisitorListPage = () => {
     {
       field: 'in_time',
       headerName: 'Check-in',
-      renderCell: ({ value }) => value ? dayjs(value).format('DD MMM HH:mm') : '—',
+      renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—',
     },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> },
     ...(canManage ? [{

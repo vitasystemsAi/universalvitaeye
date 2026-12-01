@@ -61,6 +61,14 @@ const patchPaymentOrderColumns = async (db, log) => {
   }
   const [indexes] = await db.query('SHOW INDEX FROM payment_orders');
   const names = (indexes || []).map((row) => String(row.Key_name || ''));
+  if (!cols.gateway_refund_id) {
+    await db.query('ALTER TABLE payment_orders ADD COLUMN gateway_refund_id VARCHAR(64) NULL');
+    log('payment_orders.gateway_refund_id');
+  }
+  if (!cols.refund_amount) {
+    await db.query('ALTER TABLE payment_orders ADD COLUMN refund_amount DECIMAL(10,2) NOT NULL DEFAULT 0');
+    log('payment_orders.refund_amount');
+  }
   if (!names.includes('idx_payment_orders_booking')) {
     try {
       await db.query('CREATE INDEX idx_payment_orders_booking ON payment_orders (booking_id)');

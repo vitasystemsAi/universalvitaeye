@@ -18,6 +18,7 @@ import BadgeIcon from '@mui/icons-material/Badge';
 import ReportProblemIcon from '@mui/icons-material/ReportProblem';
 import BuildIcon from '@mui/icons-material/Build';
 import CampaignIcon from '@mui/icons-material/Campaign';
+import EventBusyIcon from '@mui/icons-material/EventBusy';
 import GroupsIcon from '@mui/icons-material/Groups';
 import EventAvailableIcon from '@mui/icons-material/EventAvailable';
 import InventoryIcon from '@mui/icons-material/Inventory';
@@ -87,7 +88,7 @@ const sectionForPath = (path) => {
   if (path.startsWith('/rent') || path.startsWith('/revenue') || path.startsWith('/expenses')) return 'finance';
   if (
     path.startsWith('/visitors') || path.startsWith('/complaints') || path.startsWith('/maintenance')
-    || path.startsWith('/notices') || path.startsWith('/staff') || path.startsWith('/attendance')
+    || path.startsWith('/notices') || path.startsWith('/vacate-notices') || path.startsWith('/staff') || path.startsWith('/attendance')
     || path.startsWith('/inventory') || path.startsWith('/gate')
   ) return 'ops';
   return 'admin';
@@ -104,6 +105,7 @@ const ICON_MAP = {
   ReportProblem: ReportProblemIcon,
   Build: BuildIcon,
   Campaign: CampaignIcon,
+  EventBusy: EventBusyIcon,
   Groups: GroupsIcon,
   EventAvailable: EventAvailableIcon,
   Inventory: InventoryIcon,
@@ -170,6 +172,8 @@ const DashboardLayout = () => {
     }
   };
 
+  const displayName = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim() || 'Vita Stay';
+
   const navLabel = (item) => {
     const labels = {
       tenant: {
@@ -178,6 +182,7 @@ const DashboardLayout = () => {
         '/complaints': 'Requests',
         '/visitors': 'Guests',
         '/notices': 'Notices',
+        '/vacate-notices': 'Vacate Intimations',
       },
       owner: {
         '/dashboard': 'Today',
@@ -256,7 +261,7 @@ const DashboardLayout = () => {
           boxSizing: 'border-box',
         }}
       >
-        <BrandLockup size={BRAND_SIZE} showName={!sidebarCollapsed} nameColor={brand.ink} />
+        <BrandLockup size={BRAND_SIZE} showName={!sidebarCollapsed} nameColor={brand.ink} name={displayName} />
       </Box>
       {demoOn && !sidebarCollapsed && (
         <Box sx={{ px: 1.5, pb: 1.25 }}>
@@ -491,9 +496,11 @@ const DashboardLayout = () => {
         variant={isMobile ? 'temporary' : 'persistent'}
         open={sidebarOpen}
         onClose={() => dispatch(setSidebarOpen(false))}
+        ModalProps={{ keepMounted: true }}
         sx={{
-          width: drawerWidth,
+          width: isMobile ? 0 : drawerWidth,
           flexShrink: 0,
+          zIndex: (t) => (isMobile ? t.zIndex.modal : 'auto'),
           '& .MuiDrawer-paper': {
             width: drawerWidth,
             boxSizing: 'border-box',

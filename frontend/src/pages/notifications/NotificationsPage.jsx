@@ -126,7 +126,7 @@ const NotificationsPage = () => {
                         {notification.message}
                       </Typography>
                       <Typography variant="caption" color="text.disabled">
-                        {dayjs(notification.created_at).format('DD MMM YYYY, HH:mm')}
+                        {dayjs(notification.created_at).format('DD/MM/YYYY, HH:mm')}
                       </Typography>
                     </>
                   }

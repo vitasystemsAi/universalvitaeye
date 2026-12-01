@@ -44,11 +44,16 @@ const signCheckout = (orderId, paymentId) => hmac(`${orderId}|${paymentId}`);
 
 const refundsIssued = [];
 
-const refund = async ({ paymentId, amountRupees, notes }) => {
+const refund = async ({ paymentId, amountRupees, notes, receipt }) => {
+  if (receipt) {
+    const previous = refundsIssued.find((row) => row.receipt === receipt);
+    if (previous) return previous;
+  }
   const paise = Math.round(Number(amountRupees) * 100);
   const body = {
     id: `rfnd_mock_${String(paymentId || 'pay').replace(/[^\w]/g, '').slice(0, 20)}_${Date.now().toString(36)}`,
     payment_id: paymentId,
+    receipt: receipt || null,
     amount: paise,
     currency: 'INR',
     status: 'processed',

@@ -223,7 +223,7 @@ const ProfilePage = () => {
               </Typography>
               {user.last_login && (
                 <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 2 }}>
-                  Last login: {dayjs(user.last_login).format('DD MMM YYYY, HH:mm')}
+                  Last login: {dayjs(user.last_login).format('DD/MM/YYYY, HH:mm')}
                 </Typography>
               )}
             </CardContent>
@@ -289,7 +289,7 @@ const ProfilePage = () => {
                       <ListItem key={entry.id} divider>
                         <ListItemText
                           primary={entry.status === 'success' ? 'Successful login' : `Failed: ${entry.failure_reason || 'Unknown'}`}
-                          secondary={`${dayjs(entry.login_at).format('DD MMM YYYY, HH:mm')} • ${entry.ip_address || 'Unknown IP'}`}
+                          secondary={`${dayjs(entry.login_at).format('DD/MM/YYYY, HH:mm')} • ${entry.ip_address || 'Unknown IP'}`}
                         />
                       </ListItem>
                     ))

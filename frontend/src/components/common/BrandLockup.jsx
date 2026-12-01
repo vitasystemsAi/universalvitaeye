@@ -39,23 +39,27 @@ export const BrandMark = ({ height = 44 }) => {
   );
 };
 
-const BrandLockup = ({ size = 44, showName = true, nameColor = brand.cream }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+const BrandLockup = ({ size = 44, showName = true, nameColor = brand.cream, name = 'Vita Stay' }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0, flex: 1 }}>
     <BrandMark height={size} />
     {showName && (
       <Typography
         component="span"
+        title={name}
         sx={{
           fontFamily: '"Syne", "DM Sans", sans-serif',
           fontWeight: 700,
-          fontSize: size >= 36 ? '1.05rem' : '0.95rem',
+          fontSize: name.length > 18 ? '0.82rem' : name.length > 12 ? '0.92rem' : (size >= 36 ? '1.05rem' : '0.95rem'),
           letterSpacing: '-0.03em',
-          lineHeight: 1,
+          lineHeight: 1.15,
           color: nameColor,
           whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          minWidth: 0,
         }}
       >
-        Vita Stay
+        {name}
       </Typography>
     )}
   </Box>

@@ -60,6 +60,7 @@ const VisitorListPage = lazy(() => import('./pages/visitors/VisitorListPage'));
 const ComplaintListPage = lazy(() => import('./pages/complaints/ComplaintListPage'));
 const MaintenanceListPage = lazy(() => import('./pages/maintenance/MaintenanceListPage'));
 const NoticeListPage = lazy(() => import('./pages/notices/NoticeListPage'));
+const VacateNoticesPage = lazy(() => import('./pages/tenants/VacateNoticesPage'));
 const StaffListPage = lazy(() => import('./pages/staff/StaffListPage'));
 const AttendancePage = lazy(() => import('./pages/attendance/AttendancePage'));
 const InventoryListPage = lazy(() => import('./pages/inventory/InventoryListPage'));
@@ -149,6 +150,7 @@ const deskRoutes = (prefix) => [
   <Route key={`${prefix}/complaints`} path={`${prefix}/complaints`} element={<ProtectedRoute roles={['owner', 'supervisor', 'tenant', 'staff']}><ComplaintListPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/maintenance`} path={`${prefix}/maintenance`} element={<ProtectedRoute roles={['owner', 'supervisor', 'staff']}><MaintenanceListPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/notices`} path={`${prefix}/notices`} element={<ProtectedRoute roles={['owner', 'supervisor', 'tenant', 'staff']}><NoticeListPage /></ProtectedRoute>} />,
+  <Route key={`${prefix}/vacate-notices`} path={`${prefix}/vacate-notices`} element={<ProtectedRoute roles={['owner', 'supervisor']}><VacateNoticesPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/staff`} path={`${prefix}/staff`} element={<ProtectedRoute roles={['owner', 'supervisor']}><StaffListPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/attendance`} path={`${prefix}/attendance`} element={<ProtectedRoute roles={['owner', 'supervisor']}><AttendancePage /></ProtectedRoute>} />,
   <Route key={`${prefix}/inventory`} path={`${prefix}/inventory`} element={<ProtectedRoute roles={['owner', 'supervisor']}><InventoryListPage /></ProtectedRoute>} />,

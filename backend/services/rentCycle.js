@@ -14,14 +14,6 @@ const UNPAID = ['pending', 'partial', 'overdue'];
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-const invoiceTotal = (row) => round2(
-  (Number(row.amount) || 0)
-  + (Number(row.advance_amount) || 0)
-  + (Number(row.deposit_amount) || 0)
-  + (Number(row.penalty_amount) || 0)
-  - (Number(row.discount_amount) || 0)
-);
-
 const readLateFeePercent = async (Setting, hostelId) => {
   if (!Setting) return 0;
   const rows = await Setting.findAll({
@@ -84,6 +76,8 @@ const createCycleInvoice = async (db, tenant, dueDate, day) => {
       } catch { /* lines table may not exist yet */ }
       return invoice;
     } catch (err) {
+      const detail = `${err.message || ''} ${err.parent?.sqlMessage || ''}`;
+      if (isUniqueViolation(err) && /uq_rent_tenant_month|open_month/i.test(detail)) return null;
       if (!isUniqueViolation(err) || attempt === 4) throw err;
     }
   }
@@ -137,7 +131,7 @@ const generateForDatabase = async (db, today = dayjs()) => {
 
 /**
  * BIC-054 — after grace, mark overdue and apply late_fee_percent once onto penalty_amount.
- * Does not re-apply if a penalty already exists (owner may have set or waived).
+ * Does not re-apply when a penalty is already on the invoice, or when staff set late_fee_waived.
  */
 const applyLateFeesForDatabase = async (db, today = dayjs()) => {
   const cutoff = dayjs(today).startOf('day').subtract(LATE_FEE_GRACE_DAYS, 'day').format('YYYY-MM-DD');
@@ -165,11 +159,10 @@ const applyLateFeesForDatabase = async (db, today = dayjs()) => {
       patch.status = 'overdue';
     }
 
-    if (percent > 0 && existingPenalty <= 0 && base > 0) {
+    if (!invoice.late_fee_waived && percent > 0 && existingPenalty <= 0 && base > 0) {
       const fee = round2((base * percent) / 100);
       if (fee > 0) {
         patch.penalty_amount = fee;
-        patch.total_amount = invoiceTotal({ ...invoice.toJSON(), penalty_amount: fee });
         const line = `Late fee ${percent}% after ${LATE_FEE_GRACE_DAYS}-day grace: ₹${fee.toFixed(2)}.`;
         patch.notes = invoice.notes ? `${invoice.notes}\n${line}` : line;
         applied += 1;
@@ -177,7 +170,12 @@ const applyLateFeesForDatabase = async (db, today = dayjs()) => {
     }
 
     if (Object.keys(patch).length) {
-      await invoice.update(patch);
+      await db.sequelize.transaction(async (transaction) => {
+        await invoice.update(patch, { transaction });
+        if (patch.penalty_amount != null) {
+          await require('./rentGst').applyToInvoice(invoice, { transaction });
+        }
+      });
     }
   }
   return applied;

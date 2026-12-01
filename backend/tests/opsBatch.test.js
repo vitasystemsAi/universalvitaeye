@@ -34,7 +34,7 @@ describe('BIC-056 to BIC-066 ops', () => {
       status: 'pending',
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
-      month_year: dayjs().format('YYYY-MM'),
+      month_year: '2099-03',
     });
     const first = await request(app).post(`/api/rent/${invoice.id}/pay`).set(auth(tenantToken)).send({ amount: 3000 });
     expect(first.status).toBe(200);
@@ -84,7 +84,7 @@ describe('BIC-056 to BIC-066 ops', () => {
     const invoice = await RentPayment.create({
       tenant_id: fx().tenant.id, hostel_id: fx().hostel.id, amount: 2000, total_amount: 2000, paid_amount: 0,
       due_date: dayjs().format('YYYY-MM-DD'), status: 'pending',
-      receipt_number: generateReceiptNumber(), invoice_number: generateInvoiceNumber(), month_year: dayjs().format('YYYY-MM'),
+      receipt_number: generateReceiptNumber(), invoice_number: generateInvoiceNumber(), month_year: '2099-04',
     });
     const applied = await request(app).post(`/api/rent/${invoice.id}/coupon`).set(auth(tenantToken)).send({ code });
     expect(applied.status).toBe(200);

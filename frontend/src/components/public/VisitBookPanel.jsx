@@ -98,7 +98,7 @@ const VisitBookPanel = ({ idOrSlug, listingPath, preview }) => {
           >
             <Box sx={{ flex: 1, minWidth: 160 }}>
               <Typography fontWeight={650}>
-                {dayjs(slot.starts_at).format('ddd D MMM · h:mm A')}
+                {dayjs(slot.starts_at).format('ddd DD/MM/YYYY · h:mm A')}
               </Typography>
               <Typography variant="caption" color="text.secondary">
                 {slot.visit_mode === 'video' ? 'Video tour' : 'Physical visit'}

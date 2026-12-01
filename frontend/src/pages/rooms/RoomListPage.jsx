@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab,
+  Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha,
 } from '@mui/material';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
 import AcUnitIcon from '@mui/icons-material/AcUnit';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
+import BedIcon from '@mui/icons-material/Bed';
 import MeetingRoomIcon from '@mui/icons-material/MeetingRoom';
 import HistoryIcon from '@mui/icons-material/History';
 import dayjs from 'dayjs';
@@ -118,6 +119,18 @@ const RoomListPage = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [availability, setAvailability] = useState('');
   const [toggleTarget, setToggleTarget] = useState(null);
+  const [acFilter, setAcFilter] = useState('');
+  const [upcomingVacates, setUpcomingVacates] = useState([]);
+
+  useEffect(() => {
+    if (tab !== 'available') return;
+    api.get('/tenants', { params: { status: 'active', limit: 500 } })
+      .then(({ data }) => {
+        const list = extractPaginated(data).data || [];
+        setUpcomingVacates(list.filter((t) => Boolean(t.move_out_date)));
+      })
+      .catch(() => setUpcomingVacates([]));
+  }, [tab]);
   const [reason, setReason] = useState('');
   const [toggling, setToggling] = useState(false);
 
@@ -300,7 +313,7 @@ const RoomListPage = () => {
       headerName: 'Inactive since',
       renderCell: ({ value }) => (value ? (
         <Box>
-          <Typography variant="body2" sx={{ lineHeight: 1.2 }}>{dayjs(value).format('DD MMM YYYY')}</Typography>
+          <Typography variant="body2" sx={{ lineHeight: 1.2 }}>{dayjs(value).format('DD/MM/YYYY')}</Typography>
           <Typography variant="caption" color="text.secondary">{dayjs(value).format('hh:mm A')}</Typography>
         </Box>
       ) : '—'),
@@ -362,6 +375,12 @@ const RoomListPage = () => {
             icon={<MeetingRoomIcon sx={{ fontSize: 18 }} />}
             iconPosition="start"
             label={`Active rooms (${tabCounts.active})`}
+          />
+          <Tab
+            value="available"
+            icon={<BedIcon sx={{ fontSize: 18 }} />}
+            iconPosition="start"
+            label="Available beds"
           />
           <Tab
             value="inactive"
@@ -467,6 +486,126 @@ const RoomListPage = () => {
           )}
       </FilterToolbar>
 
+      {tab === 'available' ? (
+        <Box sx={{ mt: 2 }}>
+          <Stack direction="row" spacing={1.5} sx={{ mb: 2 }} flexWrap="wrap">
+            <TextField
+              select
+              size="small"
+              label="AC / Non-AC"
+              InputLabelProps={{ shrink: true }}
+              SelectProps={{ displayEmpty: true }}
+              value={acFilter}
+              onChange={(e) => setAcFilter(e.target.value)}
+              sx={{ minWidth: 150 }}
+            >
+              <MenuItem value="">All (AC & Non-AC)</MenuItem>
+              <MenuItem value="ac">AC</MenuItem>
+              <MenuItem value="non_ac">Non-AC</MenuItem>
+            </TextField>
+          </Stack>
+
+          <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5 }}>
+            Available Beds Now
+          </Typography>
+          {(() => {
+            const availRooms = rows.filter((r) => {
+              const vacantBeds = (r.beds || []).filter((b) => b.status === 'vacant');
+              if (vacantBeds.length === 0) return false;
+              if (acFilter === 'ac' && !r.is_ac) return false;
+              if (acFilter === 'non_ac' && r.is_ac) return false;
+              return true;
+            });
+            if (!availRooms.length) {
+              return <Typography color="text.secondary" sx={{ mb: 3 }}>No available beds match these filters.</Typography>;
+            }
+            return (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 2, mb: 4 }}>
+                {availRooms.map((r) => {
+                  const vacantBeds = (r.beds || []).filter((b) => b.status === 'vacant');
+                  return (
+                    <Box
+                      key={r.id}
+                      sx={{
+                        p: 2,
+                        borderRadius: 2.5,
+                        border: '1px solid #E6E8EF',
+                        bgcolor: '#FFFFFF',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 1,
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center">
+                        <Typography fontWeight={700}>Room {r.room_number}</Typography>
+                        <Chip size="small" color="success" label={`${vacantBeds.length} bed(s) free`} />
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary">
+                        Floor {r.floor} · {r.room_type} · {r.is_ac ? 'AC' : 'Non-AC'} · {formatCurrency(r.monthly_rent || r.rent)}/mo
+                      </Typography>
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                        {vacantBeds.map((b) => (
+                          <Chip key={b.id} size="small" variant="outlined" color="success" label={`Bed ${b.bed_number}`} />
+                        ))}
+                      </Stack>
+                      <Button size="small" variant="outlined" onClick={() => navigate(roomPath(r))} sx={{ alignSelf: 'flex-start', mt: 0.5 }}>
+                        Open Room
+                      </Button>
+                    </Box>
+                  );
+                })}
+              </Box>
+            );
+          })()}
+
+          <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5 }}>
+            Beds Going to Be Available
+          </Typography>
+          {(() => {
+            const filtered = upcomingVacates.filter((t) => {
+              if (acFilter === 'ac' && !t.room?.is_ac) return false;
+              if (acFilter === 'non_ac' && t.room?.is_ac) return false;
+              return true;
+            });
+            if (!filtered.length) {
+              return <Typography color="text.secondary">No upcoming vacates or guest check-outs.</Typography>;
+            }
+            return (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+                {filtered.map((t) => (
+                  <Box
+                    key={t.id}
+                    sx={{
+                      p: 2,
+                      borderRadius: 2.5,
+                      border: '1px solid #FDE68A',
+                      bgcolor: '#FFFBEB',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 0.75,
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography fontWeight={700}>
+                        Room {t.room?.room_number || '—'} · Bed {t.bed?.bed_number || '—'}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        color="warning"
+                        label={t.stay_type === 'daily' ? 'Guest Pay' : 'Vacating'}
+                      />
+                    </Stack>
+                    <Typography variant="body2">{t.full_name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Available from: <strong>{dayjs(t.move_out_date).format('DD/MM/YYYY')}</strong>
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            );
+          })()}
+        </Box>
+      ) : (
       <DataTable
         columns={isInactiveTab ? inactiveColumns : activeColumns}
         rows={rows}
@@ -485,6 +624,7 @@ const RoomListPage = () => {
         endActions={activeSwitch}
         emptyMessage={isInactiveTab ? 'No inactive rooms' : 'No rooms match these filters'}
       />
+      )}
 
       <Dialog open={Boolean(toggleTarget)} onClose={() => !toggling && setToggleTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ pb: 1 }}>

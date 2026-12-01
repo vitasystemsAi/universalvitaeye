@@ -52,4 +52,6 @@ router.put('/pages/:slug', require('../controllers/platformController').savePage
 router.get('/data-requests', require('../controllers/platformController').dataRequestQueue);
 router.post('/support/:id/reply', require('../controllers/platformController').replyTicket);
 
+router.get('/export', superAdminController.exportPgData);
+
 module.exports = router;

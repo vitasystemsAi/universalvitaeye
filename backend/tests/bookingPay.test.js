@@ -217,4 +217,51 @@ describe('BKG-011 booking checkout', () => {
     await tenant.reload();
     expect(tenant.status).toBe('active');
   });
+
+  test('capture after the hold expired refunds and does not mark the booking paid', async () => {
+    const { Booking, PaymentOrder } = require('../models');
+    const mock = require('../services/gateways/mock');
+    const booking = await Booking.create({
+      code: `EXP-${Date.now()}`,
+      seeker_user_id: seeker.user.id,
+      hostel_id: fx().hostel.id,
+      move_in_date: tomorrow(),
+      status: 'held',
+      payment_status: 'pending',
+      hold_expires_at: new Date(Date.now() - 60 * 1000),
+      amount_due: 8000,
+    });
+    const order = await PaymentOrder.create({
+      booking_id: booking.id,
+      hostel_id: fx().hostel.id,
+      order_type: 'booking',
+      provider: 'mock',
+      gateway_order_id: `order_mock_expired_${booking.id}`,
+      amount: 8000,
+      currency: 'INR',
+      status: 'created',
+    });
+    await expireHolds();
+    await booking.reload();
+    expect(booking.status).toBe('expired');
+
+    const before = mock.refundsIssued.length;
+    const body = capturedPayload(order.gateway_order_id, 'pay_expired_hold', 800000);
+    const res = await request(app)
+      .post('/api/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('X-Razorpay-Signature', sign(body))
+      .send(body);
+    expect(res.status).toBe(200);
+
+    await booking.reload();
+    await order.reload();
+    expect(booking.payment_status).toBe('refunded');
+    expect(booking.status).toBe('expired');
+    expect(order.status).toBe('cancelled');
+    expect(order.gateway_refund_id).toBeTruthy();
+    const refund = mock.refundsIssued.slice(before).find((row) => row.payment_id === 'pay_expired_hold');
+    expect(refund).toBeTruthy();
+    expect(refund.amount).toBe(800000);
+  });
 });

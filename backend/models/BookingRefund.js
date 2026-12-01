@@ -24,6 +24,7 @@ module.exports = (sequelize, DataTypes) => {
     payload: DataTypes.TEXT,
   }, {
     tableName: 'booking_refunds',
+    paranoid: false,
     indexes: [{ unique: true, fields: ['booking_id'] }],
   });
 

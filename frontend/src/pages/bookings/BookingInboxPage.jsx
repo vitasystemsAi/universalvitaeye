@@ -12,6 +12,7 @@ import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { OCCUPANCY_OPTIONS, formatCurrency } from '../../utils/constants';
+import { isoToDisplay } from '../../utils/dateFormat';
 import { brand } from '../../styles/theme';
 
 const occupancyLabel = (value) =>
@@ -114,7 +115,7 @@ const BookingInboxPage = () => {
             </Box>
             <Typography>{row.listing_name}</Typography>
             <Typography color="text.secondary" sx={{ mb: 1 }}>
-              {occupancyLabel(row.room_type)} · move-in {row.move_in_date}
+              {occupancyLabel(row.room_type)} · move-in {isoToDisplay(row.move_in_date) || row.move_in_date}
               {row.amount_due != null ? ` · from ${formatCurrency(row.amount_due)} / month` : ''}
               {row.booking_model === 'request_advance' && row.amount_payable != null ? ` · hold ${formatCurrency(row.amount_payable)}` : ''}
             </Typography>

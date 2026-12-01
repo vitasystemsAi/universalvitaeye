@@ -649,3 +649,50 @@ exports.vitaEyeQueue = async (req, res, next) => {
     next(err);
   }
 };
+
+exports.exportPgData = async (req, res, next) => {
+  try {
+    const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
+    const whereHostel = hostelId ? { hostel_id: hostelId } : {};
+    const models = require('../models');
+    const safeAll = async (model, where = {}) => (model ? model.findAll({ where, raw: true }) : []);
+
+    const [
+      hostels, rooms, beds, tenants, rentPayments,
+      financeTransactions, expenses, complaints, maintenanceRequests,
+      visitors, staff, notices,
+    ] = await Promise.all([
+      safeAll(models.Hostel, hostelId ? { id: hostelId } : {}),
+      safeAll(models.Room, whereHostel),
+      safeAll(models.Bed, whereHostel),
+      safeAll(models.Tenant, whereHostel),
+      safeAll(models.RentPayment, whereHostel),
+      safeAll(models.FinanceTransaction, whereHostel),
+      safeAll(models.Expense, whereHostel),
+      safeAll(models.Complaint, whereHostel),
+      safeAll(models.MaintenanceRequest, whereHostel),
+      safeAll(models.Visitor, whereHostel),
+      safeAll(models.Staff, whereHostel),
+      safeAll(models.Notice, whereHostel),
+    ]);
+
+    return success(res, {
+      exported_at: new Date().toISOString(),
+      hostel_id: hostelId || 'all',
+      hostels,
+      rooms,
+      beds,
+      tenants,
+      rent_payments: rentPayments,
+      finance_transactions: financeTransactions,
+      expenses,
+      complaints,
+      maintenance_requests: maintenanceRequests,
+      visitors,
+      staff,
+      notices,
+    });
+  } catch (err) {
+    next(err);
+  }
+};

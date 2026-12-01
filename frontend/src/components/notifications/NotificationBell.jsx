@@ -61,7 +61,7 @@ const ago = (value) => {
   if (mins < 60) return `${mins}m ago`;
   const hours = dayjs().diff(then, 'hour');
   if (hours < 24) return `${hours}h ago`;
-  return then.format('D MMM');
+  return then.format('DD/MM/YYYY');
 };
 
 const groupLabel = (value) => {

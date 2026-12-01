@@ -48,7 +48,7 @@ describe('BIC-055 owner payout CSV', () => {
       status: 'paid',
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
-      month_year: dayjs().format('YYYY-MM'),
+      month_year: '2099-05',
     });
     const booking = await Booking.create({
       code: `PAYOUT-${Date.now()}`,

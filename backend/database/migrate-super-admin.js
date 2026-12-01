@@ -44,7 +44,8 @@ const migrate = async () => {
 
     await sequelize.query(`
       ALTER TABLE hostels
-      MODIFY COLUMN status ENUM('active', 'inactive', 'maintenance', 'on_hold') DEFAULT 'active'
+      MODIFY COLUMN status ENUM('pending_approval', 'active', 'inactive', 'maintenance', 'on_hold', 'rejected')
+      DEFAULT 'pending_approval'
     `);
     console.log('Updated hostels.status enum');
 
@@ -56,7 +57,6 @@ const migrate = async () => {
     `);
     console.log('Backfilled hostel features');
 
-    const passwordHash = await bcrypt.hash(SUPER_ADMIN_PASSWORD, 12);
     const [existing] = await sequelize.query(
       `SELECT id FROM users WHERE email = :email LIMIT 1`,
       { replacements: { email: SUPER_ADMIN_EMAIL } }
@@ -64,19 +64,12 @@ const migrate = async () => {
 
     if (existing.length) {
       await sequelize.query(
-        `UPDATE users SET
-          password = :password,
-          role = 'super_admin',
-          first_name = 'Vita',
-          last_name = 'Systems',
-          email_verified = 1,
-          is_active = 1,
-          is_locked = 0
-         WHERE email = :email`,
-        { replacements: { email: SUPER_ADMIN_EMAIL, password: passwordHash } }
+        `UPDATE users SET role = 'super_admin', email_verified = 1, is_active = 1 WHERE email = :email`,
+        { replacements: { email: SUPER_ADMIN_EMAIL } }
       );
-      console.log(`Updated Super Admin: ${SUPER_ADMIN_EMAIL}`);
+      console.log(`Super Admin ${SUPER_ADMIN_EMAIL} exists; password kept`);
     } else {
+      const passwordHash = await bcrypt.hash(SUPER_ADMIN_PASSWORD, 12);
       await User.create({
         email: SUPER_ADMIN_EMAIL,
         password: passwordHash,
@@ -87,12 +80,9 @@ const migrate = async () => {
         email_verified: true,
         is_active: true,
       });
-      console.log(`Created Super Admin: ${SUPER_ADMIN_EMAIL}`);
+      console.log(`Created Super Admin: ${SUPER_ADMIN_EMAIL} (password from SUPER_ADMIN_PASSWORD)`);
     }
 
-    console.log('\n--- Super Admin Credentials ---');
-    console.log(`Email:    ${SUPER_ADMIN_EMAIL}`);
-    console.log(`Password: ${SUPER_ADMIN_PASSWORD}`);
     console.log('Migration completed successfully');
     process.exit(0);
   } catch (error) {

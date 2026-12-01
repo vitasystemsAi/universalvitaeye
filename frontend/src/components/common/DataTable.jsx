@@ -166,7 +166,7 @@ const DataTable = ({
           onPageChange={(_, newPage) => onPageChange?.(newPage)}
           rowsPerPage={rowsPerPage}
           onRowsPerPageChange={(e) => onRowsPerPageChange?.(parseInt(e.target.value, 10))}
-          rowsPerPageOptions={[5, 10, 25, 50]}
+          rowsPerPageOptions={[100, 200, 300, 500]}
         />
       )}
     </Paper>

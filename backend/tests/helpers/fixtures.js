@@ -23,6 +23,8 @@ const resetAndSeed = async () => {
   assertSafeTestDatabase(db.sequelize);
   await db.sequelize.query('DROP TABLE IF EXISTS leave_requests');
   await db.sequelize.sync({ force: true });
+  const { ensureRentMonthSchema } = require('../../database/migrate-rent-month');
+  await ensureRentMonthSchema(db.sequelize, () => {});
   const { ensureActiveAssignmentUnique } = require('../../database/migrate-bed-assignment-unique');
   await ensureActiveAssignmentUnique(db.sequelize, () => {});
   const { ensureOwnerPlanSchema } = require('../../database/migrate-owner-plans');

@@ -18,7 +18,8 @@ const rows = [
   ['SUPER_ADMIN_PASSWORD', process.env.SUPER_ADMIN_PASSWORD === 'Vita@2025' ? 'EXAMPLE' : (process.env.SUPER_ADMIN_PASSWORD ? 'set' : 'n/a after bootstrap'), process.env.SUPER_ADMIN_PASSWORD === 'Vita@2025' ? 'rotate' : 'ok'],
   ['MYSQL_ROOT_* (provisioner)', process.env.MYSQL_ROOT_USER || process.env.MYSQL_ROOT_PASSWORD ? 'set' : 'unset', 'only needed to CREATE vitastay_* DBs'],
   ['db:seed', 'forbidden in production', 'never run'],
-  ['DEMO_MODE', process.env.DEMO_MODE || '(unset)', String(process.env.DEMO_MODE || '').toLowerCase() === 'false' ? 'ok' : 'must be false in production'],
+  ['DEMO_MODE', process.env.DEMO_MODE || '(off)', String(process.env.DEMO_MODE || '').toLowerCase() === 'true' ? 'forbidden in production' : 'ok'],
+  ['TENANT_KYC_KEY', /^[0-9a-fA-F]{64}$/.test(String(process.env.TENANT_KYC_KEY || '').trim()) ? 'set' : 'missing', /^[0-9a-fA-F]{64}$/.test(String(process.env.TENANT_KYC_KEY || '').trim()) ? 'ok' : '64 hex, set before the first ID upload'],
   ['PAYMENT_GATEWAY', process.env.PAYMENT_GATEWAY || '(unset)', process.env.PAYMENT_GATEWAY === 'mock' ? 'forbidden in production' : 'ok'],
   ['RAZORPAY_KEY_ID', process.env.RAZORPAY_KEY_ID ? 'set' : 'unset', process.env.RAZORPAY_KEY_ID ? 'ok' : 'needed for tenant UPI/card pay'],
 ];

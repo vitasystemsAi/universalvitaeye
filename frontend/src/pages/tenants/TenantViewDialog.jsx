@@ -24,7 +24,7 @@ const ID_LABELS = {
   aadhar: 'Aadhaar Card', pan: 'PAN Card', passport: 'Passport', driving_license: 'Driving License', voter_id: 'Voter ID',
 };
 
-const fmtDate = (value) => (value ? dayjs(value).format('DD MMM YYYY') : '—');
+const fmtDate = (value) => (value ? dayjs(value).format('DD/MM/YYYY') : '—');
 const capitalize = (value) => (value ? String(value).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '—');
 
 const scopeParams = (row) => ({ hostelId: row?.hostel_id || row?.hostel?.id, source: row?.source });

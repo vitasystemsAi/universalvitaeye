@@ -141,9 +141,9 @@ const ComplaintListPage = () => {
     {
       field: 'due_by',
       headerName: 'Due',
-      renderCell: ({ row, value }) => (value ? dayjs(value).format('DD MMM HH:mm') : '—'),
+      renderCell: ({ row, value }) => (value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—'),
     },
-    { field: 'created_at', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD MMM YYYY') },
+    { field: 'created_at', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD/MM/YYYY') },
     ...(canManage
       ? [{
           field: 'actions',

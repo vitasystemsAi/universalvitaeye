@@ -6,7 +6,7 @@
 const { Op } = require('sequelize');
 const { sequelize, Booking, PaymentOrder, Hostel, User } = require('../models');
 const { getGateway } = require('./paymentGateway');
-const { recordEvent } = require('./rentPay');
+const { recordEvent, refundGatewayPayment } = require('./rentPay');
 const { mapGatewayMethod } = require('./rentCollect');
 const { releaseHold } = require('./bookingHold');
 const { projectHostelAvailability } = require('./occupancyService');
@@ -216,8 +216,20 @@ const captureBookingOrder = async ({
     }
 
     if (!OPEN_STATUSES.includes(booking.status)) {
+      const paymentId = gatewayPaymentId || order.gateway_payment_id;
+      if (paymentId) await order.update({ gateway_payment_id: paymentId }, { transaction: t });
+      const release = booking.status === 'expired' || booking.status === 'cancelled';
       await t.commit();
-      return { booking, order, duplicate: recorded.duplicate, skipped: true };
+      if (release && !order.gateway_refund_id) {
+        await refundGatewayPayment(order, {
+          amountRupees: Number(order.amount),
+          receipt: `booking-closed-${order.id}`,
+          notes: { booking_id: String(booking.id), reason: 'booking closed before capture' },
+        });
+        await order.update({ status: 'cancelled' });
+        await booking.update({ payment_status: 'refunded' });
+      }
+      return { booking, order, duplicate: recorded.duplicate, skipped: true, refunded: release };
     }
 
     const resolvedMethod = mapGatewayMethod(method);

@@ -139,7 +139,7 @@ const RevenuePage = () => {
           row.tenant?.user
             ? `${row.tenant.user.first_name} ${row.tenant.user.last_name}`
             : '',
-          row.paid_date ? dayjs(row.paid_date).format('DD MMM YYYY') : '',
+          row.paid_date ? dayjs(row.paid_date).format('DD/MM/YYYY') : '',
           formatPaymentMethod(row.payment_method),
           row.paid_amount ?? 0,
           row.month_year || '',
@@ -180,7 +180,7 @@ const RevenuePage = () => {
     {
       field: 'paid_date',
       headerName: 'Date Paid',
-      renderCell: ({ value }) => (value ? dayjs(value).format('DD MMM YYYY') : '—'),
+      renderCell: ({ value }) => (value ? dayjs(value).format('DD/MM/YYYY') : '—'),
     },
     {
       field: 'payment_method',

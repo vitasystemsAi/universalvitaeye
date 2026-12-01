@@ -110,14 +110,14 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
     : (payment.invoice_number || payment.receipt_number || `INV-${payment.id}`);
   const monthLabel = payment.month_year || '—';
   const monthDisplay = payment.month_year ? dayjs(`${payment.month_year}-01`).format('MMM YYYY') : '—';
-  const billDate = dayjs(payment.paid_date || payment.created_at || undefined).format('DD MMM YYYY');
-  const dueDate = payment.due_date ? dayjs(payment.due_date).format('DD MMM YYYY') : '—';
-  const paidDate = payment.paid_date ? dayjs(payment.paid_date).format('DD MMM YYYY') : '—';
+  const billDate = dayjs(payment.paid_date || payment.created_at || undefined).format('DD/MM/YYYY');
+  const dueDate = payment.due_date ? dayjs(payment.due_date).format('DD/MM/YYYY') : '—';
+  const paidDate = payment.paid_date ? dayjs(payment.paid_date).format('DD/MM/YYYY') : '—';
   let method = payment.payment_method ? methodLabel(payment.payment_method) : '—';
   if (splits.length > 1) method = `Split (${splits.map((s) => methodLabel(s.method)).join(' + ')})`;
   else if (splits.length === 1) method = methodLabel(splits[0].method);
   else if (Array.isArray(payment.splits)) method = '—';
-  const printedAt = dayjs().format('DD MMM YYYY, hh:mm A');
+  const printedAt = dayjs().format('DD/MM/YYYY, hh:mm A');
   const billTitle = isReceipt ? 'Payment Receipt' : (payment.bill_title || 'Rent Invoice');
 
   const towards = [
@@ -127,7 +127,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
     extension > 0 ? 'Due Date Extension' : null,
   ].filter(Boolean).join(' & ');
   const extensionLabel = `Due Date Extension${extensionDays > 0 ? ` (${extensionDays} day${extensionDays === 1 ? '' : 's'}`
-    + `${payment.original_due_date ? `, from ${dayjs(payment.original_due_date).format('DD MMM')}` : ''})` : ''}`;
+    + `${payment.original_due_date ? `, from ${dayjs(payment.original_due_date).format('DD/MM/YYYY')}` : ''})` : ''}`;
 
   const chargeRows = isPartial
     ? [[`Part payment towards ${towards} — against Invoice ${invoiceRef}`, formatCurrency(receivedAmount)]]
@@ -150,7 +150,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   <meta charset="utf-8" />
   <title>${e(billTitle)} - ${e(hostelName)} - ${e(invoiceNo)}</title>
   <style>
-    @page { size: A5 landscape; margin: 0; }
+    @page { size: A4 portrait; margin: 10mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html, body { margin: 0; padding: 0; }
     body {
@@ -461,8 +461,37 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
 };
 
 const openInvoiceWindow = (payment, autoPrint) => {
-  const built = buildInvoiceHtml(payment, { autoPrint });
+  const built = buildInvoiceHtml(payment, { autoPrint: false });
   if (!built) return;
+  if (autoPrint) {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      return;
+    }
+    doc.open();
+    doc.write(built.html);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1000);
+      }
+    }, 150);
+    return;
+  }
   const win = window.open('', '_blank', 'width=900,height=680');
   if (!win) return;
   win.document.open();

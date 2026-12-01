@@ -3,12 +3,13 @@
  * shortcut: the choice stays on this device. Reject does not remove the sign-in cookie, which is required to open private files.
  */
 import { useEffect, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { Box, Button, Typography, alpha } from '@mui/material';
 import { brand } from '../../styles/theme';
 import { openLegalChoice, readLegalChoice, saveLegalChoice } from '../../utils/legalConsent';
 
 const TermsConsent = () => {
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(() => readLegalChoice() == null);
 
   useEffect(() => {
@@ -22,7 +23,7 @@ const TermsConsent = () => {
     };
   }, []);
 
-  if (!open) return null;
+  if (!open || pathname.startsWith('/auth')) return null;
 
   const choose = (value) => {
     saveLegalChoice(value);

@@ -68,7 +68,7 @@ export const exportPdf = ({ title, subtitle, columns, rows, summary = [] }) => {
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
 <style>
-  @page { size: A4 landscape; margin: 10mm; }
+  @page { size: A4 portrait; margin: 10mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: "Segoe UI", Arial, sans-serif; color: #1C2B3A; margin: 0; padding: 16px; font-size: 11px; }
   h1 { margin: 0; font-size: 18px; color: #0B1D3A; }
@@ -90,7 +90,7 @@ export const exportPdf = ({ title, subtitle, columns, rows, summary = [] }) => {
 <body>
   <div class="actions"><button onclick="window.print()">Print / Save as PDF</button></div>
   <h1>${escapeHtml(title)}</h1>
-  <div class="sub">${escapeHtml(subtitle || '')}${subtitle ? ' · ' : ''}Generated on ${dayjs().format('DD MMM YYYY, hh:mm A')} · ${rows.length} record(s)</div>
+  <div class="sub">${escapeHtml(subtitle || '')}${subtitle ? ' · ' : ''}Generated on ${dayjs().format('DD/MM/YYYY, hh:mm A')} · ${rows.length} record(s)</div>
   ${summary.length ? `<div class="summary">${summary.map(([l, v]) => `<div><span>${escapeHtml(l)}</span><b>${escapeHtml(v)}</b></div>`).join('')}</div>` : ''}
   <table>
     <thead><tr>${columns.map((c) => `<th class="${c.type === 'currency' || c.type === 'number' ? 'num' : ''}">${escapeHtml(c.header)}</th>`).join('')}</tr></thead>

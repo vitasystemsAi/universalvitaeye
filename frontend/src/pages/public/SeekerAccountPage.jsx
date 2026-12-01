@@ -5,6 +5,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import useAuth from '../../hooks/useAuth';
 import { brand } from '../../styles/theme';
 import { OCCUPANCY_OPTIONS, ROLES } from '../../utils/constants';
+import { isoToDisplay } from '../../utils/dateFormat';
 import api, { extractData, getErrorMessage } from '../../services/api';
 
 const occupancyLabel = (value) =>
@@ -113,7 +114,7 @@ const SeekerAccountPage = () => {
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
                     {occupancyLabel(row.room_type)}
-                    {row.move_in_date ? ` · move-in ${row.move_in_date}` : ''}
+                    {row.move_in_date ? ` · move-in ${isoToDisplay(row.move_in_date) || row.move_in_date}` : ''}
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>

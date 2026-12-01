@@ -247,7 +247,7 @@ const OwnerDashboard = () => {
           gridTemplateColumns: {
             xs: 'repeat(2, minmax(0, 1fr))',
             md: 'repeat(3, minmax(0, 1fr))',
-            lg: 'repeat(6, minmax(0, 1fr))',
+            lg: 'repeat(7, minmax(0, 1fr))',
           },
           gap: 1.5,
         }}
@@ -303,6 +303,14 @@ const OwnerDashboard = () => {
           icon={BuildIcon}
           color="warning"
           to="/complaints"
+        />
+        <KpiCard
+          label="Deposits"
+          value={formatCurrency(stats.totalDeposits || 0)}
+          hint={`${stats.activeTenants || 0} active stays`}
+          icon={PaymentsIcon}
+          color="info"
+          to="/tenants"
         />
       </Box>
 
@@ -485,7 +493,7 @@ const OwnerDashboard = () => {
                     </Typography>
                   </Box>
                   <Typography variant="caption" color="text.secondary">
-                    Due {row.due_date ? dayjs(row.due_date).format('DD MMM') : '—'}
+                    Due {row.due_date ? dayjs(row.due_date).format('DD/MM/YYYY') : '—'}
                   </Typography>
                   <StatusChip status={row.status} />
                   <Typography fontWeight={800} sx={{ color: row.status === 'overdue' ? 'error.main' : 'text.primary' }}>

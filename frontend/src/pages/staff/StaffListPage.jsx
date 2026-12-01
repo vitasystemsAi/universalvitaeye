@@ -13,6 +13,8 @@ import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { bindPhone } from '../../utils/phoneInput';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import DateField from '../../components/common/DateField';
+import { dateInputRules } from '../../utils/dateFormat';
 
 const StaffListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -165,7 +167,23 @@ const StaffListPage = () => {
                 <TextField fullWidth label="Salary (₹)" type="number" {...register('salary', { valueAsNumber: true })} />
               </Grid>
               <Grid item xs={12}>
-                <TextField fullWidth label="Join Date" type="date" InputLabelProps={{ shrink: true }} {...register('join_date')} />
+                <Controller
+                  name="join_date"
+                  control={control}
+                  rules={dateInputRules()}
+                  render={({ field }) => (
+                    <DateField
+                      fullWidth
+                      label="Join Date"
+                      propagateDraft
+                      value={field.value}
+                      onChange={field.onChange}
+                      onBlur={field.onBlur}
+                      error={!!errors.join_date}
+                      helperText={errors.join_date?.message || 'dd/mm/yyyy'}
+                    />
+                  )}
+                />
               </Grid>
             </Grid>
           </DialogContent>

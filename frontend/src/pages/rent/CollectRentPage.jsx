@@ -14,6 +14,8 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import { METHOD_LABELS } from './rentUtils';
+import DateField from '../../components/common/DateField';
+import { dateInputRules } from '../../utils/dateFormat';
 
 const CollectRentPage = () => {
   const { id } = useParams();
@@ -112,10 +114,10 @@ const CollectRentPage = () => {
                 <Box><Typography variant="caption" color="text.secondary">Room</Typography><Typography fontWeight={500}>{payment?.room?.room_number || '—'}</Typography></Box>
                 <Box>
                   <Typography variant="caption" color="text.secondary">Due Date</Typography>
-                  <Typography fontWeight={500}>{payment?.due_date ? dayjs(payment.due_date).format('DD MMM YYYY') : '—'}</Typography>
+                  <Typography fontWeight={500}>{payment?.due_date ? dayjs(payment.due_date).format('DD/MM/YYYY') : '—'}</Typography>
                   {payment?.original_due_date && (
                     <Typography variant="caption" color="text.secondary">
-                      Extended from {dayjs(payment.original_due_date).format('DD MMM YYYY')} (+{payment.extension_days} days)
+                      Extended from {dayjs(payment.original_due_date).format('DD/MM/YYYY')} (+{payment.extension_days} days)
                     </Typography>
                   )}
                 </Box>
@@ -155,18 +157,41 @@ const CollectRentPage = () => {
                       fullWidth
                       label="Amount to Collect (₹)"
                       type="number"
+                      inputProps={{ min: 1, max: remaining }}
                       {...register('paid_amount', {
                         valueAsNumber: true,
                         required: 'Amount is required',
                         min: { value: 1, message: 'Must be greater than 0' },
                         max: { value: remaining, message: `Cannot exceed ${formatCurrency(remaining)}` },
+                        onChange: (e) => {
+                          if (Number(e.target.value) > remaining) {
+                            e.target.value = String(remaining);
+                          }
+                        },
                       })}
                       error={!!errors.paid_amount}
                       helperText={errors.paid_amount?.message}
                     />
                   </Grid>
                   <Grid item xs={12} md={6}>
-                    <TextField fullWidth label="Payment Date" type="date" InputLabelProps={{ shrink: true }} {...register('paid_date', { required: true })} />
+                    <Controller
+                      name="paid_date"
+                      control={control}
+                      rules={dateInputRules({ required: true })}
+                      render={({ field }) => (
+                        <DateField
+                          fullWidth
+                          required
+                          label="Payment Date"
+                          propagateDraft
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          error={!!errors.paid_date}
+                          helperText={errors.paid_date ? 'Use dd/mm/yyyy' : 'dd/mm/yyyy'}
+                        />
+                      )}
+                    />
                   </Grid>
                   <Grid item xs={12} md={6}>
                     <Controller

@@ -27,6 +27,7 @@ import {
   formatCurrency,
 } from '../../utils/constants';
 import { brand } from '../../styles/theme';
+import DateField from '../../components/common/DateField';
 import { useSnackbar } from 'notistack';
 import { demoImage, listingCoverSrc, useStandIn } from '../../utils/demoImages';
 import SaveListingButton from '../../components/public/SaveListingButton';
@@ -832,12 +833,11 @@ const SearchPage = () => {
             />
           </SearchField>
           <SearchField icon={CalendarMonthOutlinedIcon} label="Move-in">
-            <TextField
+            <DateField
               fullWidth
-              type="date"
+              label="Move-in"
               value={filters.move_in}
-              onChange={(e) => setFilter('move_in', e.target.value)}
-              InputLabelProps={{ shrink: true }}
+              onChange={(value) => setFilter('move_in', value)}
               sx={fieldSx}
             />
           </SearchField>

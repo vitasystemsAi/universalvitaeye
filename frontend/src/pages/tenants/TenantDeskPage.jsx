@@ -199,13 +199,34 @@ const TenantDeskPage = () => {
             <Button variant="outlined" startIcon={<EditOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit?hostelId=${tenant.hostel_id || ''}&source=${tenant.source || 'branch'}`))}>Edit Profile</Button>
             <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setChangeBed(true)}>Change Bed</Button>
             <Button variant="outlined" startIcon={<MoreHorizIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={(event) => setMenuEl(event.currentTarget)}>More Actions</Button>
-            <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setInactivate(true)}>Delete</Button>
+            {tenant.status === 'active' ? (
+              <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setInactivate(true)}>Vacate</Button>
+            ) : (
+              <Button
+                variant="contained"
+                color="success"
+                sx={{ textTransform: 'none', borderRadius: 2 }}
+                onClick={async () => {
+                  try {
+                    await api.post(`/tenants/${tenant.id}/rejoin`);
+                    enqueueSnackbar('Tenant rejoined and moved to active tenants', { variant: 'success' });
+                    load();
+                  } catch (err) {
+                    enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+                  }
+                }}
+              >
+                Rejoin
+              </Button>
+            )}
           </Box>
         </Box>
       </Paper>
       <Menu anchorEl={menuEl} open={Boolean(menuEl)} onClose={() => setMenuEl(null)}>
         <MenuItem onClick={() => { setMenuEl(null); navigate(withDemo('/gate')); }}>Open gate desk</MenuItem>
-        <MenuItem onClick={() => { setMenuEl(null); setInactivate(true); }}>Mark inactive</MenuItem>
+        {tenant.status === 'active' && (
+          <MenuItem onClick={() => { setMenuEl(null); setInactivate(true); }}>Vacate</MenuItem>
+        )}
       </Menu>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr 1fr' }, gap: 1.5, mb: 1.5 }}>
@@ -222,8 +243,8 @@ const TenantDeskPage = () => {
           <Field label="Room number" value={tenant.room?.room_number ? `Room ${tenant.room.room_number}` : '—'} />
           <Field label="Bed allocated" value={tenant.bed?.bed_number ? `Bed ${tenant.bed.bed_number}` : '—'} />
           <Field label="Floor" value={tenant.room ? floorName(tenant.room.floor) : '—'} />
-          <Field label="Joining date" value={tenant.move_in_date ? dayjs(tenant.move_in_date).format('DD MMM YYYY') : '—'} />
-          <Field label="Stay expiry date" value={tenant.move_out_date ? dayjs(tenant.move_out_date).format('DD MMM YYYY') : 'Open stay'} warn={Boolean(tenant.move_out_date) && dayjs(tenant.move_out_date).isBefore(dayjs(), 'day')} />
+          <Field label="Joining date" value={tenant.move_in_date ? dayjs(tenant.move_in_date).format('DD/MM/YYYY') : '—'} />
+          <Field label="Stay expiry date" value={tenant.move_out_date ? dayjs(tenant.move_out_date).format('DD/MM/YYYY') : 'Open stay'} warn={Boolean(tenant.move_out_date) && dayjs(tenant.move_out_date).isBefore(dayjs(), 'day')} />
         </Paper>
         <Paper elevation={0} sx={cardSx}>
           <Typography sx={{ fontWeight: 800, mb: 1.5 }}>Financials & Rent Setup</Typography>
@@ -298,7 +319,7 @@ const TenantDeskPage = () => {
             <Field label="Type" value="Face" />
             <Field label="Source device" value={device.serial} />
             <Field label="Reader" value={device.name} />
-            <Field label="Registered" value={device.created_at ? dayjs(device.created_at).format('DD MMM YYYY, hh:mm A') : '—'} />
+            <Field label="Registered" value={device.created_at ? dayjs(device.created_at).format('DD/MM/YYYY, hh:mm A') : '—'} />
             <Field label="Status" value={device.last_seen_at ? 'Active' : 'Linked'} />
           </Box>
         ) : (

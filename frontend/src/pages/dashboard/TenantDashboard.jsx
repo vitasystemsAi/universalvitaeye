@@ -151,7 +151,7 @@ const TenantDashboard = () => {
           color={dueAmount > 0 ? 'warning' : 'success'}
           subtitle={
             dueAmount > 0 && rentDue?.due_date
-              ? `Due ${dayjs(rentDue.due_date).format('DD MMM YYYY')}`
+              ? `Due ${dayjs(rentDue.due_date).format('DD/MM/YYYY')}`
               : 'All cleared'
           }
         />
@@ -185,7 +185,7 @@ const TenantDashboard = () => {
               <DetailItem label="Bed" value={profile.bed?.bed_number || '—'} />
               <DetailItem
                 label="Move-in"
-                value={profile.move_in_date ? dayjs(profile.move_in_date).format('DD MMM YYYY') : '—'}
+                value={profile.move_in_date ? dayjs(profile.move_in_date).format('DD/MM/YYYY') : '—'}
               />
               <DetailItem label="Status" value={<StatusChip status={profile.status || 'active'} />} />
               <DetailItem
@@ -281,7 +281,7 @@ const TenantDashboard = () => {
                         {notice.title}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" whiteSpace="nowrap">
-                        {dayjs(notice.created_at || notice.createdAt).format('DD MMM')}
+                        {dayjs(notice.created_at || notice.createdAt).format('DD/MM/YYYY')}
                       </Typography>
                     </Stack>
                     {notice.content && (
@@ -369,8 +369,8 @@ const TenantDashboard = () => {
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {payment.paid_date
-                      ? dayjs(payment.paid_date).format('DD MMM YYYY')
-                      : `Due ${dayjs(payment.due_date).format('DD MMM YYYY')}`}
+                      ? dayjs(payment.paid_date).format('DD/MM/YYYY')
+                      : `Due ${dayjs(payment.due_date).format('DD/MM/YYYY')}`}
                   </Typography>
                 </Box>
                 <Box sx={{ textAlign: 'right' }}>

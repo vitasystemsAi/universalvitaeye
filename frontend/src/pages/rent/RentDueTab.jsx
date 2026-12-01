@@ -35,7 +35,7 @@ const BUCKETS = {
   },
 };
 
-const fmtDate = (d) => (d ? dayjs(d).format('DD MMM YYYY') : '—');
+const fmtDate = (d) => (d ? dayjs(d).format('DD/MM/YYYY') : '—');
 const fmtMonth = (m) => (m ? dayjs(`${m}-01`).format('MMM YYYY') : '');
 
 const whatsappLink = (row, hostelName, grouped) => {
@@ -162,7 +162,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate }
           <Typography variant="body2">{fmtDate(row.due_date)}</Typography>
           {row.original_due_date && (
             <Typography variant="caption" color="text.secondary" display="block">
-              Extended from {dayjs(row.original_due_date).format('DD MMM')} (+{plural(row.extension_days, 'day')})
+              Extended from {dayjs(row.original_due_date).format('DD/MM/YYYY')} (+{plural(row.extension_days, 'day')})
             </Typography>
           )}
         </Box>
@@ -246,7 +246,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate }
   ];
 
   const getExportData = async () => {
-    const subtitle = `As of ${dayjs().format('DD MMM YYYY')}${hostelName ? ` · ${hostelName}` : ''}`;
+    const subtitle = `As of ${dayjs().format('DD/MM/YYYY')}${hostelName ? ` · ${hostelName}` : ''}`;
     const summary = [
       ['Tenants', String(tenantCount)],
       ['Invoices', String(filtered.length)],

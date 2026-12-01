@@ -205,13 +205,13 @@ export const ROUTE_ACCESS = {
   ],
   owner: [
     '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
-    '/visitors', '/complaints', '/maintenance', '/notices', '/staff',
+    '/visitors', '/complaints', '/maintenance', '/notices', '/vacate-notices', '/staff',
     '/attendance', '/inventory', '/reports', '/settings', '/profile', '/notifications',
     '/gate',
   ],
   supervisor: [
     '/dashboard', '/hostels', '/booking-requests', '/rooms', '/tenants', '/rent', '/revenue', '/expenses',
-    '/visitors', '/complaints', '/maintenance', '/notices', '/staff',
+    '/visitors', '/complaints', '/maintenance', '/notices', '/vacate-notices', '/staff',
     '/attendance', '/inventory', '/reports', '/profile', '/notifications',
     '/gate',
   ],
@@ -240,6 +240,7 @@ export const NAV_ITEMS = [
   { label: 'Rent', path: '/rent', icon: 'Payments', roles: ['owner', 'supervisor', 'tenant'] },
   { label: 'Revenue', path: '/revenue', icon: 'TrendingUp', roles: ['owner', 'supervisor'] },
   { label: 'Expenses', path: '/expenses', icon: 'Receipt', roles: ['owner', 'supervisor'] },
+  { label: 'Vacate Intimations', path: '/vacate-notices', icon: 'EventBusy', roles: ['owner', 'supervisor'] },
   { label: 'Visitors', path: '/visitors', icon: 'Badge', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Complaints', path: '/complaints', icon: 'ReportProblem', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Maintenance', path: '/maintenance', icon: 'Build', roles: ['owner', 'supervisor', 'staff'] },
@@ -252,7 +253,7 @@ export const NAV_ITEMS = [
   { label: 'Settings', path: '/settings', icon: 'Settings', roles: ['owner'] },
 ];
 
-export const DEFAULT_PAGE_SIZE = 10;
+export const DEFAULT_PAGE_SIZE = 100;
 export const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
 
 export const MOBILE_REGEX = /^[6-9]\d{9}$/;

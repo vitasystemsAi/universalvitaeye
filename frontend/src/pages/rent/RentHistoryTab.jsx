@@ -10,6 +10,8 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 import { METHOD_LABELS, methodLabel } from './rentUtils';
+import DateField from '../../components/common/DateField';
+import SearchBar from '../../components/common/SearchBar';
 
 const PRESETS = {
   today: { label: 'Today', range: () => [dayjs(), dayjs()] },
@@ -35,6 +37,7 @@ const RentHistoryTab = ({ hostelId, hostelName }) => {
   const [from, setFrom] = useState(fmt(PRESETS.last30.range()[0]));
   const [to, setTo] = useState(fmt(dayjs()));
   const [methodFilter, setMethodFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -65,16 +68,23 @@ const RentHistoryTab = ({ hostelId, hostelName }) => {
 
   useEffect(() => { load(); }, [load]);
 
-  const entries = useMemo(
-    () => (data?.entries || []).filter((e) => !methodFilter || e.method === methodFilter),
-    [data, methodFilter],
-  );
+  const entries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (data?.entries || []).filter((e) => {
+      if (methodFilter && e.method !== methodFilter) return false;
+      if (!q) return true;
+      return [
+        e.tenant_name, e.tenant?.full_name, e.room_number, e.room?.room_number,
+        e.invoice_number, e.receipt_number, e.reference, e.method, e.note,
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [data, methodFilter, search]);
   const filteredTotal = entries.reduce((sum, e) => sum + e.amount, 0);
   const pageRows = entries.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-  const rangeLabel = `${dayjs(from).format('DD MMM YYYY')} – ${dayjs(to).format('DD MMM YYYY')}`;
+  const rangeLabel = `${dayjs(from).format('DD/MM/YYYY')} – ${dayjs(to).format('DD/MM/YYYY')}`;
 
   const columns = [
-    { field: 'date', headerName: 'Date', renderCell: ({ value }) => (value ? dayjs(value).format('DD MMM YYYY') : '—') },
+    { field: 'date', headerName: 'Date', renderCell: ({ value }) => (value ? dayjs(value).format('DD/MM/YYYY') : '—') },
     {
       field: 'tenant_name',
       headerName: 'Tenant',
@@ -145,7 +155,7 @@ const RentHistoryTab = ({ hostelId, hostelName }) => {
     ],
     rows: entries.map((e) => ({
       ...e,
-      date: e.date ? dayjs(e.date).format('DD MMM YYYY') : '',
+      date: e.date ? dayjs(e.date).format('DD/MM/YYYY') : '',
       method_label: methodLabel(e.method),
     })),
   });
@@ -154,7 +164,12 @@ const RentHistoryTab = ({ hostelId, hostelName }) => {
 
   return (
     <Box>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: 'center' }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: 'center' }} flexWrap="wrap">
+        <SearchBar
+          placeholder="Search tenant, room, invoice/receipt..."
+          onSearch={(v) => { setSearch(v); setPage(0); }}
+          sx={{ flex: '1 1 200px', minWidth: 200, maxWidth: 320 }}
+        />
         <TextField
           select
           size="small"
@@ -166,25 +181,22 @@ const RentHistoryTab = ({ hostelId, hostelName }) => {
         >
           {Object.entries(PRESETS).map(([key, p]) => <MenuItem key={key} value={key}>{p.label}</MenuItem>)}
         </TextField>
-        <TextField
-          type="date"
+        <DateField
           size="small"
           label="From"
           value={from}
-          onChange={(e) => { setFrom(e.target.value); setPreset('custom'); setPage(0); }}
-          InputLabelProps={{ shrink: true }}
-          inputProps={{ max: to }}
-          sx={atmosphereFilterSx}
+          max={to}
+          onChange={(value) => { setFrom(value); setPreset('custom'); setPage(0); }}
+          sx={{ width: 180, ...atmosphereFilterSx }}
         />
-        <TextField
-          type="date"
+        <DateField
           size="small"
           label="To"
           value={to}
-          onChange={(e) => { setTo(e.target.value); setPreset('custom'); setPage(0); }}
-          InputLabelProps={{ shrink: true }}
-          inputProps={{ min: from, max: fmt(dayjs()) }}
-          sx={atmosphereFilterSx}
+          min={from}
+          max={fmt(dayjs())}
+          onChange={(value) => { setTo(value); setPreset('custom'); setPage(0); }}
+          sx={{ width: 180, ...atmosphereFilterSx }}
         />
         <TextField
           select

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography, Button,
@@ -18,6 +18,7 @@ import api, { extractData, extractPaginated, getErrorMessage } from '../../servi
 import { DEFAULT_PAGE_SIZE, formatCurrency } from '../../utils/constants';
 import { printRentInvoice, viewRentInvoice, downloadRentInvoice } from '../../utils/printRentInvoice';
 import { brand } from '../../styles/theme';
+import DateField from '../../components/common/DateField';
 import { alpha } from '@mui/material/styles';
 import {
   atmosphereFilterSx, atmosphereSelectMenuProps, atmosphereTabsSx,
@@ -199,21 +200,69 @@ const RentListPage = () => {
   };
 
   const today = dayjs().startOf('day');
+  const [sortBy, setSortBy] = useState('overdue_days');
+  const [sortDir, setSortDir] = useState('desc');
+
+  const handleSort = (field) => {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir('asc');
+    }
+  };
+
+  const sortedPayments = useMemo(() => {
+    const list = rows.filter((r) => !r.tenant || ['active', 'pending'].includes(r.tenant.status));
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const overdueDays = (r) => {
+      if (!r.due_date || !UNPAID.includes(r.status) || Number(r.total_amount) - Number(r.paid_amount) <= 0) return -999999;
+      return today.diff(dayjs(r.due_date).startOf('day'), 'day');
+    };
+    const val = (r, key) => {
+      if (key === 'overdue_days') return overdueDays(r);
+      if (key === 'tenant') return tenantNameOf(r).toLowerCase();
+      if (key === 'hostel') return (r.hostel?.name || '').toLowerCase();
+      if (key === 'room') return String(r.room?.room_number || '');
+      if (key === 'total_amount' || key === 'paid_amount') return Number(r[key] || 0);
+      return String(r[key] || '');
+    };
+    return list.sort((a, b) => {
+      const va = val(a, sortBy);
+      const vb = val(b, sortBy);
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
+  }, [rows, sortBy, sortDir, today]);
+
+  const sortLabel = (field, label) => (
+    <Box
+      component="span"
+      onClick={() => handleSort(field)}
+      sx={{ cursor: 'pointer', userSelect: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+    >
+      {label}
+      <Box component="span" sx={{ fontSize: 10, opacity: sortBy === field ? 1 : 0.35 }}>
+        {sortBy === field ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}
+      </Box>
+    </Box>
+  );
 
   const columns = [
     {
       field: 'month_year',
-      headerName: 'Month',
+      headerName: sortLabel('month_year', 'Month'),
       renderCell: ({ value }) => (value ? dayjs(`${value}-01`).format('MMM YYYY') : '—'),
     },
-    { field: 'tenant', headerName: 'Tenant', renderCell: ({ row }) => tenantNameOf(row) },
-    { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    { field: 'room', headerName: 'Room', renderCell: ({ row }) => row.room?.room_number || '—' },
-    { field: 'total_amount', headerName: 'Total', renderCell: ({ value }) => formatCurrency(value) },
-    { field: 'paid_amount', headerName: 'Paid', renderCell: ({ value }) => formatCurrency(value) },
+    { field: 'tenant', headerName: sortLabel('tenant', 'Tenant'), renderCell: ({ row }) => tenantNameOf(row) },
+    { field: 'hostel', headerName: sortLabel('hostel', 'Hostel'), renderCell: ({ row }) => row.hostel?.name || '—' },
+    { field: 'room', headerName: sortLabel('room', 'Room'), renderCell: ({ row }) => row.room?.room_number || '—' },
+    { field: 'total_amount', headerName: sortLabel('total_amount', 'Total'), renderCell: ({ value }) => formatCurrency(value) },
+    { field: 'paid_amount', headerName: sortLabel('paid_amount', 'Paid'), renderCell: ({ value }) => formatCurrency(value) },
     {
       field: 'due_date',
-      headerName: 'Due Date',
+      headerName: sortLabel('due_date', 'Due Date'),
       renderCell: ({ row, value }) => {
         if (!value) return '—';
         const balance = Number(row.total_amount) - Number(row.paid_amount);
@@ -223,10 +272,10 @@ const RentListPage = () => {
         const ind = showIndicator ? dueIndicator(days, today.diff(due, 'month')) : null;
         return (
           <Box>
-            <Typography variant="body2">{due.format('DD MMM YYYY')}</Typography>
+            <Typography variant="body2">{due.format('DD/MM/YYYY')}</Typography>
             {row.original_due_date && (
               <Typography variant="caption" color="text.secondary" display="block">
-                Extended from {dayjs(row.original_due_date).format('DD MMM')} ({row.extension_days > 0 ? '+' : ''}{plural(row.extension_days, 'day')})
+                Extended from {dayjs(row.original_due_date).format('DD/MM/YYYY')} ({row.extension_days > 0 ? '+' : ''}{plural(row.extension_days, 'day')})
               </Typography>
             )}
             {ind && (
@@ -236,7 +285,7 @@ const RentListPage = () => {
         );
       },
     },
-    { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> },
+    { field: 'status', headerName: sortLabel('status', 'Status'), renderCell: ({ value }) => <StatusChip status={value} /> },
   ];
 
   const getInvoiceExport = async () => {
@@ -255,7 +304,7 @@ const RentListPage = () => {
         hostelName,
         statusFilter ? `Status: ${statusFilter}` : '',
         fromDate || toDate
-          ? `${dateField === 'paid_date' ? 'Paid' : 'Due'} ${fromDate ? dayjs(fromDate).format('DD MMM YYYY') : '…'} – ${toDate ? dayjs(toDate).format('DD MMM YYYY') : '…'}`
+          ? `${dateField === 'paid_date' ? 'Paid' : 'Due'} ${fromDate ? dayjs(fromDate).format('DD/MM/YYYY') : '…'} – ${toDate ? dayjs(toDate).format('DD/MM/YYYY') : '…'}`
           : '',
         search ? `Search: "${search}"` : '',
       ].filter(Boolean).join(' · '),
@@ -289,10 +338,10 @@ const RentListPage = () => {
         phone: r.tenant?.user?.phone || '',
         hostel: r.hostel?.name || '',
         room: r.room?.room_number || '',
-        due: r.due_date ? dayjs(r.due_date).format('DD MMM YYYY') : '',
-        original_due: r.original_due_date ? dayjs(r.original_due_date).format('DD MMM YYYY') : '',
+        due: r.due_date ? dayjs(r.due_date).format('DD/MM/YYYY') : '',
+        original_due: r.original_due_date ? dayjs(r.original_due_date).format('DD/MM/YYYY') : '',
         balance: Math.max(0, Number(r.total_amount) - Number(r.paid_amount)),
-        paid_on: r.paid_date ? dayjs(r.paid_date).format('DD MMM YYYY') : '',
+        paid_on: r.paid_date ? dayjs(r.paid_date).format('DD/MM/YYYY') : '',
         payment_method: Number(r.paid_amount) > 0 ? r.payment_method : '',
       })),
     };
@@ -333,10 +382,11 @@ const RentListPage = () => {
           select
           size="small"
           label="Status"
+          InputLabelProps={{ shrink: true }}
           value={statusFilter}
           onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
           sx={{ minWidth: 120, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          SelectProps={{ displayEmpty: true, MenuProps: atmosphereSelectMenuProps }}
         >
           <MenuItem value="">All</MenuItem>
           <MenuItem value="pending">Pending</MenuItem>
@@ -351,7 +401,7 @@ const RentListPage = () => {
           value={dateField}
           onChange={(e) => { setDateField(e.target.value); setPage(0); }}
           sx={{ minWidth: 120, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          SelectProps={{ displayEmpty: true, MenuProps: atmosphereSelectMenuProps }}
         >
           <MenuItem value="due_date">Due date</MenuItem>
           <MenuItem value="paid_date">Paid date</MenuItem>
@@ -363,31 +413,27 @@ const RentListPage = () => {
           value={datePreset}
           onChange={(e) => applyDatePreset(e.target.value)}
           sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          SelectProps={{ displayEmpty: true, MenuProps: atmosphereSelectMenuProps }}
         >
           {Object.entries(DATE_PRESETS).map(([key, p]) => <MenuItem key={key} value={key}>{p.label}</MenuItem>)}
         </TextField>
         {datePreset === 'custom' && (
           <>
-            <TextField
-              type="date"
+            <DateField
               size="small"
               label="From"
               value={fromDate}
-              onChange={(e) => { setFromDate(e.target.value); setPage(0); }}
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ max: toDate || undefined }}
-              sx={{ width: 155, ...atmosphereFilterSx }}
+              max={toDate || undefined}
+              onChange={(value) => { setFromDate(value); setPage(0); }}
+              sx={{ width: 180, ...atmosphereFilterSx }}
             />
-            <TextField
-              type="date"
+            <DateField
               size="small"
               label="To"
               value={toDate}
-              onChange={(e) => { setToDate(e.target.value); setPage(0); }}
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ min: fromDate || undefined }}
-              sx={{ width: 155, ...atmosphereFilterSx }}
+              min={fromDate || undefined}
+              onChange={(value) => { setToDate(value); setPage(0); }}
+              sx={{ width: 180, ...atmosphereFilterSx }}
             />
           </>
         )}
@@ -397,11 +443,11 @@ const RentListPage = () => {
 
       <DataTable
         columns={columns}
-        rows={rows}
+        rows={sortedPayments}
         loading={loading}
         page={page}
         rowsPerPage={rowsPerPage}
-        totalCount={totalCount}
+        totalCount={sortedPayments.length < rows.length ? sortedPayments.length : totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
         showActions={canCollect || isTenant}
@@ -524,7 +570,7 @@ const RentListPage = () => {
           value={hostelFilter}
           onChange={(e) => { setHostelFilter(e.target.value); setPage(0); }}
           sx={{ minWidth: 190, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          SelectProps={{ displayEmpty: true, MenuProps: atmosphereSelectMenuProps }}
         >
           <MenuItem value="">All Hostels</MenuItem>
           {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}

@@ -14,6 +14,8 @@ import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, PRIORITY, PRIORITY_LABELS } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import DateField from '../../components/common/DateField';
+import { dateInputRules } from '../../utils/dateFormat';
 
 const MaintenanceListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -107,7 +109,7 @@ const MaintenanceListPage = () => {
     { field: 'category', headerName: 'Category', renderCell: ({ row, value }) => String(value || row.type || '').replace(/_/g, ' ') },
     { field: 'priority', headerName: 'Priority', renderCell: ({ value }) => <StatusChip status={value} label={PRIORITY_LABELS[value]} /> },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    { field: 'scheduled_date', headerName: 'Scheduled', renderCell: ({ value }) => value ? dayjs(value).format('DD MMM YYYY') : '—' },
+    { field: 'scheduled_date', headerName: 'Scheduled', renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY') : '—' },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> },
   ];
 
@@ -197,7 +199,23 @@ const MaintenanceListPage = () => {
                 )} />
               </Grid>
               <Grid item xs={12}>
-                <TextField fullWidth label="Scheduled Date" type="date" InputLabelProps={{ shrink: true }} {...register('scheduled_date')} />
+                <Controller
+                  name="scheduled_date"
+                  control={control}
+                  rules={dateInputRules()}
+                  render={({ field }) => (
+                    <DateField
+                      fullWidth
+                      label="Scheduled Date"
+                      propagateDraft
+                      value={field.value}
+                      onChange={field.onChange}
+                      onBlur={field.onBlur}
+                      error={!!errors.scheduled_date}
+                      helperText={errors.scheduled_date?.message || 'dd/mm/yyyy'}
+                    />
+                  )}
+                />
               </Grid>
             </Grid>
           </DialogContent>

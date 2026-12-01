@@ -192,6 +192,8 @@ sudo npm install -g pm2
 
 ### Create ecosystem file
 
+Use `deploy/pm2/ecosystem.config.cjs` from this repo. It keeps one API process. A second process raises two rent invoices for the same month and splits uploaded files.
+
 Create `/var/www/nivas/ecosystem.config.js`:
 
 ```javascript
@@ -201,8 +203,8 @@ module.exports = {
       name: 'nivas-api',
       cwd: '/var/www/nivas/backend',
       script: 'server.js',
-      instances: 'max',
-      exec_mode: 'cluster',
+      instances: 1,
+      exec_mode: 'fork',
       env: {
         NODE_ENV: 'production',
         PORT: 5000,

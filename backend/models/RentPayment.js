@@ -8,6 +8,7 @@ module.exports = (sequelize, DataTypes) => {
     advance_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     deposit_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     penalty_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    late_fee_waived: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     discount_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     total_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
     paid_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },

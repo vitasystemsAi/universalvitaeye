@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, List, ListItem, ListItemIcon, ListItemText, Table, TableBody, TableCell, TableHead,
+  FormControlLabel, List, ListItem, ListItemIcon, ListItemText, MenuItem, Stack, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Typography,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -15,6 +15,7 @@ import PersonOffIcon from '@mui/icons-material/PersonOff';
 import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
+import DateField from '../../components/common/DateField';
 
 const tenantName = (row) => row?.full_name
   || `${row?.user?.first_name || ''} ${row?.user?.last_name || ''}`.trim()
@@ -33,11 +34,21 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
   const [moveOutDate, setMoveOutDate] = useState(dayjs().format('YYYY-MM-DD'));
   const [confirmed, setConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [waiveDues, setWaiveDues] = useState(false);
+  const [waiveReason, setWaiveReason] = useState('left_without_info');
+  const [waiveNote, setWaiveNote] = useState('');
+  const [depositReturned, setDepositReturned] = useState(false);
+  const [depositReturnedAmount, setDepositReturnedAmount] = useState('');
 
   useEffect(() => {
     if (!tenant) return;
     setDues(null);
     setConfirmed(false);
+    setWaiveDues(false);
+    setWaiveReason('left_without_info');
+    setWaiveNote('');
+    setDepositReturned(false);
+    setDepositReturnedAmount('');
     setMoveOutDate(dayjs().format('YYYY-MM-DD'));
     setChecking(true);
     api.get(`/tenants/${tenant.id}/dues`, { params: scopeParams(tenant) })
@@ -50,6 +61,11 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
   }, [tenant, enqueueSnackbar, onClose]);
 
   const hasDues = (dues?.pending_amount || 0) > 0;
+  const configuredDeposit = Number(dues?.deposit_amount ?? tenant?.deposit_amount ?? 0);
+  const unpaidDeposit = (dues?.pending_items || [])
+    .filter((i) => i.month_year === 'DEPOSIT')
+    .reduce((s, i) => s + Number(i.balance || 0), 0);
+  const depositPaid = Math.max(0, configuredDeposit - unpaidDeposit);
   const room = dues?.room || tenant?.room;
   const bed = dues?.bed || tenant?.bed;
 
@@ -60,6 +76,11 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
         ...scopeParams(tenant),
         hostel_id: scopeParams(tenant).hostelId,
         move_out_date: moveOutDate,
+        waive_dues: waiveDues,
+        waive_reason: waiveDues ? waiveReason : undefined,
+        waive_note: waiveDues && waiveReason === 'others' ? waiveNote.trim() : undefined,
+        deposit_returned: depositReturned,
+        deposit_returned_amount: depositReturned ? Number(depositReturnedAmount) || 0 : 0,
       });
       enqueueSnackbar(data?.message || 'Tenant marked inactive', { variant: 'success' });
       onDone();
@@ -147,22 +168,75 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                 <Alert severity="error" sx={{ mt: 2 }}>
                   Collect {formatCurrency(dues.pending_amount)} from the tenant first, then try again.
                 </Alert>
+                <Stack spacing={1.5} sx={{ mt: 2 }}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+                    <FormControlLabel
+                      control={<Checkbox checked={waiveDues} onChange={(e) => setWaiveDues(e.target.checked)} />}
+                      label="Skip / waive pending rent dues"
+                    />
+                    {waiveDues && (
+                      <TextField
+                        select
+                        size="small"
+                        label="Reason"
+                        value={waiveReason}
+                        onChange={(e) => setWaiveReason(e.target.value)}
+                        sx={{ minWidth: 210 }}
+                      >
+                        <MenuItem value="left_without_info">Left without information</MenuItem>
+                        <MenuItem value="no_need_to_collect">No need of collecting rent</MenuItem>
+                        <MenuItem value="others">Others</MenuItem>
+                      </TextField>
+                    )}
+                  </Stack>
+                  {waiveDues && waiveReason === 'others' && (
+                    <TextField
+                      fullWidth
+                      required
+                      size="small"
+                      label="Enter reason"
+                      placeholder="Specify why rent is not collected"
+                      value={waiveNote}
+                      onChange={(e) => setWaiveNote(e.target.value)}
+                      error={!waiveNote.trim()}
+                      helperText={!waiveNote.trim() ? 'Reason is required to enable Vacate' : ''}
+                    />
+                  )}
+                </Stack>
               </>
-            ) : (
+            ) : null}
+            {(!hasDues || waiveDues) && (
               <>
-                <TextField
-                  type="date"
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
+                  <FormControlLabel
+                    disabled={depositPaid <= 0}
+                    control={<Checkbox checked={depositReturned} onChange={(e) => setDepositReturned(e.target.checked)} />}
+                    label={`Security deposit returned? (Paid: ${formatCurrency(depositPaid)})`}
+                  />
+                  {depositReturned && depositPaid > 0 && (
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Amount Returned (₹)"
+                      inputProps={{ min: 0, max: depositPaid }}
+                      value={depositReturnedAmount}
+                      onChange={(e) => setDepositReturnedAmount(e.target.value)}
+                      sx={{ width: 180 }}
+                    />
+                  )}
+                </Stack>
+                <DateField
                   label="Move-out Date"
                   size="small"
                   value={moveOutDate}
-                  onChange={(e) => setMoveOutDate(e.target.value)}
-                  InputLabelProps={{ shrink: true }}
+                  onChange={setMoveOutDate}
                   sx={{ mt: 2, mb: 1 }}
+                  helperText="dd/mm/yyyy"
                 />
                 <FormControlLabel
                   sx={{ display: 'flex' }}
                   control={<Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />}
-                  label="I have verified the details and want to mark this tenant inactive"
+                  label="I have verified the details and want to vacate this tenant (payment history is kept in Archive)"
                 />
               </>
             )}
@@ -171,16 +245,23 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 1.5 }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
-        {hasDues ? (
+        {hasDues && !waiveDues ? (
           <Button variant="contained" onClick={() => navigate('/rent')}>Go to Rent Collection</Button>
         ) : (
           <Button
             variant="contained"
             color="warning"
             onClick={handleConfirm}
-            disabled={checking || !dues || !confirmed || !moveOutDate || submitting}
+            disabled={
+              checking
+              || !dues
+              || !confirmed
+              || !moveOutDate
+              || submitting
+              || (hasDues && waiveDues && waiveReason === 'others' && !waiveNote.trim())
+            }
           >
-            {submitting ? 'Processing…' : 'Mark Inactive'}
+            {submitting ? 'Vacating…' : 'Vacate'}
           </Button>
         )}
       </DialogActions>

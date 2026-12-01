@@ -50,8 +50,11 @@ const assertProductionEnv = () => {
   if (String(process.env.SUPER_ADMIN_PASSWORD || '') === 'Vita@2025') {
     problems.push('SUPER_ADMIN_PASSWORD is still the documented example — rotate it');
   }
-  if (String(process.env.DEMO_MODE || '').toLowerCase() !== 'false') {
-    problems.push('DEMO_MODE=false is required in production (demo enter issues a real session with no password)');
+  if (String(process.env.DEMO_MODE || '').toLowerCase() === 'true') {
+    problems.push('DEMO_MODE=true is forbidden in production (demo enter issues a real session with no password)');
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(String(process.env.TENANT_KYC_KEY || '').trim())) {
+    problems.push('TENANT_KYC_KEY must be 64 hex characters so resident ID files stay readable after the login secret changes');
   }
   const gateway = String(process.env.PAYMENT_GATEWAY || 'razorpay').toLowerCase();
   if (gateway === 'mock') {

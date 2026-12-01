@@ -27,6 +27,7 @@ import {
   ROLES,
 } from '../../utils/constants';
 import { brand } from '../../styles/theme';
+import DateField from '../../components/common/DateField';
 import { noticePeriodLabel } from '../../utils/noticePeriod';
 import GalleryTabs, {
   isPanoramaItem,
@@ -811,13 +812,11 @@ const ListingPage = () => {
                   );
                 })}
               </TextField>
-              <TextField
+              <DateField
                 size="small"
-                type="date"
                 label="Move-in"
-                InputLabelProps={{ shrink: true }}
                 value={moveIn || tomorrow}
-                onChange={(event) => setMoveIn(event.target.value)}
+                onChange={setMoveIn}
               />
             </Box>
           )}

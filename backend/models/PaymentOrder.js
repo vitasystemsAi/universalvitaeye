@@ -16,8 +16,10 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 'created',
     },
     gateway_payment_id: DataTypes.STRING(64),
+    gateway_refund_id: DataTypes.STRING(64),
+    refund_amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
     payment_method: DataTypes.STRING(32),
-  }, { tableName: 'payment_orders' });
+  }, { tableName: 'payment_orders', paranoid: false });
 
   PaymentOrder.associate = (models) => {
     PaymentOrder.belongsTo(models.RentPayment, { foreignKey: 'rent_payment_id', as: 'invoice' });

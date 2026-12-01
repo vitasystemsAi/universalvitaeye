@@ -12,6 +12,8 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import useAuth from '../../hooks/useAuth';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
+import DateField from '../../components/common/DateField';
+import { dateInputRules } from '../../utils/dateFormat';
 
 const NoticeListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -97,11 +99,11 @@ const NoticeListPage = () => {
     { field: 'title', headerName: 'Title' },
     { field: 'type', headerName: 'Type', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || 'All Hostels' },
-    { field: 'created_at', headerName: 'Published', renderCell: ({ value }) => dayjs(value).format('DD MMM YYYY') },
+    { field: 'created_at', headerName: 'Published', renderCell: ({ value }) => dayjs(value).format('DD/MM/YYYY') },
     {
       field: 'expires_at',
       headerName: 'Expires',
-      renderCell: ({ value }) => value ? dayjs(value).format('DD MMM YYYY') : 'Never',
+      renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY') : 'Never',
     },
     { field: 'is_pinned', headerName: 'Pinned', renderCell: ({ value }) => value ? 'Yes' : 'No' },
   ];
@@ -151,7 +153,23 @@ const NoticeListPage = () => {
                 <TextField fullWidth label="Type" {...register('type')} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Expires At" type="date" InputLabelProps={{ shrink: true }} {...register('expires_at')} />
+                <Controller
+                  name="expires_at"
+                  control={control}
+                  rules={dateInputRules()}
+                  render={({ field }) => (
+                    <DateField
+                      fullWidth
+                      label="Expires At"
+                      propagateDraft
+                      value={field.value}
+                      onChange={field.onChange}
+                      onBlur={field.onBlur}
+                      error={!!errors.expires_at}
+                      helperText={errors.expires_at?.message || 'dd/mm/yyyy'}
+                    />
+                  )}
+                />
               </Grid>
               <Grid item xs={12}>
                 <Controller name="is_pinned" control={control} render={({ field }) => (

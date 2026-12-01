@@ -9,6 +9,7 @@ process.env.BCRYPT_ROUNDS = process.env.BCRYPT_ROUNDS || '4';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test-refresh-secret';
 process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
+process.env.DEMO_MODE = 'true';
 process.env.PAYMENT_GATEWAY = 'mock';
 process.env.PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || 'test-webhook-secret';
 process.env.MAIL_QUEUE_RETRY_MS = process.env.MAIL_QUEUE_RETRY_MS || '0';

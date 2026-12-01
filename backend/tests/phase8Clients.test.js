@@ -29,8 +29,8 @@ describe('PH-8 client gate (APP-001)', () => {
     expect(frontApp).toMatch(/path="\/listings\/:idOrSlug"/);
     expect(frontApp).toMatch(/path="\/bookings\/:id"/);
     expect(frontApp).toMatch(/path="\/account\/register"/);
-    expect(frontApp).toMatch(/path="\/" element=\{<Navigate to="\/dashboard"/);
-    expect(frontApp).not.toMatch(/path="\/download"/);
+    expect(frontApp).toMatch(/path="\/" element=\{<HomePage \/>\}/);
+    expect(frontApp).toMatch(/path="\/download"/);
     expect(manifest.start_url).toBe('/search');
     expect(manifest.display).toBe('standalone');
   });
@@ -40,7 +40,7 @@ describe('PH-8 client gate (APP-001)', () => {
       expect(fs.existsSync(path.join(repo, dir))).toBe(false);
       expect(fs.existsSync(path.join(front, dir))).toBe(false);
     });
-    expect(projection).toMatch(/stay_modes:\s*\['monthly'\]/);
+    expect(projection).toMatch(/stay_modes:\s*stayModes/);
     expect(clientsDoc).toMatch(/One backend API/);
     expect(clientsDoc).toMatch(/PWA/);
     expect(clientsDoc).toMatch(/DAY-/);

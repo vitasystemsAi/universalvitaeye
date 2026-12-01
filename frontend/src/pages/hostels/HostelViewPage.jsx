@@ -18,6 +18,7 @@ import api, { extractData, extractPaginated, getErrorMessage } from '../../servi
 import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import { formatCurrency, getMediaUrl } from '../../utils/constants';
 import { noticePeriodLabel } from '../../utils/noticePeriod';
+import DateField from '../../components/common/DateField';
 import { hostelLogoSrc, demoImage, personPhotoSrc } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { seekerListingState } from '../../utils/seekerListing';
@@ -38,7 +39,7 @@ const formatHeldUntil = (iso) => {
   const when = dayjs(iso);
   if (!when.isValid()) return 'Held for an online guest';
   if (when.isBefore(dayjs())) return 'Hold ended — Reject in Bookings or wait for expiry';
-  return `Held until ${when.format('h:mm A, D MMM')}`;
+  return `Held until ${when.format('h:mm A, DD/MM/YYYY')}`;
 };
 
 const holdCopy = (bed) => {
@@ -978,10 +979,10 @@ const HostelViewPage = () => {
                     <Fact label="Phone" value={occupantUser?.phone || occupant.alternate_phone} />
                     <Fact label="Email" value={occupantUser?.email} />
                     <Fact label="Gender" value={occupant.gender} />
-                    <Fact label="Date of birth" value={occupant.date_of_birth ? dayjs(occupant.date_of_birth).format('DD MMM YYYY') : ''} />
+                    <Fact label="Date of birth" value={occupant.date_of_birth ? dayjs(occupant.date_of_birth).format('DD/MM/YYYY') : ''} />
                     <Fact label="Blood group" value={occupant.blood_group} />
                     <Fact label="Nationality" value={occupant.nationality} />
-                    <Fact label="Move in" value={occupant.move_in_date ? dayjs(occupant.move_in_date).format('DD MMM YYYY') : ''} />
+                    <Fact label="Move in" value={occupant.move_in_date ? dayjs(occupant.move_in_date).format('DD/MM/YYYY') : ''} />
                     <Fact label="Monthly rent" value={formatCurrency(occupant.monthly_rent)} />
                     <Fact label="Deposit" value={formatCurrency(occupant.deposit_amount)} />
                     <Fact label="Advance" value={formatCurrency(occupant.advance_amount)} />
@@ -1086,15 +1087,13 @@ const HostelViewPage = () => {
             <MenuItem value="month">Monthly</MenuItem>
             <MenuItem value="year">Yearly</MenuItem>
           </TextField>
-          <TextField
+          <DateField
             fullWidth
             size="small"
-            type="date"
             label="Comp until (optional)"
             value={planForm.compUntil}
-            onChange={(event) => setPlanForm((prev) => ({ ...prev, compUntil: event.target.value }))}
-            InputLabelProps={{ shrink: true }}
-            helperText="Leave empty to expire after the selected period. Set a date to gift until that day."
+            onChange={(value) => setPlanForm((prev) => ({ ...prev, compUntil: value }))}
+            helperText="dd/mm/yyyy. Leave empty to expire after the selected period. Set a date to gift until that day."
             sx={{ mb: 1.5 }}
           />
           <TextField

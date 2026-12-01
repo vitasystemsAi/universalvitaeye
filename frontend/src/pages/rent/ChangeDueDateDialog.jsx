@@ -9,9 +9,10 @@ import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { extensionQuote, plural } from './rentUtils';
+import DateField from '../../components/common/DateField';
 
 const QUICK_DAYS = [3, 5, 7, 10, 15];
-const fmt = (d) => (d ? dayjs(d).format('DD MMM YYYY') : '—');
+const fmt = (d) => (d ? dayjs(d).format('DD/MM/YYYY') : '—');
 const ordinal = (n) => {
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
@@ -143,14 +144,12 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
             </Box>
 
             <Box>
-              <TextField
+              <DateField
                 fullWidth
-                type="date"
                 label="New due date"
                 value={newDue}
-                onChange={(e) => setNewDue(e.target.value)}
-                InputLabelProps={{ shrink: true }}
-                helperText={daysLabel}
+                onChange={setNewDue}
+                helperText={daysLabel || 'dd/mm/yyyy'}
               />
               <Stack direction="row" spacing={0.75} sx={{ mt: 1, flexWrap: 'wrap', rowGap: 0.75 }}>
                 {QUICK_DAYS.map((d) => {

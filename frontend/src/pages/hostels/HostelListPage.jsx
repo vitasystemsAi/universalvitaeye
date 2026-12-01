@@ -16,6 +16,7 @@ import { DEFAULT_PAGE_SIZE, HOSTEL_FEATURES, DEFAULT_HOSTEL_FEATURES } from '../
 import { hostelLogoSrc } from '../../utils/demoImages';
 import { seekerListingState } from '../../utils/seekerListing';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import DateField from '../../components/common/DateField';
 
 const HostelListPage = () => {
   const navigate = useNavigate();
@@ -151,8 +152,11 @@ const HostelListPage = () => {
   const setListingLive = async (row, live) => {
     setListingBusy(row.id);
     try {
+      const url = !live && isSuperAdmin
+        ? `/super-admin/hostels/${row.id}/listing/unpublish`
+        : `/hostels/${row.id}/listing/${live ? 'publish' : 'unpublish'}`;
       await api.post(
-        `/hostels/${row.id}/listing/${live ? 'publish' : 'unpublish'}`,
+        url,
         live ? {} : { reason: 'Hidden by super admin' },
       );
       enqueueSnackbar(live ? 'Hostel is live for seekers' : 'Hostel hidden from the website', { variant: 'success' });
@@ -497,14 +501,13 @@ const HostelListPage = () => {
             <MenuItem value="month">Monthly</MenuItem>
             <MenuItem value="year">Yearly</MenuItem>
           </TextField>
-          <TextField
+          <DateField
             fullWidth
             size="small"
-            type="date"
             label="Comp until (optional)"
             value={planForm.compUntil}
-            onChange={(event) => setPlanForm((prev) => ({ ...prev, compUntil: event.target.value }))}
-            InputLabelProps={{ shrink: true }}
+            onChange={(value) => setPlanForm((prev) => ({ ...prev, compUntil: value }))}
+            helperText="dd/mm/yyyy. Leave empty to expire after the selected period."
             sx={{ mb: 1.5 }}
           />
           <TextField

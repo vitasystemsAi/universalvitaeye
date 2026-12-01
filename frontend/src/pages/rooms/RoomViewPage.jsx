@@ -155,7 +155,7 @@ const RoomViewPage = () => {
               {inactive && (
                 <Box sx={{ p: 1.25, mb: 1.5, borderRadius: 1.5, bgcolor: alpha('#D64545', 0.07), border: `1px solid ${alpha('#D64545', 0.2)}` }}>
                   <Typography variant="caption" sx={{ color: '#D64545', fontWeight: 700, display: 'block' }}>
-                    Inactive since {room.deactivated_at ? dayjs(room.deactivated_at).format('DD MMM YYYY, hh:mm A') : '—'}
+                    Inactive since {room.deactivated_at ? dayjs(room.deactivated_at).format('DD/MM/YYYY, hh:mm A') : '—'}
                   </Typography>
                   <Typography variant="body2">{room.deactivation_reason || 'No reason given'}</Typography>
                   {room.deactivatedBy && (
@@ -301,7 +301,7 @@ const RoomViewPage = () => {
                         <Box>
                           <Typography variant="body2" fontWeight={650}>{formatCurrency(person.monthly_rent)}/mo</Typography>
                           <Typography variant="caption" color="text.secondary">
-                            {person.move_in_date ? `Since ${dayjs(person.move_in_date).format('DD MMM YYYY')}` : 'Move-in date not set'}
+                            {person.move_in_date ? `Since ${dayjs(person.move_in_date).format('DD/MM/YYYY')}` : 'Move-in date not set'}
                           </Typography>
                         </Box>
                         <StatusChip status={person.status} />

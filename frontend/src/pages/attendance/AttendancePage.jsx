@@ -11,6 +11,7 @@ import StatusChip from '../../components/common/StatusChip';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import DateField from '../../components/common/DateField';
 
 const AttendancePage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -97,7 +98,7 @@ const AttendancePage = () => {
             name="date"
             control={control}
             render={({ field }) => (
-              <TextField fullWidth size="small" label="Date" type="date" InputLabelProps={{ shrink: true }} {...field} sx={atmosphereFilterSx} />
+              <DateField fullWidth size="small" label="Date" value={field.value} onChange={field.onChange} onBlur={field.onBlur} sx={atmosphereFilterSx} />
             )}
           />
         </Grid>

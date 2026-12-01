@@ -61,6 +61,7 @@ const startServer = async () => {
         startPlanLapseScheduler();
         startRetentionScheduler();
         startGateScheduler();
+        require('./services/autoVacateService').startAutoVacateSchedule();
       }
     });
     server.on('error', (err) => {

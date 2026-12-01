@@ -9,6 +9,7 @@ module.exports = (sequelize, DataTypes) => {
   }, {
     tableName: 'payment_events',
     updatedAt: false,
+    paranoid: false,
     indexes: [{ unique: true, fields: ['provider', 'provider_event_id'] }],
   });
 

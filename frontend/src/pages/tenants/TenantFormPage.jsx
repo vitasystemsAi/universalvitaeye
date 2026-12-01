@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import dayjs from 'dayjs';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm, Controller, useFieldArray } from 'react-hook-form';
 import {
@@ -20,6 +21,8 @@ import { displayEmail, formatCurrency } from '../../utils/constants';
 import { bindPhone } from '../../utils/phoneInput';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import RoomBlueprintDialog from './RoomBlueprintDialog';
+import DateField from '../../components/common/DateField';
+import { dateInputRules, isCompleteIso, todayIso } from '../../utils/dateFormat';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const ID_TYPES = [
@@ -49,8 +52,28 @@ const idFormat = (type) => ID_TYPES.find((t) => t.value === type) || ID_TYPES[0]
 
 const normalizeIdNumber = (type, value) => {
   const format = idFormat(type);
-  const cleaned = String(value || '').toUpperCase().replace(format.numeric ? /\D/g : /[^A-Z0-9]/g, '');
-  return cleaned.slice(0, format.maxLength);
+  const raw = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (format.numeric) return raw.replace(/\D/g, '').slice(0, format.maxLength);
+
+  let out = '';
+  for (const ch of raw) {
+    if (out.length >= format.maxLength) break;
+    const pos = out.length;
+    const isLetter = /[A-Z]/.test(ch);
+    const isDigit = /[0-9]/.test(ch);
+    if (type === 'pan') {
+      if ((pos < 5 || pos === 9) ? isLetter : isDigit) out += ch;
+    } else if (type === 'passport') {
+      if (pos === 0 ? isLetter : isDigit) out += ch;
+    } else if (type === 'voter_id') {
+      if (pos < 3 ? isLetter : isDigit) out += ch;
+    } else if (type === 'driving_license') {
+      if (pos < 2 ? isLetter : (pos < 4 ? isDigit : true)) out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 };
 
 const ROOM_TYPES = [
@@ -153,6 +176,7 @@ const TenantFormPage = () => {
       phone: '',
       alternate_phone: '',
       date_of_birth: '',
+      age: '',
       gender: '',
       blood_group: '',
       nationality: 'Indian',
@@ -199,7 +223,13 @@ const TenantFormPage = () => {
   const permanentAddress = watch('permanent_address');
   const identities = watch('identities');
   const payments = watch('payments');
-  const monthlyRent = Number(watch('monthly_rent')) || 0;
+  const stayType = watch('stay_type');
+  const dailyRate = watch('daily_rate');
+  const stayDays = watch('stay_days');
+  const moveInDateVal = watch('move_in_date');
+  const monthlyRent = stayType === 'daily'
+    ? Math.round((Number(dailyRate) || 0) * (Number(stayDays) || 0) * 100) / 100
+    : (Number(watch('monthly_rent')) || 0);
   const depositAmount = Number(watch('deposit_amount')) || 0;
 
   const billTotal = monthlyRent + depositAmount;
@@ -337,6 +367,7 @@ const TenantFormPage = () => {
           phone: tenant.user?.phone || '',
           alternate_phone: tenant.alternate_phone || '',
           date_of_birth: tenant.date_of_birth || '',
+          age: tenant.date_of_birth ? String(dayjs().diff(dayjs(tenant.date_of_birth), 'year')) : '',
           gender: tenant.gender || '',
           blood_group: tenant.blood_group || '',
           nationality: tenant.nationality || 'Indian',
@@ -511,7 +542,15 @@ const TenantFormPage = () => {
 
       <Card>
         <CardContent sx={{ p: { xs: 2, md: 3 } }}>
-          <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)}>
+          <Box
+            component="form"
+            noValidate
+            onSubmit={handleSubmit(onSubmit)}
+            sx={{
+              '& input::placeholder, & textarea::placeholder': { opacity: 0.28 },
+              '& input:focus::placeholder, & textarea:focus::placeholder': { opacity: 0 },
+            }}
+          >
             <Section title="1. Personal Information" subtitle="Mandatory details as per government ID">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={3}>
@@ -556,20 +595,58 @@ const TenantFormPage = () => {
                         helperText={errors.full_name?.message || 'Letters only'}
                       />
                     </Grid>
-                    <Grid item xs={12} md={4}>
+                    <Grid item xs={12} md={2.5}>
+                      <Controller
+                        name="date_of_birth"
+                        control={control}
+                        rules={{
+                          validate: (value) => {
+                            if (!value) return getValues('age') ? true : 'Enter DOB or Age';
+                            if (!isCompleteIso(value)) return 'Use dd/mm/yyyy';
+                            return value < todayIso() || 'Date of birth must be in the past';
+                          },
+                        }}
+                        render={({ field }) => (
+                          <DateField
+                            fullWidth
+                            required
+                            label="Date of Birth"
+                            propagateDraft
+                            value={field.value}
+                            onChange={(next) => {
+                              field.onChange(next);
+                              if (isCompleteIso(next) && next < todayIso()) {
+                                setValue('age', String(dayjs().diff(dayjs(next), 'year')), { shouldValidate: true });
+                              }
+                            }}
+                            onBlur={field.onBlur}
+                            max={todayIso()}
+                            error={!!errors.date_of_birth}
+                            helperText={errors.date_of_birth?.message || 'Optional if Age given'}
+                          />
+                        )}
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={1.5}>
                       <TextField
                         fullWidth
                         required
-                        label="Date of Birth"
-                        type="date"
-                        InputLabelProps={{ shrink: true }}
-                        inputProps={{ max: new Date().toISOString().split('T')[0] }}
-                        {...register('date_of_birth', {
-                          required: 'Required',
-                          validate: (v) => !v || new Date(v) < new Date() || 'Date of birth must be in the past',
+                        label="Age (yrs)"
+                        placeholder="e.g. 24"
+                        {...register('age', {
+                          validate: (v) => {
+                            if (!v) return getValues('date_of_birth') ? true : 'Enter DOB or Age';
+                            const n = Number(v);
+                            return (/^\d+$/.test(v) && n >= 1 && n <= 120) || '1–120';
+                          },
+                          onChange: (e) => {
+                            e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
+                            trigger('date_of_birth');
+                          },
                         })}
-                        error={!!errors.date_of_birth}
-                        helperText={errors.date_of_birth?.message}
+                        inputProps={{ inputMode: 'numeric', maxLength: 3 }}
+                        error={!!errors.age}
+                        helperText={errors.age?.message || ' '}
                       />
                     </Grid>
                     <Grid item xs={12} md={4}>
@@ -633,7 +710,7 @@ const TenantFormPage = () => {
             <Section title="2. Contact Details" subtitle="Primary contact and address information">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth label="Mobile Number" {...mobileField('phone', true)} />
+                  <TextField fullWidth required label="Mobile Number" {...mobileField('phone', true)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField fullWidth label="Alternate Mobile Number" {...mobileField('alternate_phone')} />
@@ -858,13 +935,23 @@ const TenantFormPage = () => {
                     </Grid>
                     {needsExpiry(identities?.[index]?.id_type) && (
                       <Grid item xs={12} md={4}>
-                        <TextField
-                          fullWidth
-                          required
-                          label="Expiry Date"
-                          type="date"
-                          InputLabelProps={{ shrink: true }}
-                          {...register(`identities.${index}.expiry_date`, { required: 'Required for this ID' })}
+                        <Controller
+                          name={`identities.${index}.expiry_date`}
+                          control={control}
+                          rules={dateInputRules({ required: 'Required for this ID' })}
+                          render={({ field }) => (
+                            <DateField
+                              fullWidth
+                              required
+                              label="Expiry Date"
+                              propagateDraft
+                              value={field.value}
+                              onChange={field.onChange}
+                              onBlur={field.onBlur}
+                              error={!!errors.identities?.[index]?.expiry_date}
+                              helperText={errors.identities?.[index]?.expiry_date?.message}
+                            />
+                          )}
                         />
                       </Grid>
                     )}
@@ -915,7 +1002,7 @@ const TenantFormPage = () => {
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth label="Mobile Number" {...mobileField('emergency_contact_phone', true)} />
+                  <TextField fullWidth required label="Mobile Number" {...mobileField('emergency_contact_phone', true)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField fullWidth label="Alternate Number" {...mobileField('emergency_contact_alternate')} />
@@ -957,7 +1044,7 @@ const TenantFormPage = () => {
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth label="Mobile Number" {...mobileField('guardian_phone', isStudent)} />
+                  <TextField fullWidth required={isStudent} label="Mobile Number" {...mobileField('guardian_phone', isStudent)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
@@ -1141,32 +1228,100 @@ const TenantFormPage = () => {
                   </>
                 )}
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    required={!isEdit}
-                    label="Move-in Date"
-                    type="date"
-                    InputLabelProps={{ shrink: true }}
-                    {...register('move_in_date', { required: !isEdit ? 'Required' : false })}
-                    error={!!errors.move_in_date}
-                    helperText={errors.move_in_date?.message}
+                  <Controller
+                    name="move_in_date"
+                    control={control}
+                    rules={dateInputRules({ required: !isEdit ? 'Required' : false })}
+                    render={({ field }) => (
+                      <DateField
+                        fullWidth
+                        required={!isEdit}
+                        label="Move-in Date"
+                        propagateDraft
+                        value={field.value}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        error={!!errors.move_in_date}
+                        helperText={errors.move_in_date?.message || 'dd/mm/yyyy'}
+                      />
+                    )}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    required={!isEdit}
-                    label="Monthly Rent (₹)"
-                    type="number"
-                    inputProps={{ min: 0 }}
-                    {...register('monthly_rent', {
-                      valueAsNumber: true,
-                      validate: (v) => isEdit || (Number(v) > 0) || 'Enter monthly rent',
-                    })}
-                    error={!!errors.monthly_rent}
-                    helperText={errors.monthly_rent?.message || (!isEdit ? 'Auto-filled from selected room' : '')}
+                  <Controller
+                    name="stay_type"
+                    control={control}
+                    defaultValue="monthly"
+                    render={({ field }) => (
+                      <TextField select fullWidth label="Stay Type" value={field.value || 'monthly'} onChange={field.onChange}>
+                        <MenuItem value="monthly">Per Month</MenuItem>
+                        <MenuItem value="daily">Per Day (Guest Pay)</MenuItem>
+                      </TextField>
+                    )}
                   />
                 </Grid>
+                {stayType === 'daily' ? (
+                  <>
+                    <Grid item xs={12} md={4}>
+                      <TextField
+                        fullWidth
+                        required
+                        label="Per Day Rate (₹)"
+                        type="number"
+                        inputProps={{ min: 1 }}
+                        {...register('daily_rate', {
+                          required: stayType === 'daily' ? 'Required' : false,
+                          min: { value: 1, message: 'Must be > 0' },
+                        })}
+                        error={!!errors.daily_rate}
+                        helperText={errors.daily_rate?.message}
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField
+                        fullWidth
+                        required
+                        label="No. of Days"
+                        type="number"
+                        inputProps={{ min: 1 }}
+                        defaultValue="1"
+                        {...register('stay_days', {
+                          required: stayType === 'daily' ? 'Required' : false,
+                          min: { value: 1, message: 'At least 1 day' },
+                          onChange: (e) => {
+                            const d = Math.max(1, parseInt(e.target.value, 10) || 1);
+                            if (moveInDateVal) {
+                              setValue('move_out_date', dayjs(moveInDateVal).add(d, 'day').format('YYYY-MM-DD'));
+                            }
+                          },
+                        })}
+                        error={!!errors.stay_days}
+                        helperText={
+                          errors.stay_days?.message
+                          || (moveInDateVal && stayDays
+                            ? `Check-out: ${dayjs(moveInDateVal).add(Math.max(1, parseInt(stayDays, 10) || 1), 'day').format('DD/MM/YYYY')}`
+                            : 'Auto-vacates after stay')
+                        }
+                      />
+                    </Grid>
+                  </>
+                ) : (
+                  <Grid item xs={12} md={4}>
+                    <TextField
+                      fullWidth
+                      required={!isEdit}
+                      label="Monthly Rent (₹)"
+                      type="number"
+                      inputProps={{ min: 0 }}
+                      {...register('monthly_rent', {
+                        valueAsNumber: true,
+                        validate: (v) => isEdit || stayType === 'daily' || (Number(v) > 0) || 'Enter monthly rent',
+                      })}
+                      error={!!errors.monthly_rent}
+                      helperText={errors.monthly_rent?.message || (!isEdit ? 'Auto-filled from selected room' : '')}
+                    />
+                  </Grid>
+                )}
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
@@ -1214,7 +1369,7 @@ const TenantFormPage = () => {
                   <Grid item xs={12} md={8}>
                     {paymentFields.map((field, index) => (
                       <Grid container spacing={2} key={field.id} sx={{ mb: 1 }} alignItems="flex-start">
-                        <Grid item xs={12} sm={3}>
+                        <Grid item xs={12} sm={2.5}>
                           <Controller
                             name={`payments.${index}.method`}
                             control={control}
@@ -1226,6 +1381,20 @@ const TenantFormPage = () => {
                           />
                         </Grid>
                         <Grid item xs={12} sm={3}>
+                          <Controller
+                            name={`payments.${index}.allocate_to`}
+                            control={control}
+                            defaultValue="auto"
+                            render={({ field: f }) => (
+                              <TextField select fullWidth label="Payment For" value={f.value || 'auto'} onChange={f.onChange}>
+                                <MenuItem value="auto">Auto (Rent + Deposit)</MenuItem>
+                                <MenuItem value="deposit">Security Deposit</MenuItem>
+                                <MenuItem value="rent">First Month Rent</MenuItem>
+                              </TextField>
+                            )}
+                          />
+                        </Grid>
+                        <Grid item xs={12} sm={2.5}>
                           <TextField
                             fullWidth
                             label="Amount (₹)"
@@ -1238,7 +1407,7 @@ const TenantFormPage = () => {
                             helperText={errors.payments?.[index]?.amount?.message}
                           />
                         </Grid>
-                        <Grid item xs={10} sm={5}>
+                        <Grid item xs={10} sm={3}>
                           <TextField
                             fullWidth
                             label={payments?.[index]?.method === 'cash' ? 'Note (optional)' : 'Transaction / Reference No.'}
@@ -1295,6 +1464,39 @@ const TenantFormPage = () => {
                           {formatCurrency(balanceDue)}
                         </Typography>
                       </Stack>
+                      {(() => {
+                        let rentLeft = Number(monthlyRent) || 0;
+                        let depositLeft = Number(depositAmount) || 0;
+                        for (const p of payments || []) {
+                          let left = Number(p?.amount) || 0;
+                          if (left <= 0) continue;
+                          if (p?.allocate_to === 'deposit') {
+                            const d = Math.min(left, Math.max(0, depositLeft));
+                            depositLeft -= d;
+                            left -= d;
+                            const r = Math.min(left, Math.max(0, rentLeft));
+                            rentLeft -= r;
+                          } else {
+                            const r = Math.min(left, Math.max(0, rentLeft));
+                            rentLeft -= r;
+                            left -= r;
+                            const d = Math.min(left, Math.max(0, depositLeft));
+                            depositLeft -= d;
+                          }
+                        }
+                        return (
+                          <>
+                            <Stack direction="row" justifyContent="space-between" sx={{ pt: 0.5 }}>
+                              <Typography variant="caption" color="text.secondary">Rent due</Typography>
+                              <Typography variant="caption" color="text.secondary">{formatCurrency(rentLeft)}</Typography>
+                            </Stack>
+                            <Stack direction="row" justifyContent="space-between">
+                              <Typography variant="caption" color="text.secondary">Deposit due</Typography>
+                              <Typography variant="caption" color="text.secondary">{formatCurrency(depositLeft)}</Typography>
+                            </Stack>
+                          </>
+                        );
+                      })()}
                       {overpaid && (
                         <Alert severity="error" sx={{ mt: 1.5 }}>
                           Paid amount exceeds total by {formatCurrency(paidTotal - billTotal)}

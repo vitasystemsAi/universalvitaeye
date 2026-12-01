@@ -9,7 +9,7 @@ import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 
-const ROOM_NUMBER = /^(?:[A-Z]\d{3}|\d{3})$/;
+const ROOM_NUMBER = /^(?:[A-Z]\d{1,3}|\d{3})$/;
 const roomNumberOf = (value) => String(value || '').trim().toUpperCase();
 
 const RoomFormPage = () => {
@@ -192,17 +192,17 @@ const RoomFormPage = () => {
                 <TextField
                   fullWidth
                   label={`Room number · floor ${selectedFloor || 1}`}
-                  placeholder="101 or A101"
+                  placeholder="101 or G1"
                   inputProps={{ maxLength: 4 }}
                   {...register('room_number', {
                     required: 'Enter a room number',
                     onChange: (event) => {
                       event.target.value = roomNumberOf(event.target.value).replace(/[^A-Z0-9]/g, '').slice(0, 4);
                     },
-                    validate: (value) => ROOM_NUMBER.test(roomNumberOf(value)) || 'Use 3 digits, or one letter A-Z and 3 digits',
+                    validate: (value) => ROOM_NUMBER.test(roomNumberOf(value)) || 'Use 3 digits, or one letter A-Z and 1 to 3 digits (G1 to G999)',
                   })}
                   error={!!errors.room_number}
-                  helperText={errors.room_number?.message || '3 digits, or one letter A-Z and 3 digits'}
+                  helperText={errors.room_number?.message || '3 digits, or one letter A-Z and 1 to 3 digits (G1 to G999)'}
                 />
               </Grid>
               {roomType === 'dormitory' && (

@@ -12,6 +12,7 @@ import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { OCCUPANCY_OPTIONS, ROLES, formatCurrency } from '../../utils/constants';
+import { isoToDisplay } from '../../utils/dateFormat';
 import { brand } from '../../styles/theme';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import BookingModelBadge from '../../components/public/BookingModelBadge';
@@ -262,7 +263,7 @@ const BookingPage = () => {
             {booking.listing_name}
           </Typography>
           <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-            {occupancyLabel(booking.room_type)} · move-in {booking.move_in_date}
+            {occupancyLabel(booking.room_type)} · move-in {isoToDisplay(booking.move_in_date) || booking.move_in_date}
           </Typography>
         </Box>
 

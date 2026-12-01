@@ -9,8 +9,8 @@ const { listingRules, listingSeo } = require('../services/publicListingCompose')
 
 const router = express.Router();
 
-// Listings stay on unless DEMO_MODE=false. A session is local/test only, and never for the platform admin.
-const demoOpen = () => String(process.env.DEMO_MODE || 'true').toLowerCase() !== 'false';
+// Demo stays off until DEMO_MODE=true. A copied server file must not open a no-password login.
+const demoOpen = () => String(process.env.DEMO_MODE || '').toLowerCase() === 'true';
 
 const demoLoginOpen = () => {
   const env = process.env.NODE_ENV || 'development';

@@ -161,7 +161,7 @@ const StaffDashboard = () => {
             title={row.title}
             status={row.status}
             meta={[
-              row.scheduled_date ? dayjs(row.scheduled_date).format('DD MMM') : 'Unscheduled',
+              row.scheduled_date ? dayjs(row.scheduled_date).format('DD/MM/YYYY') : 'Unscheduled',
               row.room?.room_number ? `Room ${row.room.room_number}` : null,
             ].filter(Boolean).join(' · ')}
           />
@@ -180,7 +180,7 @@ const StaffDashboard = () => {
             key={row.id}
             to="/notices"
             title={row.title}
-            meta={dayjs(row.created_at).format('DD MMM YYYY')}
+            meta={dayjs(row.created_at).format('DD/MM/YYYY')}
           />
         ))}
       </JobCard>

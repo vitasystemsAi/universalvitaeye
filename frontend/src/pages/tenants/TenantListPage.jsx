@@ -14,6 +14,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import LoginIcon from '@mui/icons-material/Login';
+import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import { useSnackbar } from 'notistack';
 import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import InactivateTenantDialog from './InactivateTenantDialog';
@@ -228,6 +229,18 @@ const TenantListPage = () => {
           <Button variant="outlined" startIcon={<SyncIcon />} disabled={syncing} onClick={syncSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
             Selected & Sync
           </Button>
+          <Button
+            variant={statusFilter === 'inactive,moved_out' ? 'contained' : 'outlined'}
+            color={statusFilter === 'inactive,moved_out' ? 'secondary' : 'inherit'}
+            startIcon={<Inventory2OutlinedIcon />}
+            onClick={() => {
+              setStatusFilter((prev) => (prev === 'inactive,moved_out' ? 'active,pending' : 'inactive,moved_out'));
+              setPage(0);
+            }}
+            sx={{ borderRadius: 2, textTransform: 'none' }}
+          >
+            {statusFilter === 'inactive,moved_out' ? 'Back to Active' : 'Archive'}
+          </Button>
           <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} onClick={deleteSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
             Select & Delete
           </Button>
@@ -249,31 +262,31 @@ const TenantListPage = () => {
             onChange={(event) => { setSearch(event.target.value); setPage(0); }}
             sx={{ ...shellField, minWidth: 220, flex: 1 }}
           />
-          <TextField select size="small" value={hostelFilter} onChange={(event) => { setHostelFilter(event.target.value); setFloorFilter(''); setRoomFilter(''); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={hostelFilter} onChange={(event) => { setHostelFilter(event.target.value); setFloorFilter(''); setRoomFilter(''); setPage(0); }} sx={shellField}>
             <MenuItem value="">All PGs</MenuItem>
             {hostels.map((hostel) => <MenuItem key={hostel.id} value={hostel.id}>{hostel.name}</MenuItem>)}
           </TextField>
-          <TextField select size="small" value={floorFilter} onChange={(event) => { setFloorFilter(event.target.value); setRoomFilter(''); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={floorFilter} onChange={(event) => { setFloorFilter(event.target.value); setRoomFilter(''); setPage(0); }} sx={shellField}>
             <MenuItem value="">All floors</MenuItem>
             {floors.map((floor) => <MenuItem key={floor} value={String(floor)}>{floorName(floor)}</MenuItem>)}
           </TextField>
-          <TextField select size="small" value={roomFilter} onChange={(event) => { setRoomFilter(event.target.value); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={roomFilter} onChange={(event) => { setRoomFilter(event.target.value); setPage(0); }} sx={shellField}>
             <MenuItem value="">All rooms</MenuItem>
             {roomOptions.map((room) => <MenuItem key={room.id} value={room.id}>Room {room.room_number}</MenuItem>)}
           </TextField>
-          <TextField select size="small" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }} sx={shellField}>
             <MenuItem value="active,pending">Staying</MenuItem>
             <MenuItem value="">All status</MenuItem>
             <MenuItem value="active">Staying only</MenuItem>
             <MenuItem value="pending">Pending</MenuItem>
-            <MenuItem value="inactive,moved_out">Inactive</MenuItem>
+            <MenuItem value="inactive,moved_out">Archive (Vacated)</MenuItem>
           </TextField>
-          <TextField select size="small" value={paymentFilter} onChange={(event) => { setPaymentFilter(event.target.value); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={paymentFilter} onChange={(event) => { setPaymentFilter(event.target.value); setPage(0); }} sx={shellField}>
             <MenuItem value="">All payments</MenuItem>
             <MenuItem value="due">Rent due</MenuItem>
             <MenuItem value="clear">Rent clear</MenuItem>
           </TextField>
-          <TextField select size="small" value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPage(0); }} sx={shellField}>
+          <TextField select size="small" SelectProps={{ displayEmpty: true }} value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPage(0); }} sx={shellField}>
             <MenuItem value="">All access</MenuItem>
             <MenuItem value="active">Access active</MenuItem>
             <MenuItem value="restricted">Access restricted</MenuItem>
@@ -330,12 +343,12 @@ const TenantListPage = () => {
                     <Typography sx={{ fontSize: 12, color: '#94A3B8' }}>{row.room ? floorName(row.room.floor) : row.hostel?.name || ''}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" label={row.move_out_date ? 'Fixed' : 'Permanent'} sx={{ bgcolor: '#EEF2FF', color: '#3730A3', fontWeight: 700 }} />
+                    <Chip size="small" label={row.stay_type === 'daily' || row.move_out_date ? 'Day Wise' : 'Monthly'} sx={{ bgcolor: '#EEF2FF', color: '#3730A3', fontWeight: 700 }} />
                   </TableCell>
                   <TableCell>
-                    <Typography sx={{ fontSize: 13 }}>Joined {row.move_in_date ? dayjs(row.move_in_date).format('DD MMM YYYY') : '—'}</Typography>
+                    <Typography sx={{ fontSize: 13 }}>Joined {row.move_in_date ? dayjs(row.move_in_date).format('DD/MM/YYYY') : '—'}</Typography>
                     <Typography sx={{ fontSize: 12, color: row.move_out_date && dayjs(row.move_out_date).isBefore(dayjs(), 'day') ? '#DC2626' : '#64748B' }}>
-                      {row.move_out_date ? `Expires ${dayjs(row.move_out_date).format('DD MMM YYYY')}` : 'Open stay'}
+                      {row.move_out_date ? `Expires ${dayjs(row.move_out_date).format('DD/MM/YYYY')}` : 'Open stay'}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -360,6 +373,55 @@ const TenantListPage = () => {
                     <Tooltip title="Record payment">
                       <IconButton size="small" onClick={() => setCollectTarget(row)}><PaymentsOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
+                    {row.status === 'inactive' || row.status === 'moved_out' ? (
+                      <>
+                        <Tooltip title="Move in / Rejoin">
+                          <IconButton
+                            size="small"
+                            color="success"
+                            onClick={async () => {
+                              try {
+                                await api.post(`/tenants/${row.id}/rejoin`);
+                                enqueueSnackbar('Tenant moved in and marked active', { variant: 'success' });
+                                fetchTenants();
+                              } catch (err) {
+                                enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+                              }
+                            }}
+                          >
+                            <LoginIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Delete from archive">
+                          <IconButton
+                            size="small"
+                            color="error"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete ${tenantName(row)} from archive?`)) return;
+                              try {
+                                await api.delete(`/tenants/${row.id}`);
+                                enqueueSnackbar('Archived tenant deleted', { variant: 'success' });
+                                fetchTenants();
+                              } catch (err) {
+                                enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+                              }
+                            }}
+                          >
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </>
+                    ) : (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        sx={{ ml: 0.5, textTransform: 'none', py: 0.25, px: 1, minWidth: 'auto' }}
+                        onClick={() => setInactivateTarget(row)}
+                      >
+                        Vacate
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               );
@@ -373,7 +435,7 @@ const TenantListPage = () => {
           rowsPerPage={rowsPerPage}
           onPageChange={(_, next) => setPage(next)}
           onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
-          rowsPerPageOptions={[10, 25, 50]}
+          rowsPerPageOptions={[100, 200, 300, 500]}
         />
       </Paper>
 

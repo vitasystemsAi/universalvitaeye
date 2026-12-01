@@ -148,7 +148,7 @@ const HostelVisitsPanel = ({ hostelId }) => {
                   }}
                 >
                   <Typography fontWeight={650} sx={{ flex: 1 }}>
-                    {dayjs(slot.starts_at).format('D MMM, h:mm A')}
+                    {dayjs(slot.starts_at).format('DD/MM/YYYY, h:mm A')}
                     {' · '}
                     {slot.visit_mode === 'video' ? 'Video' : 'Physical'}
                     {' · '}
@@ -181,7 +181,7 @@ const HostelVisitsPanel = ({ hostelId }) => {
                     <Typography fontWeight={650}>
                       {visit.seeker?.name || 'Guest'}
                       {' · '}
-                      {visit.starts_at ? dayjs(visit.starts_at).format('D MMM, h:mm A') : '—'}
+                      {visit.starts_at ? dayjs(visit.starts_at).format('DD/MM/YYYY, h:mm A') : '—'}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       {visit.visit_mode}

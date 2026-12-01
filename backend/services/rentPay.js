@@ -197,7 +197,15 @@ const captureOrder = async ({
 
     if (order.status === 'paid') {
       const payment = await RentPayment.findByPk(order.rent_payment_id, { transaction: t });
+      const pendingRefund = Number(order.refund_amount) > 0.009 && !order.gateway_refund_id;
       await t.commit();
+      if (pendingRefund) {
+        await refundGatewayPayment(order, {
+          amountRupees: Number(order.refund_amount),
+          receipt: `rent-excess-${order.id}`,
+          notes: { reason: 'above invoice balance' },
+        });
+      }
       return { payment, order, duplicate: true };
     }
 
@@ -235,9 +243,16 @@ const captureOrder = async ({
     }, { transaction: t });
 
     const excess = result.duplicate ? 0 : round2(captured - keep);
+    await order.update({ refund_amount: excess }, { transaction: t });
     await t.commit();
     require('./gateSync').syncPerson(result.payment.hostel_id, 'resident', result.payment.tenant_id).catch(() => {});
-    await refundCapturedExcess({ gatewayPaymentId: paymentId, excess, gatewayOrderId: order.gateway_order_id });
+    if (excess > 0.009) {
+      await refundGatewayPayment(order, {
+        amountRupees: excess,
+        receipt: `rent-excess-${order.id}`,
+        notes: { reason: 'above invoice balance' },
+      });
+    }
     return {
       payment: result.payment,
       order,
@@ -251,22 +266,23 @@ const captureOrder = async ({
   }
 };
 
-// shortcut: a failed refund is not retried, send it again from the gateway dashboard when this is logged
-const refundCapturedExcess = async ({ gatewayPaymentId, excess, gatewayOrderId }) => {
-  if (!(excess > 0.009)) return;
-  if (!gatewayPaymentId) {
-    logger.error(`rent capture kept the invoice but could not refund ₹${excess} for ${gatewayOrderId}: missing payment id`);
-    return;
+const refundGatewayPayment = async (order, { amountRupees, receipt, notes }) => {
+  if (order.gateway_refund_id) return order.gateway_refund_id;
+  if (!(Number(amountRupees) > 0.009)) return null;
+  if (!order.gateway_payment_id) {
+    const err = new Error(`Cannot refund ${order.gateway_order_id}: the capture has no payment id`);
+    err.statusCode = 502;
+    throw err;
   }
-  try {
-    await getGateway().refund({
-      paymentId: gatewayPaymentId,
-      amountRupees: excess,
-      notes: { reason: 'above invoice balance' },
-    });
-  } catch (err) {
-    logger.error(`rent capture refund failed for ${gatewayOrderId}: ${err.message}`);
-  }
+  const result = await getGateway().refund({
+    paymentId: order.gateway_payment_id,
+    amountRupees,
+    receipt,
+    notes,
+  });
+  const refundId = result.id || receipt;
+  await order.update({ gateway_refund_id: refundId });
+  return refundId;
 };
 
 const failOrder = async ({
@@ -323,4 +339,5 @@ module.exports = {
   captureOrder,
   failOrder,
   recordEvent,
+  refundGatewayPayment,
 };
