@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { GateDevice, GateCommand, GatePass, GateScan } = require('../models');
+const { getModelsForHostel } = require('../helpers/hostelContext');
 const { parseAttlog } = require('../services/gateRules');
 const { queuePurge, scannedAt } = require('../services/gateSync');
 
@@ -47,6 +48,15 @@ exports.handshake = async (req, res) => {
   ].join('\n'));
 };
 
+const parseReaderPins = (body) => {
+  const pins = new Set();
+  for (const line of String(body || '').split(/\r?\n/)) {
+    const match = line.match(/\bPIN=([0-9A-Za-z_-]+)/i);
+    if (match && match[1]) pins.add(match[1].trim());
+  }
+  return [...pins];
+};
+
 exports.cdata = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
@@ -81,6 +91,37 @@ exports.cdata = async (req, res) => {
         note,
       });
     }
+  } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'OPERLOG') {
+    const pins = parseReaderPins(req.body);
+    if (pins.length) {
+      const ctx = await getModelsForHostel(device.hostel_id);
+      const BranchTenant = ctx.models.Tenant;
+      const BranchGatePass = ctx.models.GatePass;
+      for (const pin of pins) {
+        const bioId = Number(pin);
+        if (!Number.isInteger(bioId) || bioId < 1) continue;
+        const tenant = await BranchTenant.findOne({
+          where: { hostel_id: device.hostel_id, bio_id: bioId },
+        });
+        if (!tenant || tenant.status === 'moved_out') continue;
+        const existing = await BranchGatePass.findOne({
+          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
+        });
+        if (existing) {
+          await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
+        } else {
+          await BranchGatePass.create({
+            hostel_id: device.hostel_id,
+            device_id: device.id,
+            person_type: 'resident',
+            person_id: tenant.id,
+            pin: String(pin),
+            access: 'open',
+            sync_state: 'acked',
+          });
+        }
+      }
+    }
   }
   text(res, 'OK');
 };
@@ -110,6 +151,37 @@ exports.devicecmd = async (req, res) => {
       if (ok && command.pass_id) {
         const pass = await GatePass.findByPk(command.pass_id);
         if (pass && pass.access === command.kind) await pass.update({ sync_state: 'acked' });
+      }
+    }
+  } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'OPERLOG') {
+    const pins = parseReaderPins(req.body);
+    if (pins.length) {
+      const ctx = await getModelsForHostel(device.hostel_id);
+      const BranchTenant = ctx.models.Tenant;
+      const BranchGatePass = ctx.models.GatePass;
+      for (const pin of pins) {
+        const bioId = Number(pin);
+        if (!Number.isInteger(bioId) || bioId < 1) continue;
+        const tenant = await BranchTenant.findOne({
+          where: { hostel_id: device.hostel_id, bio_id: bioId },
+        });
+        if (!tenant || tenant.status === 'moved_out') continue;
+        const existing = await BranchGatePass.findOne({
+          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
+        });
+        if (existing) {
+          await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
+        } else {
+          await BranchGatePass.create({
+            hostel_id: device.hostel_id,
+            device_id: device.id,
+            person_type: 'resident',
+            person_id: tenant.id,
+            pin: String(pin),
+            access: 'open',
+            sync_state: 'acked',
+          });
+        }
       }
     }
   }

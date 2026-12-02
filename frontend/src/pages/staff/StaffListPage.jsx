@@ -356,25 +356,24 @@ const StaffListPage = () => {
         </Box>
       </Dialog>
 
-      <Dialog open={Boolean(faceTarget)} onClose={() => setFaceTarget(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle>Enroll Staff Face (eSSL)</DialogTitle>
+      <Dialog open={Boolean(faceTarget)} onClose={() => { setFaceTarget(null); setFaceStillPath(''); }} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>On-Reader Face Enrollment (eSSL)</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Enroll {faceTarget?.first_name || faceTarget?.user?.first_name || 'staff'} into the eSSL comm reader gallery.
+            To enroll {faceTarget?.first_name || faceTarget?.user?.first_name || 'staff'} on the physical reader:
           </Typography>
-          <TextField
-            fullWidth
-            label="Face Image / Still Path (optional)"
-            placeholder="e.g. staff_12_essl.jpg"
-            value={faceStillPath}
-            onChange={(e) => setFaceStillPath(e.target.value)}
-          />
+          <Box sx={{ p: 1.5, bgcolor: '#F8FAFC', borderRadius: 2, border: '1px solid #E2E8F0', mb: 2 }}>
+            <Typography sx={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>STAFF BIO ID</Typography>
+            <Typography sx={{ fontSize: 22, fontWeight: 800, color: '#0F766E' }}>#{faceTarget?.bio_id || faceTarget?.id}</Typography>
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            1. Scan the <b>Admin face</b> on the physical reader.
+            <br />2. Enter Bio ID <b>#{faceTarget?.bio_id || faceTarget?.id}</b> on the reader.
+            <br />3. Capture their face directly on the reader — access will sync automatically.
+          </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setFaceTarget(null)}>Cancel</Button>
-          <Button variant="contained" onClick={handleEnrollFace} disabled={enrollingFace}>
-            {enrollingFace ? <CircularProgress size={20} /> : 'Enroll & Sync'}
-          </Button>
+          <Button variant="contained" onClick={() => { setFaceTarget(null); setFaceStillPath(''); }}>Done</Button>
         </DialogActions>
       </Dialog>
 

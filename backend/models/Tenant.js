@@ -6,6 +6,7 @@ module.exports = (sequelize, DataTypes) => {
     room_id: DataTypes.INTEGER.UNSIGNED,
     bed_id: DataTypes.INTEGER.UNSIGNED,
     employee_id: DataTypes.STRING(50),
+    bio_id: DataTypes.INTEGER.UNSIGNED,
     full_name: DataTypes.STRING(255),
     photo: DataTypes.STRING(500),
     date_of_birth: DataTypes.DATEONLY,

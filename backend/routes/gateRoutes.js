@@ -7,8 +7,10 @@ const router = express.Router();
 
 router.use(authenticate, authorize('super_admin', 'owner', 'supervisor', 'staff'));
 router.get('/', gate.overview);
+router.get('/face-logs', gate.faceLogs);
 router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);
 router.post('/devices/:id/passes', authorize('super_admin', 'owner', 'supervisor'), gate.issue);
+router.post('/passes/:id/extend', authorize('super_admin', 'owner', 'supervisor'), gate.extend);
 router.delete('/passes/:id', authorize('super_admin', 'owner', 'supervisor'), gate.remove);
 
 module.exports = router;

@@ -294,6 +294,15 @@ const TenantListPage = () => {
           </TextField>
         </Box>
 
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          onPageChange={(_, next) => setPage(next)}
+          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
+          rowsPerPageOptions={[100, 200, 300, 500]}
+        />
         <Table size="small">
           <TableHead>
             <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', borderBottom: '1px solid #E6E8EF', py: 1.25 } }}>
@@ -332,7 +341,7 @@ const TenantListPage = () => {
                         {name.charAt(0)}
                       </Avatar>
                       <Box>
-                        <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{name} <Box component="span" sx={{ color: '#94A3B8', fontWeight: 600 }}>#{row.id}</Box></Typography>
+                        <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{name} <Box component="span" sx={{ color: '#94A3B8', fontWeight: 600 }}>#{row.id}</Box>{row.bio_id ? <Box component="span" sx={{ ml: 1, fontSize: 11, fontWeight: 700, color: '#0F766E', bgcolor: '#CCFBF1', px: 0.75, py: 0.2, borderRadius: 1 }}>Bio #{row.bio_id}</Box> : null}</Typography>
                         <Typography sx={{ fontSize: 12, color: '#64748B' }}>{phone || 'No mobile'}</Typography>
                       </Box>
                     </Box>
@@ -355,6 +364,28 @@ const TenantListPage = () => {
                   <TableCell>
                     <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700, mr: 0.5 }} />
                     <Chip size="small" label={open ? 'Access Active' : 'Access Restricted'} sx={{ bgcolor: open ? '#E8F8EF' : '#FDECEC', color: open ? '#15803D' : '#DC2626', fontWeight: 700 }} />
+                    {!open && row.gate_pass_id && !row.exemption_used && (
+                      <Button
+                        size="small"
+                        variant="text"
+                        sx={{ ml: 0.5, fontSize: 11, fontWeight: 700, textTransform: 'none', minWidth: 0, px: 0.75 }}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const def = dayjs().add(3, 'day').format('YYYY-MM-DD');
+                          const until = window.prompt('Extend access restriction until (YYYY-MM-DD, one-time only):', def);
+                          if (!until) return;
+                          try {
+                            await api.post(`/gate/passes/${row.gate_pass_id}/extend`, { until_date: until.trim() });
+                            toast.success(`Access extended until ${until.trim()}`);
+                            load();
+                          } catch (err) {
+                            toast.error(err?.response?.data?.message || 'Could not extend restriction');
+                          }
+                        }}
+                      >
+                        Extend
+                      </Button>
+                    )}
                   </TableCell>
                   <TableCell align="right" onClick={(event) => event.stopPropagation()}>
                     {row.status === 'pending' && (
@@ -432,15 +463,6 @@ const TenantListPage = () => {
             })}
           </TableBody>
         </Table>
-        <TablePagination
-          component="div"
-          count={totalCount}
-          page={page}
-          rowsPerPage={rowsPerPage}
-          onPageChange={(_, next) => setPage(next)}
-          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
-          rowsPerPageOptions={[100, 200, 300, 500]}
-        />
       </Paper>
 
       <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />

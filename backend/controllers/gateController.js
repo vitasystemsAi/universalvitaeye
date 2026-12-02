@@ -200,3 +200,119 @@ exports.remove = async (req, res, next) => {
     return next(err);
   }
 };
+
+exports.faceLogs = async (req, res, next) => {
+  try {
+    const { FaceEvent, FaceEnrollment, Room } = require('../models');
+    const allowed = await allowedHostelIds(req.user);
+    const where = {};
+    if (req.query.hostelId) {
+      where.hostel_id = Number(req.query.hostelId);
+    } else if (allowed) {
+      where.hostel_id = { [Op.in]: allowed.length ? allowed : [0] };
+    }
+
+    const events = await FaceEvent.findAll({
+      where,
+      order: [['id', 'DESC']],
+      limit: 50,
+    });
+
+    const enrollIds = [...new Set(events.map((e) => e.match_enrollment_id).filter(Boolean))];
+    const enrollments = enrollIds.length
+      ? await FaceEnrollment.findAll({ where: { id: { [Op.in]: enrollIds } } })
+      : [];
+    const enrollMap = new Map(enrollments.map((en) => [en.id, en]));
+
+    const residentIds = enrollments.filter((e) => e.person_type === 'resident').map((e) => e.person_id);
+    const staffIds = enrollments.filter((e) => e.person_type === 'staff').map((e) => e.person_id);
+
+    const [tenants, staffRows, passes] = await Promise.all([
+      residentIds.length
+        ? Tenant.findAll({
+            where: { id: { [Op.in]: residentIds } },
+            include: [{ model: Room, as: 'room', attributes: ['room_number'] }],
+          })
+        : [],
+      staffIds.length
+        ? Staff.findAll({
+            where: { id: { [Op.in]: staffIds } },
+            include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
+          })
+        : [],
+      residentIds.length
+        ? GatePass.findAll({
+            where: { person_type: 'resident', person_id: { [Op.in]: residentIds } },
+            attributes: ['person_id', 'access'],
+          })
+        : [],
+    ]);
+
+    const tenantMap = new Map(tenants.map((t) => [t.id, t]));
+    const staffMap = new Map(staffRows.map((s) => [s.id, s]));
+    const passMap = new Map(passes.map((p) => [p.person_id, p.access]));
+
+    const logs = events.map((ev) => {
+      const en = ev.match_enrollment_id ? enrollMap.get(ev.match_enrollment_id) : null;
+      let name = 'Unknown Person';
+      let roomOrDesignation = '—';
+      let personType = 'unknown';
+      let restricted = ev.label === 'blocked' || ev.label === 'unknown';
+
+      if (en?.person_type === 'resident') {
+        personType = 'resident';
+        const t = tenantMap.get(en.person_id);
+        name = t?.full_name || `Resident #${en.person_id}`;
+        roomOrDesignation = t?.room?.room_number ? `Room ${t.room.room_number}` : 'No Room';
+        if (passMap.get(en.person_id) !== 'open') restricted = true;
+      } else if (en?.person_type === 'staff') {
+        personType = 'staff';
+        const s = staffMap.get(en.person_id);
+        name = `${s?.first_name || s?.user?.first_name || ''} ${s?.last_name || s?.user?.last_name || ''}`.trim() || `Staff #${en.person_id}`;
+        roomOrDesignation = (s?.staff_role || 'Staff').replace(/_/g, ' ');
+      }
+
+      return {
+        id: ev.id,
+        name,
+        person_type: personType,
+        room_or_designation: roomOrDesignation,
+        label: ev.label,
+        restricted,
+        gate: ev.gate || 'Main Gate',
+        confidence: ev.confidence,
+        created_at: ev.created_at,
+      };
+    });
+
+    return success(res, { logs });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.extend = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Gate pass not found', 404);
+    if (pass.exemption_used) {
+      return error(res, 'One-time exemption has already been used for this tenant', 422);
+    }
+    const until = String(req.body?.until_date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) {
+      return error(res, 'until_date (YYYY-MM-DD) is required', 422);
+    }
+    await pass.update({
+      exemption_until: until,
+      exemption_used: true,
+      access: 'open',
+      hold_reason: null,
+      sync_state: 'pending',
+    });
+    const { syncPerson } = require('../services/gateSync');
+    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
+    return success(res, { pass: await pass.reload() }, 'Restriction extended');
+  } catch (err) {
+    return next(err);
+  }
+};
