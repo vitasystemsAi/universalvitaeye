@@ -44,6 +44,17 @@ const DataTable = ({
         ...(fill ? { flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 } : {}),
       }}
     >
+      {totalCount > 0 && (
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          onPageChange={(_, newPage) => onPageChange?.(newPage)}
+          rowsPerPage={rowsPerPage}
+          onRowsPerPageChange={(e) => onRowsPerPageChange?.(parseInt(e.target.value, 10))}
+          rowsPerPageOptions={[100, 200, 300, 500]}
+        />
+      )}
       <TableContainer sx={fill ? { flex: 1 } : undefined}>
         <Table size="small" stickyHeader>
           <TableHead>
@@ -158,17 +169,6 @@ const DataTable = ({
           </TableBody>
         </Table>
       </TableContainer>
-      {totalCount > 0 && (
-        <TablePagination
-          component="div"
-          count={totalCount}
-          page={page}
-          onPageChange={(_, newPage) => onPageChange?.(newPage)}
-          rowsPerPage={rowsPerPage}
-          onRowsPerPageChange={(e) => onRowsPerPageChange?.(parseInt(e.target.value, 10))}
-          rowsPerPageOptions={[100, 200, 300, 500]}
-        />
-      )}
     </Paper>
   );
 };

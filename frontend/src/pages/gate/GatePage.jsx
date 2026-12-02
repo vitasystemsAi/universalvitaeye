@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, MenuItem, Table, TableBody, TableCell, TableHead, TableRow,
+  Alert, Box, Button, Chip, MenuItem, Snackbar, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
   TextField, Typography,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
@@ -24,6 +24,41 @@ const GatePage = () => {
   const [name, setName] = useState('Main gate');
   const [serial, setSerial] = useState('');
   const [busy, setBusy] = useState(false);
+  const [gateTab, setGateTab] = useState(0);
+  const [faceLogs, setFaceLogs] = useState([]);
+  const [scanBanner, setScanBanner] = useState({ open: false, severity: 'success', message: '' });
+  const lastScanIdRef = useRef(null);
+
+  const loadFaceLogs = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      const { data } = await api.get('/gate/face-logs', { params: { hostelId: id } });
+      const logs = extractData(data)?.logs || [];
+      setFaceLogs(logs);
+      if (logs.length > 0) {
+        const latest = logs[0];
+        if (lastScanIdRef.current !== null && latest.id > lastScanIdRef.current) {
+          setScanBanner({
+            open: true,
+            severity: latest.restricted ? 'error' : 'success',
+            message: latest.restricted
+              ? `FACE RESTRICTED: ${latest.name} (${latest.room_or_designation})`
+              : `Face Scanned: ${latest.name} — ${latest.room_or_designation}`,
+          });
+        }
+        lastScanIdRef.current = latest.id;
+      }
+    } catch {
+      // ignore polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hostelId) return undefined;
+    loadFaceLogs(hostelId);
+    const timer = setInterval(() => loadFaceLogs(hostelId), 5000);
+    return () => clearInterval(timer);
+  }, [hostelId, loadFaceLogs]);
 
   const load = useCallback(async (id) => {
     if (!id) return;
@@ -104,6 +139,14 @@ const GatePage = () => {
         title="Gate"
         subtitle="Each person gets one face ID on the eSSL reader for this PG. The gate stays open through the rent due date and 3 more days. After that, an unpaid fee puts the face on hold."
       />
+
+      <Tabs value={gateTab} onChange={(_, v) => setGateTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab label="Face Scan Enroll" />
+        <Tab label="Face Scanned Log" />
+      </Tabs>
+
+      {gateTab === 0 && (
+        <Box>
       <TextField
         select
         label="PG"
@@ -185,7 +228,12 @@ const GatePage = () => {
         </Box>
       ))}
 
-      <Typography variant="h6" sx={{ mt: 2 }}>Recent scans</Typography>
+        </Box>
+      )}
+
+      {gateTab === 1 && (
+        <Box>
+          <Typography variant="h6" sx={{ mt: 1 }}>Recent scans</Typography>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -206,6 +254,58 @@ const GatePage = () => {
           ))}
         </TableBody>
       </Table>
+
+      <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>Face Scan Log</Typography>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>Time</TableCell>
+            <TableCell>Name</TableCell>
+            <TableCell>Room / Designation</TableCell>
+            <TableCell>Gate</TableCell>
+            <TableCell>Status</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {faceLogs.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} align="center">No face scans recorded yet</TableCell>
+            </TableRow>
+          ) : faceLogs.map((log) => (
+            <TableRow key={log.id} sx={log.restricted ? { bgcolor: 'error.lighter' } : undefined}>
+              <TableCell>{new Date(log.created_at).toLocaleString()}</TableCell>
+              <TableCell>{log.name}</TableCell>
+              <TableCell sx={{ textTransform: 'capitalize' }}>{log.room_or_designation}</TableCell>
+              <TableCell>{log.gate}</TableCell>
+              <TableCell>
+                <Chip
+                  size="small"
+                  label={log.restricted ? 'Face Restricted' : 'Granted'}
+                  color={log.restricted ? 'error' : 'success'}
+                />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+        </Box>
+      )}
+
+      <Snackbar
+        open={scanBanner.open}
+        autoHideDuration={6000}
+        onClose={() => setScanBanner((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert
+          severity={scanBanner.severity}
+          variant="filled"
+          onClose={() => setScanBanner((prev) => ({ ...prev, open: false }))}
+          sx={{ width: '100%', fontWeight: 600 }}
+        >
+          {scanBanner.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };
