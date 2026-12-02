@@ -100,6 +100,8 @@ const STEPS = [
   { file: 'migrate-face-enrollments.js', fn: 'ensureFaceEnrollmentSchema', scope: 'all' },
   { file: 'migrate-staff-login-pages.js', fn: 'ensureStaffLoginPagesSchema', scope: 'all' },
   { file: 'migrate-vita-eye-match.js', fn: 'ensureVitaEyeMatchSchema', scope: 'all' },
+  { file: 'migrate-bio-id.js', fn: 'ensureBioIdOnDb', scope: 'all' },
+  { file: 'migrate-gate-exemption.js', fn: 'ensureExemptionOnDb', scope: 'all' },
   { file: 'migrate-legacy-media.js', scope: 'main', cli: true, args: ['--apply'], transforms: true },
 ];
 
