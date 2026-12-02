@@ -178,7 +178,7 @@ const TenantDeskPage = () => {
             </Avatar>
             <Box>
               <Typography sx={{ fontSize: 22, fontWeight: 800 }}>
-                {name} <Box component="span" sx={{ color: '#94A3B8', fontSize: 16 }}>#{tenant.id}</Box>
+                {name} <Box component="span" sx={{ color: '#94A3B8', fontSize: 16 }}>#{tenant.id}</Box>{tenant.bio_id ? <Chip size="small" label={`Bio ID #${tenant.bio_id}`} sx={{ ml: 1, fontWeight: 700, bgcolor: '#CCFBF1', color: '#0F766E' }} /> : null}
                 {tenant.rent_due_day ? <Box component="span" sx={{ ml: 1, fontSize: 13, fontWeight: 700, color: '#B45309' }}>Rent due day {tenant.rent_due_day}</Box> : null}
               </Typography>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.75, alignItems: 'center' }}>
