@@ -97,7 +97,6 @@ exports.cdata = async (req, res) => {
     if (pins.length) {
       const ctx = await getModelsForHostel(device.hostel_id);
       const BranchTenant = ctx.models.Tenant;
-      const BranchGatePass = ctx.models.GatePass;
       for (const pin of pins) {
         const bioId = Number(pin);
         if (!Number.isInteger(bioId) || bioId < 1) continue;
@@ -105,13 +104,13 @@ exports.cdata = async (req, res) => {
           where: { hostel_id: device.hostel_id, bio_id: bioId },
         });
         if (!tenant || tenant.status === 'moved_out') continue;
-        const existing = await BranchGatePass.findOne({
+        const existing = await GatePass.findOne({
           where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
         });
         if (existing) {
           await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
         } else {
-          await BranchGatePass.create({
+          await GatePass.create({
             hostel_id: device.hostel_id,
             device_id: device.id,
             person_type: 'resident',
@@ -159,7 +158,6 @@ exports.devicecmd = async (req, res) => {
     if (pins.length) {
       const ctx = await getModelsForHostel(device.hostel_id);
       const BranchTenant = ctx.models.Tenant;
-      const BranchGatePass = ctx.models.GatePass;
       for (const pin of pins) {
         const bioId = Number(pin);
         if (!Number.isInteger(bioId) || bioId < 1) continue;
@@ -167,13 +165,13 @@ exports.devicecmd = async (req, res) => {
           where: { hostel_id: device.hostel_id, bio_id: bioId },
         });
         if (!tenant || tenant.status === 'moved_out') continue;
-        const existing = await BranchGatePass.findOne({
+        const existing = await GatePass.findOne({
           where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
         });
         if (existing) {
           await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
         } else {
-          await BranchGatePass.create({
+          await GatePass.create({
             hostel_id: device.hostel_id,
             device_id: device.id,
             person_type: 'resident',
