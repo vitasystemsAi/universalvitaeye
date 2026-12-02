@@ -72,7 +72,7 @@ const statusFilter = (value) => {
   return list.length > 1 ? { [Op.in]: list } : list[0];
 };
 
-const listWhere = async (base, query) => {
+const listWhere = async (base, query, models = require('../models')) => {
   const where = { ...base };
   if (query.status) where.status = statusFilter(query.status);
   if (query.roomId) where.room_id = Number(query.roomId);
@@ -92,7 +92,7 @@ const listWhere = async (base, query) => {
     where[Op.and] = [...(where[Op.and] || []), search];
   }
   if (query.access === 'active' || query.access === 'restricted') {
-    const { GatePass } = require('../models');
+    const { GatePass } = models;
     const passWhere = { person_type: 'resident', access: 'open' };
     if (query.hostelId) passWhere.hostel_id = Number(query.hostelId);
     const open = await GatePass.findAll({ where: passWhere, attributes: ['person_id', 'hostel_id'] });
@@ -101,6 +101,15 @@ const listWhere = async (base, query) => {
       ? { [Op.in]: ids.length ? ids : [0] }
       : { [Op.notIn]: ids.length ? ids : [0] };
     where[Op.and] = [...(where[Op.and] || []), { id: clause }];
+  } else if (query.access === 'not_created') {
+    const { FaceEnrollment } = models;
+    const faceWhere = { person_type: 'resident' };
+    if (query.hostelId) faceWhere.hostel_id = Number(query.hostelId);
+    const enrolled = await FaceEnrollment.findAll({ where: faceWhere, attributes: ['person_id'] });
+    const enrolledIds = [...new Set(enrolled.map((e) => e.person_id))];
+    if (enrolledIds.length) {
+      where[Op.and] = [...(where[Op.and] || []), { id: { [Op.notIn]: enrolledIds } }];
+    }
   }
   return where;
 };
@@ -117,21 +126,42 @@ const roomIncludeFor = (RoomModel, query) => {
   };
 };
 
-const stampGateAccess = async (rows) => {
+const stampGateAccess = async (rows, GatePassModel = null) => {
   const ids = rows.map((row) => row.id).filter(Boolean);
   if (!ids.length) return rows;
-  const { GatePass } = require('../models');
-  const passes = await GatePass.findAll({
-    where: { person_type: 'resident', person_id: { [Op.in]: ids } },
-    attributes: ['person_id', 'hostel_id', 'access'],
-  });
   const held = new Set();
   const open = new Set();
-  passes.forEach((pass) => {
-    const key = `${pass.hostel_id}:${pass.person_id}`;
-    if (pass.access === 'open') open.add(key);
-    else held.add(key);
-  });
+  if (GatePassModel) {
+    const passes = await GatePassModel.findAll({
+      where: { person_type: 'resident', person_id: { [Op.in]: ids } },
+      attributes: ['person_id', 'hostel_id', 'access'],
+    });
+    passes.forEach((pass) => {
+      const key = `${pass.hostel_id}:${pass.person_id}`;
+      if (pass.access === 'open') open.add(key);
+      else held.add(key);
+    });
+  } else {
+    const byHostel = new Map();
+    rows.forEach((row) => {
+      const hid = row.hostel_id || row.hostel?.id;
+      if (!hid || !row.id) return;
+      if (!byHostel.has(hid)) byHostel.set(hid, []);
+      byHostel.get(hid).push(row.id);
+    });
+    for (const [hid, hIds] of byHostel.entries()) {
+      const ctx = await getModelsForHostel(hid);
+      const passes = await ctx.models.GatePass.findAll({
+        where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
+        attributes: ['person_id', 'hostel_id', 'access'],
+      });
+      passes.forEach((pass) => {
+        const key = `${pass.hostel_id}:${pass.person_id}`;
+        if (pass.access === 'open') open.add(key);
+        else held.add(key);
+      });
+    }
+  }
   return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
     row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
@@ -505,7 +535,7 @@ exports.getAll = async (req, res, next) => {
         return json;
       });
 
-      return paginated(res, await stampGateAccess(mapped), { page, limit, total: count });
+      return paginated(res, await stampGateAccess(mapped, ctx.models.GatePass), { page, limit, total: count });
     }
 
     const where = await listWhere({}, req.query);
