@@ -5,11 +5,13 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const { sequelize } = require('../models');
 
-const ensureExemptionOnDb = async (dbName = null) => {
-  const prefix = dbName ? `${dbName}.` : '';
-  const [cols] = await sequelize.query(`SHOW COLUMNS FROM ${prefix}gate_passes LIKE 'exemption_until'`);
+const ensureExemptionOnDb = async (db = sequelize) => {
+  const targetDb = typeof db === 'string' ? null : db;
+  const prefix = typeof db === 'string' ? `${db}.` : '';
+  const conn = targetDb || sequelize;
+  const [cols] = await conn.query(`SHOW COLUMNS FROM ${prefix}gate_passes LIKE 'exemption_until'`);
   if (!cols.length) {
-    await sequelize.query(
+    await conn.query(
       `ALTER TABLE ${prefix}gate_passes
          ADD COLUMN exemption_until DATE NULL AFTER hold_reason,
          ADD COLUMN exemption_used TINYINT(1) NOT NULL DEFAULT 0 AFTER exemption_until`

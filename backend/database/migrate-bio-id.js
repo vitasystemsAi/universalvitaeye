@@ -7,14 +7,16 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const { sequelize } = require('../models');
 
-const ensureBioIdOnDb = async (dbName = null) => {
-  const prefix = dbName ? `${dbName}.` : '';
-  const [cols] = await sequelize.query(`SHOW COLUMNS FROM ${prefix}tenants LIKE 'bio_id'`);
+const ensureBioIdOnDb = async (db = sequelize) => {
+  const targetDb = typeof db === 'string' ? null : db;
+  const prefix = typeof db === 'string' ? `${db}.` : '';
+  const conn = targetDb || sequelize;
+  const [cols] = await conn.query(`SHOW COLUMNS FROM ${prefix}tenants LIKE 'bio_id'`);
   if (!cols.length) {
-    await sequelize.query(
+    await conn.query(
       `ALTER TABLE ${prefix}tenants ADD COLUMN bio_id INT UNSIGNED NULL AFTER employee_id`
     );
-    await sequelize.query(
+    await conn.query(
       `ALTER TABLE ${prefix}tenants ADD UNIQUE KEY uq_tenants_hostel_bio_id (hostel_id, bio_id)`
     );
     console.log(`Added bio_id to ${prefix}tenants`);
