@@ -44,6 +44,7 @@ exports.handshake = async (req, res) => {
     'TimeZone=330',
     'Realtime=1',
     'Encrypt=None',
+    'ReVerifyTime=0',
     '',
   ].join('\n'));
 };
