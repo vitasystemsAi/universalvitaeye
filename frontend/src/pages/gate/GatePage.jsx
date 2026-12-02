@@ -112,6 +112,33 @@ const GatePage = () => {
     }
   };
 
+  const issueAll = async (deviceId) => {
+    const missing = people.filter((p) => !passFor(deviceId, p));
+    if (!missing.length) {
+      enqueueSnackbar('All people already have Face IDs issued', { variant: 'info' });
+      return;
+    }
+    setBusy(true);
+    let ok = 0;
+    try {
+      for (const person of missing) {
+        try {
+          await api.post(`/gate/devices/${deviceId}/issue`, {
+            person_type: person.person_type,
+            person_id: person.person_id,
+          });
+          ok += 1;
+        } catch {
+          // continue issuing remaining
+        }
+      }
+      enqueueSnackbar(`Issued Face IDs to ${ok} of ${missing.length} person(s)`, { variant: ok > 0 ? 'success' : 'error' });
+      await load(hostelId);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (passId) => {
     setBusy(true);
     try {
@@ -176,10 +203,17 @@ const GatePage = () => {
 
       {devices.map((device) => (
         <Box key={device.id} sx={{ mb: 3 }}>
-          <Typography variant="h6">
-            {device.name} · {device.serial}
-            {device.last_seen_at ? ` · last seen ${new Date(device.last_seen_at).toLocaleString()}` : ' · reader has not called in yet'}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Typography variant="h6">
+              {device.name} · {device.serial}
+              {device.last_seen_at ? ` · last seen ${new Date(device.last_seen_at).toLocaleString()}` : ' · reader has not called in yet'}
+            </Typography>
+            {canEdit && people.some((p) => !passFor(device.id, p)) && (
+              <Button size="small" variant="contained" disabled={busy} onClick={() => issueAll(device.id)}>
+                Issue to All
+              </Button>
+            )}
+          </Box>
           {device.push_url && (
             <Typography variant="body2" sx={{ mb: 1, wordBreak: 'break-all' }}>
               Cloud server URL: {device.push_url}
