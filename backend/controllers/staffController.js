@@ -22,12 +22,6 @@ const base = createCrudController(Staff, {
 });
 
 exports.getAll = async (req, res, next) => {
-  const { liveHostelsFor, listPlain } = require('../services/liveScope');
-  const scope = await liveHostelsFor(req);
-  if (scope) {
-    const listed = await listPlain(scope, req.query, 'staff', ['staff_role']);
-    return paginated(res, listed.rows, listed);
-  }
   await require('../helpers/hostelAccess').rememberHostelScope(req);
   return base.getAll(req, res, next);
 };
@@ -37,24 +31,102 @@ exports.remove = base.remove;
 
 exports.create = async (req, res, next) => {
   try {
-    const { email, password, first_name, last_name, phone, ...staffData } = req.body;
-    const phoneProblem = require('../utils/phone').phoneError(phone, 'Phone');
-    if (phoneProblem) return error(res, phoneProblem, 400);
-    const existing = await User.findOne({ where: { email } });
-    if (existing) return error(res, 'Email already exists', 409);
-
-    const user = await User.create({
+    const {
+      create_login = false,
+      allowed_pages = [],
       email,
-      ...(await passwordFields(password || 'Staff@123')),
+      password,
       first_name,
       last_name,
       phone,
-      role: staffData.staff_role === 'reception' ? 'supervisor' : 'staff',
-    });
+      ...staffData
+    } = req.body;
+    const phoneProblem = require('../utils/phone').phoneError(phone, 'Phone');
+    if (phoneProblem) return error(res, phoneProblem, 400);
 
-    const staff = await Staff.create({ user_id: user.id, ...staffData });
+    let userId = null;
+    if (create_login) {
+      if (!email) return error(res, 'Email is required when login access is enabled', 400);
+      const existing = await User.findOne({ where: { email } });
+      if (existing) return error(res, 'Email already exists', 409);
+
+      const user = await User.create({
+        email,
+        ...(await passwordFields(password || 'Staff@123')),
+        first_name,
+        last_name,
+        phone,
+        role: staffData.staff_role === 'reception' ? 'supervisor' : 'staff',
+      });
+      userId = user.id;
+    } else if (password) {
+      await User.update(await passwordFields(password), { where: { id: userId } });
+    }
+
+    const validRoles = ['reception', 'cleaner', 'security', 'cook', 'maintenance', 'other'];
+    const rawRole = (staffData.staff_role || staffData.designation || '').toLowerCase().trim();
+    const resolvedRole = validRoles.includes(rawRole) ? rawRole : 'other';
+
+    const staff = await Staff.create({
+      user_id: userId,
+      first_name,
+      last_name,
+      phone,
+      email: email || null,
+      allowed_pages: create_login && Array.isArray(allowed_pages) ? allowed_pages : [],
+      ...staffData,
+      staff_role: resolvedRole,
+    });
     const result = await Staff.findByPk(staff.id, { include: ['user', 'hostel'] });
     return created(res, result, 'Staff created successfully');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.manageLogin = async (req, res, next) => {
+  try {
+    const staff = await Staff.findByPk(req.params.id);
+    if (!staff) return error(res, 'Staff not found', 404);
+
+    const { create_login, email, password, allowed_pages } = req.body;
+
+    if (create_login === false) {
+      if (staff.user_id) {
+        await User.update({ is_active: false }, { where: { id: staff.user_id } });
+      }
+      await staff.update({ user_id: null, allowed_pages: [] });
+      const result = await Staff.findByPk(staff.id, { include: ['user', 'hostel'] });
+      return success(res, result, 'Staff login disabled');
+    }
+
+    let userId = staff.user_id;
+    if (!userId) {
+      const loginEmail = email || staff.email;
+      if (!loginEmail) return error(res, 'Email is required to create login', 400);
+      const existing = await User.findOne({ where: { email: loginEmail } });
+      if (existing) return error(res, 'Email already exists', 409);
+
+      const user = await User.create({
+        email: loginEmail,
+        ...(await passwordFields(password || 'Staff@123')),
+        first_name: staff.first_name || 'Staff',
+        last_name: staff.last_name || '',
+        phone: staff.phone || '',
+        role: staff.staff_role === 'reception' ? 'supervisor' : 'staff',
+      });
+      userId = user.id;
+    } else if (password) {
+      await User.update(await passwordFields(password), { where: { id: userId } });
+    }
+
+    await staff.update({
+      user_id: userId,
+      ...(email ? { email } : {}),
+      ...(Array.isArray(allowed_pages) ? { allowed_pages } : {}),
+    });
+    const result = await Staff.findByPk(staff.id, { include: ['user', 'hostel'] });
+    return success(res, result, 'Staff login & permissions updated');
   } catch (err) {
     next(err);
   }
@@ -101,6 +173,46 @@ exports.requestLeave = async (req, res, next) => {
   try {
     const leave = await StaffLeave.create(req.body);
     return created(res, leave);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.enrollFace = async (req, res, next) => {
+  try {
+    const { FaceEnrollment } = require('../models');
+    const staff = await Staff.findByPk(req.params.id);
+    if (!staff) return error(res, 'Staff not found', 404);
+
+    const { embedding_cipher, still_path, consent_at } = req.body;
+    if (!embedding_cipher && !still_path) {
+      return error(res, 'Face embedding or still image path is required', 400);
+    }
+
+    const [enrollment, isNew] = await FaceEnrollment.findOrCreate({
+      where: {
+        hostel_id: staff.hostel_id,
+        person_type: 'staff',
+        person_id: staff.id,
+      },
+      defaults: {
+        embedding_cipher: embedding_cipher || 'PENDING_ESSL_SYNC',
+        still_path: still_path || null,
+        consent_at: consent_at ? new Date(consent_at) : new Date(),
+        enrolled_by: req.user?.id || null,
+      },
+    });
+
+    if (!isNew) {
+      await enrollment.update({
+        ...(embedding_cipher ? { embedding_cipher } : {}),
+        ...(still_path ? { still_path } : {}),
+        consent_at: consent_at ? new Date(consent_at) : new Date(),
+        enrolled_by: req.user?.id || null,
+      });
+    }
+
+    return success(res, enrollment, 'Staff face enrolled for eSSL comm reader');
   } catch (err) {
     next(err);
   }

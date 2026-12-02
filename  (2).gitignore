@@ -1,0 +1,28 @@
+# Antigravity Context & Token-Saving Exclusions
+# Dependencies & Virtual Environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Build & Framework Outputs
+dist/
+build/
+.next/
+out/
+coverage/
+
+# Lockfiles (high token burn, zero architectural value)
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+poetry.lock
+
+# Heavy Data, Logs & Local Env
+*.log
+*.csv
+*.sql
+.env
+.env.*
+!.env.example

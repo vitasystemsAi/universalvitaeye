@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   Box, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions,
-  Button, Grid, CircularProgress,
+  Button, Grid, CircularProgress, Switch, FormControlLabel, Checkbox, FormGroup, Typography, Chip,
 } from '@mui/material';
 import { useForm, Controller } from 'react-hook-form';
 import { useSnackbar } from 'notistack';
@@ -16,6 +16,24 @@ import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmo
 import DateField from '../../components/common/DateField';
 import { dateInputRules } from '../../utils/dateFormat';
 
+const STAFF_PAGES = [
+  { key: 'tenants', label: 'Tenants' },
+  { key: 'rent', label: 'Rent' },
+  { key: 'revenue', label: 'Revenue' },
+  { key: 'expenses', label: 'Expenses' },
+  { key: 'vacate_intimations', label: 'Vacate Intimations' },
+  { key: 'guests', label: 'Guests' },
+  { key: 'requests', label: 'Requests' },
+  { key: 'maintenance', label: 'Maintenance' },
+  { key: 'notices', label: 'Notices' },
+  { key: 'staff', label: 'Staff' },
+  { key: 'attendance', label: 'Attendance' },
+  { key: 'inventory', label: 'Inventory' },
+  { key: 'gate', label: 'Gate' },
+  { key: 'reports', label: 'Reports' },
+  { key: 'settings', label: 'Settings' },
+];
+
 const StaffListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
@@ -29,6 +47,15 @@ const StaffListPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [createLogin, setCreateLogin] = useState(false);
+  const [allowedPages, setAllowedPages] = useState(['attendance', 'gate']);
+  const [faceTarget, setFaceTarget] = useState(null);
+  const [faceStillPath, setFaceStillPath] = useState('');
+  const [enrollingFace, setEnrollingFace] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
     defaultValues: {
@@ -64,14 +91,94 @@ const StaffListPage = () => {
   const onSubmit = async (formData) => {
     setSubmitting(true);
     try {
-      await api.post('/staff', { ...formData, hostel_id: Number(formData.hostel_id) });
-      enqueueSnackbar('Staff member added successfully', { variant: 'success' });
+      if (editTarget) {
+        await api.put(`/staff/${editTarget.id}`, {
+          first_name: formData.first_name,
+          last_name: formData.last_name,
+          phone: formData.phone,
+          hostel_id: Number(formData.hostel_id),
+          salary: formData.salary,
+          join_date: formData.join_date,
+          allowed_pages: createLogin ? allowedPages : [],
+        });
+        await api.post(`/staff/${editTarget.id}/login`, {
+          create_login: createLogin,
+          email: formData.email,
+          password: formData.password || undefined,
+          allowed_pages: createLogin ? allowedPages : [],
+        });
+        enqueueSnackbar('Staff member updated', { variant: 'success' });
+      } else {
+        await api.post('/staff', {
+          ...formData,
+          hostel_id: Number(formData.hostel_id),
+          create_login: createLogin,
+          allowed_pages: createLogin ? allowedPages : [],
+        });
+        enqueueSnackbar('Staff member added successfully', { variant: 'success' });
+      }
       setDialogOpen(false);
+      setEditTarget(null);
+      setCreateLogin(false);
       fetchStaff();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEdit = (row) => {
+    setEditTarget(row);
+    const hasLogin = Boolean(row.user_id || row.user?.id);
+    setCreateLogin(hasLogin);
+    setAllowedPages(Array.isArray(row.allowed_pages) && row.allowed_pages.length ? row.allowed_pages : ['attendance', 'gate']);
+    reset({
+      first_name: row.first_name || row.user?.first_name || '',
+      last_name: row.last_name || row.user?.last_name || '',
+      email: row.email || row.user?.email || '',
+      password: '',
+      phone: row.phone || row.user?.phone || '',
+      hostel_id: row.hostel_id || '',
+      designation: row.staff_role || 'other',
+      salary: row.salary || 0,
+      join_date: row.join_date || new Date().toISOString().split('T')[0],
+    });
+    setDialogOpen(true);
+  };
+
+  const handleResetPassword = async () => {
+    if (!resetTarget || newPassword.length < 6) return;
+    setResetting(true);
+    try {
+      await api.post(`/staff/${resetTarget.id}/login`, {
+        create_login: true,
+        password: newPassword,
+      });
+      enqueueSnackbar('Password reset successfully', { variant: 'success' });
+      setResetTarget(null);
+      setNewPassword('');
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleEnrollFace = async () => {
+    if (!faceTarget) return;
+    setEnrollingFace(true);
+    try {
+      await api.post(`/staff/${faceTarget.id}/face`, {
+        still_path: faceStillPath.trim() || `staff_${faceTarget.id}_essl.jpg`,
+      });
+      enqueueSnackbar('Staff face enrolled for eSSL comm reader', { variant: 'success' });
+      setFaceTarget(null);
+      setFaceStillPath('');
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setEnrollingFace(false);
     }
   };
 
@@ -94,17 +201,39 @@ const StaffListPage = () => {
     {
       field: 'name',
       headerName: 'Name',
-      renderCell: ({ row }) => `${row.user?.first_name || ''} ${row.user?.last_name || ''}`.trim(),
+      renderCell: ({ row }) => `${row.first_name || row.user?.first_name || ''} ${row.last_name || row.user?.last_name || ''}`.trim() || '—',
     },
-    { field: 'email', headerName: 'Email', renderCell: ({ row }) => row.user?.email || '—' },
-    { field: 'designation', headerName: 'Designation', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
+    {
+      field: 'email',
+      headerName: 'Login / Email',
+      renderCell: ({ row }) => row.user?.email
+        ? row.user.email
+        : <Chip label="No Login" size="small" variant="outlined" />,
+    },
+    { field: 'designation', headerName: 'Designation', renderCell: ({ value, row }) => (value || row.staff_role || '—').replace(/_/g, ' ') },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value || 'active'} /> },
+    {
+      field: 'essl_face',
+      headerName: 'eSSL / Login',
+      renderCell: ({ row }) => (
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setFaceTarget(row); }}>
+            Enroll Face
+          </Button>
+          {Boolean(row.user_id || row.user?.id) && (
+            <Button size="small" variant="outlined" color="warning" onClick={(e) => { e.stopPropagation(); setResetTarget(row); setNewPassword(''); }}>
+              Reset Password
+            </Button>
+          )}
+        </Box>
+      ),
+    },
   ];
 
   return (
     <Box>
-      <PageHeader title="Staff" subtitle="People who run the PG." actionLabel="Add Staff" onAction={() => { reset({ hostel_id: hostels[0]?.id || '' }); setDialogOpen(true); }} />
+      <PageHeader title="Staff" subtitle="People who run the PG." actionLabel="Add Staff" onAction={() => { setEditTarget(null); setCreateLogin(false); reset({ hostel_id: hostels[0]?.id || '', first_name: '', last_name: '', email: '', password: '', phone: '', designation: 'warden', salary: 0, join_date: new Date().toISOString().split('T')[0] }); setDialogOpen(true); }} />
 
       <Box sx={{ mb: 2 }}>
         <TextField
@@ -130,11 +259,12 @@ const StaffListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
+        onEdit={openEdit}
         onDelete={(row) => setDeleteTarget(row)}
       />
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle>Add Staff Member</DialogTitle>
+      <Dialog open={dialogOpen} onClose={() => { setDialogOpen(false); setEditTarget(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>{editTarget ? 'Edit Staff Member' : 'Add Staff Member'}</DialogTitle>
         <Box component="form" onSubmit={handleSubmit(onSubmit)}>
           <DialogContent>
             <Grid container spacing={2}>
@@ -144,12 +274,44 @@ const StaffListPage = () => {
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="Last Name" {...register('last_name', { required: true })} />
               </Grid>
-              <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Email" type="email" {...register('email', { required: true })} />
+              <Grid item xs={12}>
+                <FormControlLabel
+                  control={<Switch checked={createLogin} onChange={(e) => setCreateLogin(e.target.checked)} />}
+                  label="Create Login Access"
+                />
               </Grid>
-              <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Password" type="password" {...register('password', { required: true, minLength: 6 })} />
-              </Grid>
+              {createLogin && (
+                <>
+                  <Grid item xs={12} sm={6}>
+                    <TextField fullWidth label="Email" type="email" autoComplete="off" {...register('email', { required: createLogin })} error={!!errors.email} />
+                  </Grid>
+                  <Grid item xs={12} sm={6}>
+                    <TextField fullWidth label={editTarget ? 'New Password (optional)' : 'Password'} type="password" autoComplete="new-password" {...register('password', { required: createLogin && !editTarget, minLength: 6 })} error={!!errors.password} />
+                  </Grid>
+                  <Grid item xs={12}>
+                    <Typography variant="subtitle2" sx={{ mb: 1 }}>Allowed Pages</Typography>
+                    <FormGroup row>
+                      {STAFF_PAGES.map((p) => (
+                        <FormControlLabel
+                          key={p.key}
+                          control={(
+                            <Checkbox
+                              size="small"
+                              checked={allowedPages.includes(p.key)}
+                              onChange={(e) => {
+                                setAllowedPages((prev) => (
+                                  e.target.checked ? [...prev, p.key] : prev.filter((k) => k !== p.key)
+                                ));
+                              }}
+                            />
+                          )}
+                          label={p.label}
+                        />
+                      ))}
+                    </FormGroup>
+                  </Grid>
+                </>
+              )}
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="Phone" {...bindPhone(register, 'phone', errors)} />
               </Grid>
@@ -192,6 +354,51 @@ const StaffListPage = () => {
             <Button type="submit" variant="contained" disabled={submitting}>{submitting ? <CircularProgress size={20} /> : 'Add Staff'}</Button>
           </DialogActions>
         </Box>
+      </Dialog>
+
+      <Dialog open={Boolean(faceTarget)} onClose={() => setFaceTarget(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>Enroll Staff Face (eSSL)</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Enroll {faceTarget?.first_name || faceTarget?.user?.first_name || 'staff'} into the eSSL comm reader gallery.
+          </Typography>
+          <TextField
+            fullWidth
+            label="Face Image / Still Path (optional)"
+            placeholder="e.g. staff_12_essl.jpg"
+            value={faceStillPath}
+            onChange={(e) => setFaceStillPath(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setFaceTarget(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleEnrollFace} disabled={enrollingFace}>
+            {enrollingFace ? <CircularProgress size={20} /> : 'Enroll & Sync'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(resetTarget)} onClose={() => setResetTarget(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>Reset Staff Password</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Set a new login password for {resetTarget?.first_name || resetTarget?.user?.first_name || 'staff'}.
+          </Typography>
+          <TextField
+            fullWidth
+            type="password"
+            label="New Password (min 6 chars)"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setResetTarget(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleResetPassword} disabled={resetting || newPassword.length < 6}>
+            {resetting ? <CircularProgress size={20} /> : 'Reset Password'}
+          </Button>
+        </DialogActions>
       </Dialog>
 
       <ConfirmDialog open={Boolean(deleteTarget)} title="Remove Staff" message="Remove this staff member?" confirmLabel="Remove" severity="error" loading={deleting} onConfirm={handleDelete} onCancel={() => setDeleteTarget(null)} />

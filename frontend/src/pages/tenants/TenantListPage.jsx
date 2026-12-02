@@ -290,6 +290,7 @@ const TenantListPage = () => {
             <MenuItem value="">All access</MenuItem>
             <MenuItem value="active">Access active</MenuItem>
             <MenuItem value="restricted">Access restricted</MenuItem>
+            <MenuItem value="not_created">Access not created (No Face)</MenuItem>
           </TextField>
         </Box>
 
@@ -381,9 +382,8 @@ const TenantListPage = () => {
                             color="success"
                             onClick={async () => {
                               try {
-                                await api.post(`/tenants/${row.id}/rejoin`, {}, {
-                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source },
-                                });
+                                const scope = { hostelId: row.hostel_id || row.hostel?.id, source: row._source || 'branch' };
+                                await api.post(`/tenants/${row.id}/rejoin`, { ...scope, hostel_id: scope.hostelId }, { params: scope });
                                 enqueueSnackbar('Tenant moved in and marked active', { variant: 'success' });
                                 fetchTenants();
                               } catch (err) {
@@ -402,7 +402,7 @@ const TenantListPage = () => {
                               if (!window.confirm(`Delete ${tenantName(row)} from archive?`)) return;
                               try {
                                 await api.delete(`/tenants/${row.id}`, {
-                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source },
+                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source || 'branch' },
                                 });
                                 enqueueSnackbar('Archived tenant deleted', { variant: 'success' });
                                 fetchTenants();

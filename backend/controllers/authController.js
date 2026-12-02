@@ -2,9 +2,24 @@ const authService = require('../services/authService');
 const { success, error } = require('../utils/response');
 const { setAccessCookie, clearAccessCookie } = require('../services/uploadAccess');
 
+const attachStaffScope = async (userObj) => {
+  if (!userObj || !['staff', 'supervisor'].includes(userObj.role)) return userObj;
+  const { Staff } = require('../models');
+  const staff = await Staff.findOne({
+    where: { user_id: userObj.id },
+    attributes: ['allowed_pages', 'hostel_id'],
+  });
+  if (staff) {
+    userObj.allowed_pages = Array.isArray(staff.allowed_pages) ? staff.allowed_pages : [];
+    userObj.hostel_id = staff.hostel_id;
+  }
+  return userObj;
+};
+
 exports.login = async (req, res, next) => {
   try {
     const result = await authService.login({ ...req.body, req });
+    if (result?.user) await attachStaffScope(result.user);
     setAccessCookie(res, result.accessToken);
     return success(res, result, 'Login successful');
   } catch (err) {
@@ -64,7 +79,9 @@ exports.changePassword = async (req, res, next) => {
 exports.getProfile = async (req, res, next) => {
   try {
     const profile = await authService.getUserProfile(req.user);
-    return success(res, profile);
+    const plain = profile?.toJSON ? profile.toJSON() : profile;
+    await attachStaffScope(plain);
+    return success(res, plain);
   } catch (err) {
     next(err);
   }

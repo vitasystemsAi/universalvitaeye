@@ -51,4 +51,21 @@ const checkPermission = (permission) => {
   };
 };
 
-module.exports = { authorize, checkPermission, PERMISSIONS };
+const requirePageAccess = (pageKey) => {
+  return async (req, res, next) => {
+    if (!req.user) return error(res, 'Unauthorized', 401);
+    if (['super_admin', 'owner'].includes(req.user.role)) return next();
+    if (['staff', 'supervisor'].includes(req.user.role)) {
+      const { Staff } = require('../models');
+      const staff = await Staff.findOne({ where: { user_id: req.user.id }, attributes: ['allowed_pages'] });
+      if (staff && Array.isArray(staff.allowed_pages) && staff.allowed_pages.length > 0) {
+        if (!staff.allowed_pages.includes(pageKey)) {
+          return error(res, `Forbidden: no access to ${pageKey}`, 403);
+        }
+      }
+    }
+    return next();
+  };
+};
+
+module.exports = { authorize, checkPermission, requirePageAccess, PERMISSIONS };

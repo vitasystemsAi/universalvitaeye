@@ -208,8 +208,35 @@ const DashboardLayout = () => {
   };
 
   const navSections = useMemo(() => {
+    const PATH_TO_PAGE_KEY = {
+      '/tenants': 'tenants',
+      '/rent': 'rent',
+      '/revenue': 'revenue',
+      '/expenses': 'expenses',
+      '/vacate-notices': 'vacate_intimations',
+      '/visitors': 'guests',
+      '/complaints': 'requests',
+      '/maintenance': 'maintenance',
+      '/notices': 'notices',
+      '/staff': 'staff',
+      '/attendance': 'attendance',
+      '/inventory': 'inventory',
+      '/gate': 'gate',
+      '/reports': 'reports',
+      '/settings': 'settings',
+    };
+    const hasCustomStaffPages = ['staff', 'supervisor'].includes(user?.role)
+      && Array.isArray(user?.allowed_pages)
+      && user.allowed_pages.length > 0;
+
     const navItems = NAV_ITEMS.filter((item) => {
-      if (!item.roles.includes(user?.role)) return false;
+      if (hasCustomStaffPages) {
+        if (item.path === '/dashboard') return true;
+        const pageKey = PATH_TO_PAGE_KEY[item.path];
+        if (!pageKey || !user.allowed_pages.includes(pageKey)) return false;
+      } else if (!item.roles.includes(user?.role)) {
+        return false;
+      }
       if (isSuperAdmin || !item.entitlement) return true;
       if (!entitlementsReady) return false;
       return Boolean(entitlementFlags[item.entitlement]);
@@ -220,7 +247,7 @@ const DashboardLayout = () => {
         items: navItems.filter((item) => sectionForPath(item.path) === section.id),
       }))
       .filter((section) => section.items.length > 0);
-  }, [user?.role, isSuperAdmin, entitlementsReady, entitlementFlags]);
+  }, [user?.role, user?.allowed_pages, isSuperAdmin, entitlementsReady, entitlementFlags]);
 
   const expandedDrawerWidth = useMemo(
     () => drawerWidthForLabels(navSections.flatMap((section) => [
