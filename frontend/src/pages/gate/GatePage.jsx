@@ -254,40 +254,6 @@ const GatePage = () => {
           ))}
         </TableBody>
       </Table>
-
-      <Typography variant="h6" sx={{ mt: 4, mb: 1 }}>Face Scan Log</Typography>
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell>Time</TableCell>
-            <TableCell>Name</TableCell>
-            <TableCell>Room / Designation</TableCell>
-            <TableCell>Gate</TableCell>
-            <TableCell>Status</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {faceLogs.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={5} align="center">No face scans recorded yet</TableCell>
-            </TableRow>
-          ) : faceLogs.map((log) => (
-            <TableRow key={log.id} sx={log.restricted ? { bgcolor: 'error.lighter' } : undefined}>
-              <TableCell>{new Date(log.created_at).toLocaleString()}</TableCell>
-              <TableCell>{log.name}</TableCell>
-              <TableCell sx={{ textTransform: 'capitalize' }}>{log.room_or_designation}</TableCell>
-              <TableCell>{log.gate}</TableCell>
-              <TableCell>
-                <Chip
-                  size="small"
-                  label={log.restricted ? 'Face Restricted' : 'Granted'}
-                  color={log.restricted ? 'error' : 'success'}
-                />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
         </Box>
       )}
 
