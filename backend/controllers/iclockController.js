@@ -45,6 +45,7 @@ exports.handshake = async (req, res) => {
     'Realtime=1',
     'Encrypt=None',
     'ReVerifyTime=0',
+    'VerifyInterval=0',
     '',
   ].join('\n'));
 };
