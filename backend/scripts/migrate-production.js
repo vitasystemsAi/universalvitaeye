@@ -98,6 +98,7 @@ const STEPS = [
   { file: 'migrate-waitlist.js', fn: 'ensureWaitlistTable', scope: 'all' },
   { file: 'migrate-occupancy-snapshots.js', fn: 'ensureOccupancySnapshotTable', scope: 'all' },
   { file: 'migrate-face-enrollments.js', fn: 'ensureFaceEnrollmentSchema', scope: 'all' },
+  { file: 'migrate-staff-login-pages.js', fn: 'ensureStaffLoginPagesSchema', scope: 'all' },
   { file: 'migrate-vita-eye-match.js', fn: 'ensureVitaEyeMatchSchema', scope: 'all' },
   { file: 'migrate-legacy-media.js', scope: 'main', cli: true, args: ['--apply'], transforms: true },
 ];
