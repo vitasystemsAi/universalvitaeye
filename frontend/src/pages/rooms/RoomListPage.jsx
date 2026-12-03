@@ -617,6 +617,7 @@ const RoomListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
+        onRowClick={(row) => navigate(roomPath(row))}
         primaryAction={(row) => (
           <Button size="small" variant="contained" onClick={() => navigate(roomPath(row))}>
             Open

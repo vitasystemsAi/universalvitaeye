@@ -364,6 +364,9 @@ const TenantListPage = () => {
                   <TableCell>
                     <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700, mr: 0.5 }} />
                     <Chip size="small" label={open ? 'Access Active' : 'Access Restricted'} sx={{ bgcolor: open ? '#E8F8EF' : '#FDECEC', color: open ? '#15803D' : '#DC2626', fontWeight: 700 }} />
+                    {open && row.grace_days_left !== null && row.grace_days_left !== undefined && (
+                      <Chip size="small" label={`Grace: ${row.grace_days_left}d left`} sx={{ ml: 0.5, bgcolor: '#FEF3C7', color: '#B45309', fontWeight: 700 }} />
+                    )}
                     {!open && row.gate_pass_id && !row.exemption_used && (
                       <Button
                         size="small"

@@ -316,3 +316,46 @@ exports.extend = async (req, res, next) => {
     return next(err);
   }
 };
+
+exports.setAccess = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Gate pass not found', 404);
+    const access = String(req.body?.access || '').trim().toLowerCase();
+    if (!['open', 'hold'].includes(access)) {
+      return error(res, 'access must be open or hold', 422);
+    }
+    const reason = access === 'hold'
+      ? (String(req.body?.reason || '').trim() || 'Manually restricted by management')
+      : null;
+    await pass.update({
+      access,
+      hold_reason: reason,
+      sync_state: 'pending',
+    });
+    const { opsFor, standingFor } = require('../services/gateSync');
+    const { Hostel, GateCommand } = require('../models');
+    const { userCommand } = require('../services/gateRules');
+    const hostel = await Hostel.findByPk(pass.hostel_id);
+    let displayName = 'Resident';
+    if (hostel) {
+      const ops = await opsFor(hostel);
+      const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
+      if (decision?.name) displayName = decision.name;
+    }
+    const body = userCommand(pass.pin, displayName, access);
+    if (body) {
+      await GateCommand.create({
+        hostel_id: pass.hostel_id,
+        device_id: pass.device_id,
+        pass_id: pass.id,
+        kind: access,
+        body,
+        state: 'pending',
+      });
+    }
+    return success(res, { pass: await pass.reload() }, access === 'open' ? 'Access allowed' : 'Access restricted');
+  } catch (err) {
+    return next(err);
+  }
+};

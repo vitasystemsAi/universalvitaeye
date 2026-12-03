@@ -167,6 +167,15 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
     row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+    row.grace_days_left = null;
+    if (row.gate_access === 'active' && row.next_rent_due_date) {
+      const today = dayjs().startOf('day');
+      const due = dayjs(row.next_rent_due_date).startOf('day');
+      if (due.isValid() && !today.isBefore(due)) {
+        const diff = today.diff(due, 'day');
+        if (diff <= 3) row.grace_days_left = 3 - diff;
+      }
+    }
     return row;
   });
 };

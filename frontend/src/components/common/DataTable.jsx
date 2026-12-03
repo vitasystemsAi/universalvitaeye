@@ -18,6 +18,7 @@ const DataTable = ({
   totalCount = 0,
   onPageChange,
   onRowsPerPageChange,
+  onRowClick,
   onView,
   onEdit,
   onDelete,
@@ -114,7 +115,9 @@ const DataTable = ({
                 <TableRow
                   key={row.id || index}
                   hover
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
                   sx={{
+                    cursor: onRowClick ? 'pointer' : undefined,
                     '& td': {
                       borderBottom: `1px solid ${alpha(brand.navy, 0.06)}`,
                       py: 0.6,
