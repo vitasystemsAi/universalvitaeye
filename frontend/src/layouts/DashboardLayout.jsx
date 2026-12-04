@@ -380,16 +380,19 @@ const DashboardLayout = () => {
   );
 
   return (
-    <Box data-surface="canvas" sx={{ display: 'flex', minHeight: '100dvh', position: 'relative', bgcolor: '#F4F6FA' }}>
-      <AppBar
-        position="fixed"
+    <Box data-surface="canvas" sx={{ display: 'flex', minHeight: '100dvh', position: 'relative', bgcolor: 'transparent' }}>
+      {isMobile && (
+        <AppBar
+          position="fixed"
         color="inherit"
         sx={{
           width: { md: sidebarOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
           ml: { md: sidebarOpen ? `${drawerWidth}px` : 0 },
           transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.shorter }),
-          bgcolor: '#fff',
-          borderBottom: '1px solid #E6E8EF',
+          bgcolor: 'rgba(255, 255, 255, 0.72)',
+          backdropFilter: 'saturate(180%) blur(20px)',
+          WebkitBackdropFilter: 'saturate(180%) blur(20px)',
+          borderBottom: '1px solid rgba(0, 0, 0, 0.06)',
           color: brand.ink,
           boxShadow: 'none',
           pt: 'env(safe-area-inset-top)',
@@ -413,9 +416,11 @@ const DashboardLayout = () => {
               )}
             </Box>
           )}
-          <Box sx={{ width: '100%', maxWidth: demoOn ? 320 : 480, display: { xs: 'none', md: 'block' } }}>
-            <SearchBar placeholder="Search tenants, rooms, hostels..." globalSearch />
-          </Box>
+          {['super_admin', 'owner', 'supervisor'].includes(user?.role) && !['/tenants', '/rooms', '/staff', '/rent'].includes(here) && (
+            <Box sx={{ width: '100%', maxWidth: demoOn ? 320 : 480, display: { xs: 'none', md: 'block' } }}>
+              <SearchBar placeholder="Search tenants, rooms, hostels..." globalSearch />
+            </Box>
+          )}
           <Box sx={{ flex: 1 }} />
           {demoOn && (
             <Button
@@ -518,6 +523,7 @@ const DashboardLayout = () => {
           </Menu>
         </Toolbar>
       </AppBar>
+      )}
 
       <Drawer
         variant={isMobile ? 'temporary' : 'persistent'}
@@ -533,8 +539,10 @@ const DashboardLayout = () => {
             boxSizing: 'border-box',
             transition: theme.transitions.create('width', { duration: theme.transitions.duration.shorter }),
             overflowX: 'hidden',
-            bgcolor: '#F7F8FC',
-            borderRight: '1px solid #E6E8EF',
+            bgcolor: 'rgba(245, 245, 247, 0.78)',
+            backdropFilter: 'saturate(180%) blur(20px)',
+            WebkitBackdropFilter: 'saturate(180%) blur(20px)',
+            borderRight: '1px solid rgba(0, 0, 0, 0.06)',
             color: brand.ink,
             backgroundImage: 'none',
             display: 'flex',
@@ -565,12 +573,12 @@ const DashboardLayout = () => {
           minWidth: 0,
           maxWidth: '100%',
           p: { xs: 1.5, sm: 2 },
-          mt: '52px',
+          mt: isMobile ? '52px' : 0,
           width: { md: sidebarOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
           transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.shorter }),
           bgcolor: '#F4F6FA',
           color: brand.ink,
-          minHeight: 'calc(100dvh - 52px)',
+          minHeight: isMobile ? 'calc(100dvh - 52px)' : '100dvh',
         }}
         className="page-container"
       >

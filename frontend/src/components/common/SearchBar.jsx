@@ -49,6 +49,13 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
     else timerRef.current = setTimeout(() => handleSearch(value), SEARCH_DELAY_MS);
   };
 
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && globalSearch && results.length > 0) {
+      e.preventDefault();
+      handleResultClick(results[0]);
+    }
+  };
+
   const handleResultClick = (result) => {
     const routes = {
       tenant: `/tenants/${result.id}/edit`,

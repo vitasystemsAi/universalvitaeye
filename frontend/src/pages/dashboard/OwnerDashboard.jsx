@@ -249,7 +249,7 @@ const OwnerDashboard = () => {
             md: 'repeat(3, minmax(0, 1fr))',
             lg: 'repeat(7, minmax(0, 1fr))',
           },
-          gap: 1.5,
+          gap: 1.25,
         }}
       >
         <KpiCard
@@ -318,7 +318,7 @@ const OwnerDashboard = () => {
         sx={{
           display: 'grid',
           gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.55fr) minmax(280px, 1fr)' },
-          gap: 1.5,
+          gap: 1.25,
           alignItems: 'stretch',
         }}
       >
@@ -440,7 +440,7 @@ const OwnerDashboard = () => {
         sx={{
           display: 'grid',
           gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.55fr) minmax(280px, 1fr)' },
-          gap: 1.5,
+          gap: 1.25,
           alignItems: 'stretch',
         }}
       >

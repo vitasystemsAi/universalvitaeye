@@ -26,7 +26,6 @@ async function runAutoVacate() {
   const expiredDailyTenants = await Tenant.findAll({
     where: {
       status: 'active',
-      stay_type: 'daily',
       move_out_date: { [Op.lte]: today },
     },
   });

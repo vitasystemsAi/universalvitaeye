@@ -1,14 +1,21 @@
 const { error } = require('../utils/response');
 
 const authorize = (...roles) => {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     if (!req.user) {
       return error(res, 'Unauthorized', 401);
     }
-    if (!roles.includes(req.user.role)) {
-      return error(res, 'Forbidden: insufficient permissions', 403);
+    if (roles.includes(req.user.role)) {
+      return next();
     }
-    next();
+    if (req.user.role === 'staff' && roles.includes('supervisor')) {
+      const { Staff } = require('../models');
+      const staff = await Staff.findOne({ where: { user_id: req.user.id }, attributes: ['allowed_pages'] });
+      if (staff && Array.isArray(staff.allowed_pages) && staff.allowed_pages.length > 0) {
+        return next();
+      }
+    }
+    return error(res, 'Forbidden: insufficient permissions', 403);
   };
 };
 

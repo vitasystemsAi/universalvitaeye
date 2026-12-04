@@ -95,7 +95,7 @@ const KpiCard = ({
         <Typography
           noWrap
           sx={{
-            fontSize: { xs: '1.35rem', md: '1.5rem' },
+            fontSize: { xs: '1.15rem', md: 'clamp(1.05rem, 1.3vw, 1.35rem)' },
             fontWeight: 700,
             lineHeight: 1.15,
             letterSpacing: '-0.03em',
@@ -109,7 +109,7 @@ const KpiCard = ({
           <Box
             sx={{
               mt: 0.5,
-              fontSize: '0.75rem',
+              fontSize: '0.7rem',
               color: 'text.secondary',
               lineHeight: 1.35,
               fontWeight: 500,
