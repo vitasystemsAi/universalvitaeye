@@ -348,11 +348,15 @@ const DashboardLayout = () => {
                       justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
                       px: sidebarCollapsed ? 0.5 : 1.25,
                       color: '#3C4458',
-                      '&:hover': { bgcolor: '#EEF0F6' },
+                      '&:hover': {
+                        bgcolor: '#EEF0F6',
+                        color: brand.greenText,
+                        '& .MuiListItemIcon-root': { color: brand.greenText },
+                      },
                       '&.Mui-selected': {
-                        bgcolor: '#EEF0FF',
-                        color: '#2F2B8F',
-                        '&:hover': { bgcolor: '#E4E7FF', color: '#2F2B8F' },
+                        bgcolor: '#E8F7EE',
+                        color: brand.greenText,
+                        '&:hover': { bgcolor: '#DCF2E4', color: brand.greenText },
                       },
                     }}
                   >
@@ -360,7 +364,7 @@ const DashboardLayout = () => {
                       sx={{
                         minWidth: sidebarCollapsed ? 0 : 28,
                         justifyContent: 'center',
-                        color: isActive ? '#5B56D6' : '#6B7288',
+                        color: isActive ? brand.greenText : '#6B7288',
                       }}
                     >
                       <Icon sx={{ fontSize: 18 }} />
