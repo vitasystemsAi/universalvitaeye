@@ -280,7 +280,7 @@ const DashboardLayout = () => {
         sx={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+          justifyContent: sidebarCollapsed ? 'center' : 'space-between',
           px: sidebarCollapsed ? 0.75 : 1.25,
           py: 1.25,
           minHeight: 56,
@@ -290,6 +290,13 @@ const DashboardLayout = () => {
         }}
       >
         <BrandLockup size={BRAND_SIZE} showName={!sidebarCollapsed} nameColor={brand.ink} name={displayName} />
+        {!sidebarCollapsed && (
+          <NotificationBell
+            iconColor={brand.ink}
+            anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+            transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          />
+        )}
       </Box>
       {demoOn && !sidebarCollapsed && (
         <Box sx={{ px: 1.5, pb: 1.25 }}>

@@ -71,7 +71,11 @@ const groupLabel = (value) => {
   return 'Earlier';
 };
 
-const NotificationBell = ({ iconColor = 'inherit' }) => {
+const NotificationBell = ({
+  iconColor = 'inherit',
+  anchorOrigin = { vertical: 'bottom', horizontal: 'right' },
+  transformOrigin = { vertical: 'top', horizontal: 'right' },
+}) => {
   const { user } = useAuth();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -167,8 +171,8 @@ const NotificationBell = ({ iconColor = 'inherit' }) => {
         open={Boolean(anchor)}
         anchorEl={anchor}
         onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        anchorOrigin={anchorOrigin}
+        transformOrigin={transformOrigin}
         slotProps={{
           paper: {
             sx: {

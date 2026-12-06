@@ -4,6 +4,7 @@ import {
   CircularProgress, Tabs, Tab, List, ListItem, ListItemText, IconButton, Tooltip,
 } from '@mui/material';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import LogoutIcon from '@mui/icons-material/Logout';
 import { useForm } from 'react-hook-form';
 import { useDispatch } from 'react-redux';
 import { useSnackbar } from 'notistack';
@@ -20,7 +21,7 @@ import { brand } from '../../styles/theme';
 import ImageSourceBar from '../../components/media/ImageSourceBar';
 
 const ProfilePage = () => {
-  const { user, refreshProfile } = useAuth();
+  const { user, refreshProfile, logout } = useAuth();
   const dispatch = useDispatch();
   const { enqueueSnackbar } = useSnackbar();
   const fileInputRef = useRef(null);
@@ -226,6 +227,16 @@ const ProfilePage = () => {
                   Last login: {dayjs(user.last_login).format('DD/MM/YYYY, HH:mm')}
                 </Typography>
               )}
+              <Button
+                variant="outlined"
+                color="error"
+                size="small"
+                startIcon={<LogoutIcon />}
+                onClick={logout}
+                sx={{ mt: 2 }}
+              >
+                Logout
+              </Button>
             </CardContent>
           </Card>
         </Grid>
