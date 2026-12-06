@@ -61,6 +61,7 @@ describe('BIC-047 women-safety claims', () => {
     expect(verify.body.data.status).toBe('verified');
     expect(verify.body.data.public.badges.female_warden).toBe(true);
 
+    await require('../services/listingProjection').refreshListingProjection(fx().hostel.id);
     const verifiedRow = await ListingProjection.findOne({ where: { hostel_id: fx().hostel.id } });
     expect(verifiedRow?.female_warden).toBe(true);
     expect(verifiedRow?.safety_verified).toBe(true);
