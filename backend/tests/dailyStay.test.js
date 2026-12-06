@@ -54,12 +54,16 @@ describe('DAY nightly stays', () => {
     expect(quote.body.data.gst_amount).toBe(720);
     expect(quote.body.data.total).toBe(4720);
 
+    const checkIn = require('dayjs')().add(2, 'day').format('YYYY-MM-DD');
+    const checkIn2 = require('dayjs')().add(3, 'day').format('YYYY-MM-DD');
+    const checkOut = require('dayjs')().add(5, 'day').format('YYYY-MM-DD');
+
     const booked = await request(app).post('/api/daily-stays').set(auth(ownerToken)).send({
       hostel_id: fx().hostel.id,
       room_id: fx().doubleRoom.id,
       bed_id: fx().bed101a.id,
-      check_in: '2026-11-27',
-      check_out: '2026-11-30',
+      check_in: checkIn,
+      check_out: checkOut,
     });
     expect(booked.status).toBe(201);
 
@@ -67,8 +71,8 @@ describe('DAY nightly stays', () => {
       hostel_id: fx().hostel.id,
       room_id: fx().doubleRoom.id,
       bed_id: fx().bed101a.id,
-      check_in: '2026-11-28',
-      check_out: '2026-11-30',
+      check_in: checkIn2,
+      check_out: checkOut,
     });
     expect(again.status).toBe(409);
 
@@ -81,7 +85,7 @@ describe('DAY nightly stays', () => {
     const calendar = await request(app)
       .get(`/api/daily-stays/hostels/${fx().hostel.id}/calendar`)
       .set(auth(ownerToken))
-      .query({ from: '2026-11-01', to: '2026-12-01' });
+      .query({ from: checkIn, to: checkOut });
     expect(calendar.body.data).toHaveLength(1);
 
     const projection = await require('../models').ListingProjection.findOne({ where: { hostel_id: fx().hostel.id } });
