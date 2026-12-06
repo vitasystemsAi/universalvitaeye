@@ -30,8 +30,8 @@ describe('Protected Routes', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('does not expose tenant leave requests', async () => {
+  it('protects tenant leave requests behind authentication', async () => {
     const res = await request(app).get('/api/leave');
-    expect(res.statusCode).toBe(404);
+    expect(res.statusCode).toBe(401);
   });
 });

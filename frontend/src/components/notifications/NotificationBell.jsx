@@ -71,7 +71,11 @@ const groupLabel = (value) => {
   return 'Earlier';
 };
 
-const NotificationBell = ({ iconColor = 'inherit' }) => {
+const NotificationBell = ({
+  iconColor = 'inherit',
+  anchorOrigin = { vertical: 'bottom', horizontal: 'right' },
+  transformOrigin = { vertical: 'top', horizontal: 'right' },
+}) => {
   const { user } = useAuth();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -167,8 +171,8 @@ const NotificationBell = ({ iconColor = 'inherit' }) => {
         open={Boolean(anchor)}
         anchorEl={anchor}
         onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        anchorOrigin={anchorOrigin}
+        transformOrigin={transformOrigin}
         slotProps={{
           paper: {
             sx: {
@@ -188,7 +192,13 @@ const NotificationBell = ({ iconColor = 'inherit' }) => {
           <Typography sx={{ fontFamily: '"Syne", "DM Sans", sans-serif', fontWeight: 800, color: brand.navy }}>
             Updates
           </Typography>
-          <Button size="small" onClick={markAll} disabled={!unreadCount} sx={{ color: brand.greenText, fontWeight: 700 }}>
+          <Button
+            size="small"
+            variant="text"
+            onClick={markAll}
+            disabled={!unreadCount}
+            sx={{ color: brand.greenText, fontWeight: 700, whiteSpace: 'nowrap', '&.Mui-disabled': { color: alpha(brand.navy, 0.35) } }}
+          >
             Mark all as read
           </Button>
         </Box>

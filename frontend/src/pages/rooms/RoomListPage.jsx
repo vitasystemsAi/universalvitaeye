@@ -33,6 +33,7 @@ const ROOM_TYPES = [
 const AVAILABILITY = [
   { value: '', label: 'All rooms' },
   { value: 'available', label: 'Has available bed' },
+  { value: 'fully_available', label: 'Fully available' },
   { value: 'full', label: 'Fully booked' },
 ];
 
@@ -512,6 +513,7 @@ const RoomListPage = () => {
             const availRooms = rows.filter((r) => {
               const vacantBeds = (r.beds || []).filter((b) => b.status === 'vacant');
               if (vacantBeds.length === 0) return false;
+              if (availability === 'fully_available' && vacantBeds.length !== (r.beds || []).length) return false;
               if (acFilter === 'ac' && !r.is_ac) return false;
               if (acFilter === 'non_ac' && r.is_ac) return false;
               return true;
@@ -615,6 +617,7 @@ const RoomListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
+        onRowClick={(row) => navigate(roomPath(row))}
         primaryAction={(row) => (
           <Button size="small" variant="contained" onClick={() => navigate(roomPath(row))}>
             Open

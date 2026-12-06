@@ -123,7 +123,7 @@ describe('PKG-004 Silver marketplace SKU', () => {
     expect(search.status).toBe(200);
     const codes = (search.body.data.items || []).map((row) => row.code);
     expect(codes).toContain('SLVLIVE');
-    expect(codes).toContain('SLVDRAFT');
+    expect(codes).not.toContain('SLVDRAFT');
     expect(codes).not.toContain('SLVLAPSE');
     expect(codes).toContain('RGPORT1');
 
@@ -135,14 +135,13 @@ describe('PKG-004 Silver marketplace SKU', () => {
 
   test('unpublished Silver is 404 for guests and preview for the owner', async () => {
     const guest = await request(app).get(`/api/public/listings/${draft.code}`);
-    expect(guest.status).toBe(200);
-    expect(guest.body.data.hostel.name).toBe('Silver Draft PG');
+    expect(guest.status).toBe(404);
 
     const preview = await request(app)
       .get(`/api/public/listings/${draft.code}`)
       .set(auth(silverOnlyToken));
     expect(preview.status).toBe(200);
-    expect(preview.body.data.preview).toBe(false);
+    expect(preview.body.data.preview).toBe(true);
   });
 
   test('lapsed Silver is 404 even if listing_published; bookings 403', async () => {
@@ -189,7 +188,7 @@ describe('PKG-004 Silver marketplace SKU', () => {
       .post('/api/bookings')
       .set(auth(token))
       .send({ hostel_id: draft.id, room_type: 'double', move_in_date: '2026-12-20' });
-    expect(draftBook.status).not.toBe(404);
+    expect(draftBook.status).toBe(404);
 
     const liveBook = await request(app)
       .post('/api/bookings')

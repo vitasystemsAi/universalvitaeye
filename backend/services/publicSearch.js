@@ -75,6 +75,7 @@ const toCard = (row) => {
     has_ac: Boolean(json.has_ac),
     has_attached_bath: Boolean(json.has_attached_bath),
     vita_verified: Boolean(json.vita_verified),
+    female_warden: Boolean(json.female_warden),
     latitude: json.latitude != null ? Number(json.latitude) : null,
     longitude: json.longitude != null ? Number(json.longitude) : null,
   };

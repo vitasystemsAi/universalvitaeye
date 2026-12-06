@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, MenuItem, Table, TableBody, TableCell, TableHead, TableRow,
+  Alert, Box, Button, Chip, MenuItem, Snackbar, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
   TextField, Typography,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
@@ -24,6 +24,41 @@ const GatePage = () => {
   const [name, setName] = useState('Main gate');
   const [serial, setSerial] = useState('');
   const [busy, setBusy] = useState(false);
+  const [gateTab, setGateTab] = useState(0);
+  const [faceLogs, setFaceLogs] = useState([]);
+  const [scanBanner, setScanBanner] = useState({ open: false, severity: 'success', message: '' });
+  const lastScanIdRef = useRef(null);
+
+  const loadFaceLogs = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      const { data } = await api.get('/gate/face-logs', { params: { hostelId: id } });
+      const logs = extractData(data)?.logs || [];
+      setFaceLogs(logs);
+      if (logs.length > 0) {
+        const latest = logs[0];
+        if (lastScanIdRef.current !== null && latest.id > lastScanIdRef.current) {
+          setScanBanner({
+            open: true,
+            severity: latest.restricted ? 'error' : 'success',
+            message: latest.restricted
+              ? `FACE RESTRICTED: ${latest.name} (${latest.room_or_designation})`
+              : `Face Scanned: ${latest.name} — ${latest.room_or_designation}`,
+          });
+        }
+        lastScanIdRef.current = latest.id;
+      }
+    } catch {
+      // ignore polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hostelId) return undefined;
+    loadFaceLogs(hostelId);
+    const timer = setInterval(() => loadFaceLogs(hostelId), 5000);
+    return () => clearInterval(timer);
+  }, [hostelId, loadFaceLogs]);
 
   const load = useCallback(async (id) => {
     if (!id) return;
@@ -77,6 +112,33 @@ const GatePage = () => {
     }
   };
 
+  const issueAll = async (deviceId) => {
+    const missing = people.filter((p) => !passFor(deviceId, p));
+    if (!missing.length) {
+      enqueueSnackbar('All people already have Face IDs issued', { variant: 'info' });
+      return;
+    }
+    setBusy(true);
+    let ok = 0;
+    try {
+      for (const person of missing) {
+        try {
+          await api.post(`/gate/devices/${deviceId}/issue`, {
+            person_type: person.person_type,
+            person_id: person.person_id,
+          });
+          ok += 1;
+        } catch {
+          // continue issuing remaining
+        }
+      }
+      enqueueSnackbar(`Issued Face IDs to ${ok} of ${missing.length} person(s)`, { variant: ok > 0 ? 'success' : 'error' });
+      await load(hostelId);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (passId) => {
     setBusy(true);
     try {
@@ -104,6 +166,14 @@ const GatePage = () => {
         title="Gate"
         subtitle="Each person gets one face ID on the eSSL reader for this PG. The gate stays open through the rent due date and 3 more days. After that, an unpaid fee puts the face on hold."
       />
+
+      <Tabs value={gateTab} onChange={(_, v) => setGateTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab label="Face Scan Enroll" />
+        <Tab label="Face Scanned Log" />
+      </Tabs>
+
+      {gateTab === 0 && (
+        <Box>
       <TextField
         select
         label="PG"
@@ -133,10 +203,17 @@ const GatePage = () => {
 
       {devices.map((device) => (
         <Box key={device.id} sx={{ mb: 3 }}>
-          <Typography variant="h6">
-            {device.name} · {device.serial}
-            {device.last_seen_at ? ` · last seen ${new Date(device.last_seen_at).toLocaleString()}` : ' · reader has not called in yet'}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Typography variant="h6">
+              {device.name} · {device.serial}
+              {device.last_seen_at ? ` · last seen ${new Date(device.last_seen_at).toLocaleString()}` : ' · reader has not called in yet'}
+            </Typography>
+            {canEdit && people.some((p) => !passFor(device.id, p)) && (
+              <Button size="small" variant="contained" disabled={busy} onClick={() => issueAll(device.id)}>
+                Issue to All
+              </Button>
+            )}
+          </Box>
           {device.push_url && (
             <Typography variant="body2" sx={{ mb: 1, wordBreak: 'break-all' }}>
               Cloud server URL: {device.push_url}
@@ -185,7 +262,49 @@ const GatePage = () => {
         </Box>
       ))}
 
-      <Typography variant="h6" sx={{ mt: 2 }}>Recent scans</Typography>
+        </Box>
+      )}
+
+      {gateTab === 1 && (
+        <Box>
+          {(() => {
+            const alerts = scans.filter((s) => ['held', 'blocked', 'unknown'].includes(s.result)).slice(0, 5);
+            if (!alerts.length) return null;
+            return (
+              <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
+                <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 0.5 }}>
+                  Live Gate Alerts ({alerts.length} recent restricted/unknown scans)
+                </Typography>
+                {alerts.map((a) => (
+                  <Box key={a.id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.25 }}>
+                    <Typography variant="caption">
+                      <b>Face #{a.pin}</b> · {a.result} · {new Date(a.scanned_at).toLocaleTimeString()}
+                    </Typography>
+                    {a.result === 'held' && a.pass_id && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="success"
+                        sx={{ textTransform: 'none', py: 0, fontSize: 11 }}
+                        onClick={async () => {
+                          try {
+                            await api.post(`/gate/passes/${a.pass_id}/access`, { access: 'open' });
+                            toast.success(`Allowed Face #${a.pin}`);
+                            load();
+                          } catch {
+                            toast.error('Could not allow access');
+                          }
+                        }}
+                      >
+                        Allow
+                      </Button>
+                    )}
+                  </Box>
+                ))}
+              </Alert>
+            );
+          })()}
+          <Typography variant="h6" sx={{ mt: 1 }}>Recent scans</Typography>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -206,6 +325,24 @@ const GatePage = () => {
           ))}
         </TableBody>
       </Table>
+        </Box>
+      )}
+
+      <Snackbar
+        open={scanBanner.open}
+        autoHideDuration={6000}
+        onClose={() => setScanBanner((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert
+          severity={scanBanner.severity}
+          variant="filled"
+          onClose={() => setScanBanner((prev) => ({ ...prev, open: false }))}
+          sx={{ width: '100%', fontWeight: 600 }}
+        >
+          {scanBanner.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };

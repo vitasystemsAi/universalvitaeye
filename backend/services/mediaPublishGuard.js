@@ -237,6 +237,7 @@ const loadChecklist = async (hostel) => {
  * MED-004 / public GET must refuse unpublished hostels even if someone guesses the id.
  */
 const isListingPubliclyVisible = (hostel) => {
+  if (!hostel?.listing_published) return false;
   if (String(hostel?.status) !== 'active') return false;
   const { planIsLive } = require('./ownerPlan');
   return planIsLive(hostel);

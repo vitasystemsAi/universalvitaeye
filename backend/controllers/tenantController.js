@@ -9,6 +9,7 @@ const { getPagination, getSort } = require('../utils/pagination');
 const { passwordFields, hashPassword } = require('../helpers/password');
 const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
 const { nextCycleAfter } = require('../services/rentCycle');
+const { getModelsForHostel } = require('../helpers/hostelContext');
 
 const USER_FIELDS = new Set(['email', 'password', 'first_name', 'last_name', 'phone']);
 const SKIP_FIELDS = new Set([
@@ -151,6 +152,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     });
     for (const [hid, hIds] of byHostel.entries()) {
       const ctx = await getModelsForHostel(hid);
+      if (!ctx.models?.GatePass) continue;
       const passes = await ctx.models.GatePass.findAll({
         where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
         attributes: ['person_id', 'hostel_id', 'access'],
@@ -165,6 +167,15 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
     row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+    row.grace_days_left = null;
+    if (row.gate_access === 'active' && row.next_rent_due_date) {
+      const today = dayjs().startOf('day');
+      const due = dayjs(row.next_rent_due_date).startOf('day');
+      if (due.isValid() && !today.isBefore(due)) {
+        const diff = today.diff(due, 'day');
+        if (diff <= 3) row.grace_days_left = 3 - diff;
+      }
+    }
     return row;
   });
 };
@@ -835,11 +846,15 @@ exports.create = async (req, res, next) => {
     }
     syncIdNumberColumns(tenantData, identities);
 
+    const maxBio = await db.Tenant.max('bio_id', { where: { hostel_id }, transaction: hostelTx });
+    const nextBioId = (Number(maxBio) || 0) + 1;
+
     const tenant = await db.Tenant.create({
       user_id: user.id,
       hostel_id,
       room_id,
       bed_id,
+      bio_id: tenantData.bio_id || nextBioId,
       move_in_date: tenantData.move_in_date || dayjs().format('YYYY-MM-DD'),
       status: 'active',
       ...tenantData,
@@ -1187,6 +1202,9 @@ exports.checkIn = async (req, res, next) => {
     const incoming = (req.body.id_type && req.body.id_number)
       ? [{ document_type: req.body.id_type, id_number: req.body.id_number }, ...identities]
       : identities;
+    if (!incoming.length && !tenant.id_number) {
+      return error(res, 'ID proof (id_type and id_number) is required for check-in', 422);
+    }
     const idError = normalizeAndValidateIdentities(incoming);
     if (idError) return error(res, idError, 422);
     const idPatch = {};
@@ -1370,6 +1388,7 @@ exports.deactivate = async (req, res, next) => {
       await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
     }
 
+    await tenant.update({ bio_id: null });
     require('../services/vitaEyePrivacy').revokeStayForPerson({
       hostelId: tenant.hostel_id,
       personType: 'resident',
@@ -1396,8 +1415,12 @@ exports.rejoin = async (req, res, next) => {
     if (!tenant) return error(res, 'Tenant not found', 404);
     if (tenant.status === 'active') return error(res, 'Tenant is already active', 400);
 
+    const maxBio = await db.Tenant.max('bio_id', { where: { hostel_id: tenant.hostel_id } });
+    const nextBioId = (Number(maxBio) || 0) + 1;
+
     await tenant.update({
       status: 'active',
+      bio_id: tenant.bio_id || nextBioId,
       move_out_date: null,
       move_in_date: req.body?.move_in_date || dayjs().format('YYYY-MM-DD'),
     });

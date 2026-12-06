@@ -3,11 +3,12 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions,
+  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, MenuItem, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Typography,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
+import useAuth from '../../hooks/useAuth';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { changeOwnerPlan } from '../../utils/payRent';
@@ -24,6 +25,7 @@ const money = (value) => (value == null ? 'TBD' : formatCurrency(value));
 const periodLabel = (period) => (period === 'year' ? 'Yearly' : period === 'month' ? 'Monthly' : 'Period not set');
 
 const PlanBillingPanel = () => {
+  const { user } = useAuth();
   const { enqueueSnackbar } = useSnackbar();
   const [hostels, setHostels] = useState([]);
   const [hostelId, setHostelId] = useState('');
@@ -234,41 +236,47 @@ const PlanBillingPanel = () => {
         ))}
       </Grid>
 
-      <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', mb: 2 }}>
-        <TextField
-          select
-          size="small"
-          label="Package"
-          value={plan}
-          onChange={(event) => setPlan(event.target.value)}
-          sx={{ minWidth: 160, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          {(payload?.catalog || []).map((row) => (
-            <MenuItem key={row.code} value={row.code}>{row.name}</MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          select
-          size="small"
-          label="Period"
-          value={period}
-          onChange={(event) => setPeriod(event.target.value)}
-          sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          <MenuItem value="month">Monthly</MenuItem>
-          <MenuItem value="year">Yearly</MenuItem>
-        </TextField>
-        <Button
-          variant="contained"
-          color={losesListing ? 'warning' : 'primary'}
-          onClick={onSubmit}
-          disabled={!actionEnabled}
-        >
-          {actionLabel()}
-        </Button>
-      </Box>
+      {user?.role === 'super_admin' ? (
+        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', mb: 2 }}>
+          <TextField
+            select
+            size="small"
+            label="Package"
+            value={plan}
+            onChange={(event) => setPlan(event.target.value)}
+            sx={{ minWidth: 160, ...atmosphereFilterSx }}
+            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          >
+            {(payload?.catalog || []).map((row) => (
+              <MenuItem key={row.code} value={row.code}>{row.name}</MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            select
+            size="small"
+            label="Period"
+            value={period}
+            onChange={(event) => setPeriod(event.target.value)}
+            sx={{ minWidth: 140, ...atmosphereFilterSx }}
+            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          >
+            <MenuItem value="month">Monthly</MenuItem>
+            <MenuItem value="year">Yearly</MenuItem>
+          </TextField>
+          <Button
+            variant="contained"
+            color={losesListing ? 'warning' : 'primary'}
+            onClick={onSubmit}
+            disabled={!actionEnabled}
+          >
+            {actionLabel()}
+          </Button>
+        </Box>
+      ) : (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Plan changes are managed by Super Admin. Please contact support to upgrade or modify your plan.
+        </Alert>
+      )}
       {!checkoutOpen && !isDowngrade && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Checkout stays off until Super Admin / finance fills this package’s INR amount.

@@ -52,7 +52,7 @@ describe('BIC-047 women-safety claims', () => {
     const beforeRows = before.body.data?.items || before.body.data || [];
     const beforeHit = beforeRows.find((row) => Number(row.hostel_id || row.id) === Number(fx().hostel.id)
       || row.code === fx().hostel.code);
-    expect(beforeHit).toBeFalsy();
+    expect(beforeHit?.safety_verified).toBeFalsy();
 
     const verify = await request(app)
       .post(`/api/super-admin/hostels/${fx().hostel.id}/safety-claims/verify`)
@@ -61,6 +61,7 @@ describe('BIC-047 women-safety claims', () => {
     expect(verify.body.data.status).toBe('verified');
     expect(verify.body.data.public.badges.female_warden).toBe(true);
 
+    await require('../services/listingProjection').refreshListingProjection(fx().hostel.id);
     const verifiedRow = await ListingProjection.findOne({ where: { hostel_id: fx().hostel.id } });
     expect(verifiedRow?.female_warden).toBe(true);
     expect(verifiedRow?.safety_verified).toBe(true);

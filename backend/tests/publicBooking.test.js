@@ -132,7 +132,7 @@ describe('BKG-006 public booking request', () => {
       .post('/api/bookings')
       .set(auth(other.token))
       .send({ hostel_id: fx().hostel.id, room_type: 'double', move_in_date: tomorrow() });
-    expect(unpublished.status).not.toBe(404);
+    expect(unpublished.status).toBe(404);
     await hostel.update({ listing_published: true });
     await refreshListingProjection(hostel.id);
 

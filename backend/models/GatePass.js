@@ -9,6 +9,8 @@ module.exports = (sequelize, DataTypes) => {
     access: { type: DataTypes.ENUM('open', 'hold', 'removed'), allowNull: false, defaultValue: 'open' },
     sync_state: { type: DataTypes.ENUM('pending', 'acked'), allowNull: false, defaultValue: 'pending' },
     hold_reason: { type: DataTypes.STRING(255), allowNull: true },
+    exemption_until: { type: DataTypes.DATEONLY, allowNull: true },
+    exemption_used: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   }, {
     tableName: 'gate_passes',
     paranoid: false,

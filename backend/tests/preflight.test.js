@@ -20,6 +20,7 @@ describe('production env guard', () => {
     process.env.RAZORPAY_KEY_ID = previous.RAZORPAY_KEY_ID;
     process.env.RAZORPAY_KEY_SECRET = previous.RAZORPAY_KEY_SECRET;
     process.env.RAZORPAY_WEBHOOK_SECRET = previous.RAZORPAY_WEBHOOK_SECRET;
+    process.env.TENANT_KYC_KEY = previous.TENANT_KYC_KEY;
   });
 
   it('treats example JWT values as weak', () => {
@@ -50,6 +51,7 @@ describe('production env guard', () => {
     process.env.RAZORPAY_KEY_ID = 'rzp_live_testkey';
     process.env.RAZORPAY_KEY_SECRET = 'rzp_live_testsecret';
     process.env.RAZORPAY_WEBHOOK_SECRET = 'whsec_test_secret_value';
+    process.env.TENANT_KYC_KEY = '0'.repeat(64);
     expect(() => assertProductionEnv()).not.toThrow();
   });
 

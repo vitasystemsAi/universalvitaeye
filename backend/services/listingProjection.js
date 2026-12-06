@@ -131,7 +131,7 @@ const refreshListingProjection = async (hostelOrId) => {
 
   const { planOf, planIsLive } = require('./ownerPlan');
   const { normalizeModel, normalizeAdvancePercent } = require('./bookingModel');
-  const isPublic = String(hostel.status) === 'active' && planIsLive(hostel);
+  const isPublic = Boolean(hostel.listing_published) && String(hostel.status) === 'active' && planIsLive(hostel);
   const marketOk = isPublic;
   const bookingModel = normalizeModel(hostel.booking_model);
   const amenities = asList(hostel.amenities);
@@ -179,6 +179,8 @@ const refreshListingProjection = async (hostelOrId) => {
     has_food: essentials.has_food,
     has_ac: essentials.has_ac,
     has_attached_bath: essentials.has_attached_bath,
+    female_warden: hostel.safety_claims_status === 'verified' && Boolean(hostel.claim_female_warden),
+    safety_verified: hostel.safety_claims_status === 'verified',
     vita_verified: Boolean(hostel.verified_at),
     refreshed_at: new Date(),
   };

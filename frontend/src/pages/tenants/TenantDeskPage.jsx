@@ -178,7 +178,7 @@ const TenantDeskPage = () => {
             </Avatar>
             <Box>
               <Typography sx={{ fontSize: 22, fontWeight: 800 }}>
-                {name} <Box component="span" sx={{ color: '#94A3B8', fontSize: 16 }}>#{tenant.id}</Box>
+                {name} <Box component="span" sx={{ color: '#94A3B8', fontSize: 16 }}>#{tenant.id}</Box>{tenant.bio_id ? <Chip size="small" label={`Bio ID #${tenant.bio_id}`} sx={{ ml: 1, fontWeight: 700, bgcolor: '#CCFBF1', color: '#0F766E' }} /> : null}
                 {tenant.rent_due_day ? <Box component="span" sx={{ ml: 1, fontSize: 13, fontWeight: 700, color: '#B45309' }}>Rent due day {tenant.rent_due_day}</Box> : null}
               </Typography>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.75, alignItems: 'center' }}>
@@ -405,11 +405,66 @@ const TenantDeskPage = () => {
           </Box>
         )}
 
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, gap: 1, flexWrap: 'wrap' }}>
-          <Typography sx={{ fontWeight: 800 }}>Biometric & hardware access status</Typography>
-          <Button variant="contained" onClick={enableAccess} sx={{ textTransform: 'none', bgcolor: accessOpen ? '#15803D' : '#4F46E5' }}>
-            {accessOpen ? 'Access active' : 'Enable access'}
-          </Button>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, gap: 1, flexWrap: 'wrap', pt: 2, borderTop: '1px solid #E2E8F0' }}>
+          <Box>
+            <Typography sx={{ fontWeight: 800, fontSize: 14 }}>Biometric & hardware access status</Typography>
+            <Typography sx={{ fontSize: 12, color: accessOpen ? '#15803D' : '#DC2626', fontWeight: 600 }}>
+              {accessOpen ? 'Access Active — reader allows face entry' : 'Access Restricted — reader blocks face entry'}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              size="small"
+              variant={accessOpen ? 'contained' : 'outlined'}
+              color="success"
+              onClick={async () => {
+                const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+                if (!passId) return enableAccess();
+                try {
+                  await api.post(`/gate/passes/${passId}/access`, { access: 'open' });
+                  toast.success('Face access allowed on reader');
+                  load();
+                } catch (err) {
+                  toast.error(err?.response?.data?.message || 'Could not allow access');
+                }
+              }}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 700,
+                transition: 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease',
+                '&:active': { transform: 'scale(0.97)' },
+              }}
+            >
+              Allow Access
+            </Button>
+            <Button
+              size="small"
+              variant={!accessOpen ? 'contained' : 'outlined'}
+              color="error"
+              onClick={async () => {
+                const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+                if (!passId) {
+                  toast.error('No gate pass found for this tenant');
+                  return;
+                }
+                try {
+                  await api.post(`/gate/passes/${passId}/access`, { access: 'hold' });
+                  toast.success('Face access restricted on reader');
+                  load();
+                } catch (err) {
+                  toast.error(err?.response?.data?.message || 'Could not restrict access');
+                }
+              }}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 700,
+                transition: 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease',
+                '&:active': { transform: 'scale(0.97)' },
+              }}
+            >
+              Restrict Access
+            </Button>
+          </Box>
         </Box>
         {!accessOpen && log?.reason && (
           <Typography sx={{ mt: 1, color: '#B45309', fontSize: 13 }}>{log.reason}</Typography>
@@ -423,6 +478,51 @@ const TenantDeskPage = () => {
         onClose={() => setInactivate(false)}
         onDone={() => navigate(withDemo('/tenants'))}
       />
+
+      <Box
+        sx={{
+          display: { xs: 'flex', md: 'none' },
+          position: 'sticky',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          bgcolor: 'rgba(255,255,255,0.95)',
+          backdropFilter: 'blur(8px)',
+          borderTop: '1px solid #E2E8F0',
+          p: 1.25,
+          gap: 1,
+          zIndex: 20,
+          mt: 2,
+        }}
+      >
+        <Button
+          fullWidth
+          variant="contained"
+          onClick={() => setCollectOpen(true)}
+          sx={{ textTransform: 'none', fontWeight: 700, bgcolor: '#4F46E5', '&:active': { transform: 'scale(0.97)' } }}
+        >
+          Collect Rent
+        </Button>
+        <Button
+          fullWidth
+          variant="outlined"
+          color={accessOpen ? 'error' : 'success'}
+          onClick={async () => {
+            const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+            if (!passId) return enableAccess();
+            try {
+              await api.post(`/gate/passes/${passId}/access`, { access: accessOpen ? 'hold' : 'open' });
+              toast.success(accessOpen ? 'Access restricted' : 'Access allowed');
+              load();
+            } catch (err) {
+              toast.error(err?.response?.data?.message || 'Action failed');
+            }
+          }}
+          sx={{ textTransform: 'none', fontWeight: 700, '&:active': { transform: 'scale(0.97)' } }}
+        >
+          {accessOpen ? 'Restrict' : 'Allow'}
+        </Button>
+      </Box>
     </Box>
   );
 };

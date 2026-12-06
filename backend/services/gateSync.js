@@ -83,8 +83,16 @@ const queueCommand = async (pass, kind, body) => {
 };
 
 const syncPass = async (pass, decision) => {
-  const access = decision.access;
-  const reason = access === 'hold' ? decision.reason : null;
+  let access = decision.access;
+  let reason = access === 'hold' ? decision.reason : null;
+  if (access === 'hold' && pass.exemption_until) {
+    const today = dayjs().startOf('day');
+    const until = dayjs(pass.exemption_until).startOf('day');
+    if (until.isValid() && !today.isAfter(until)) {
+      access = 'open';
+      reason = null;
+    }
+  }
   if (pass.access !== access || pass.hold_reason !== reason) {
     await pass.update({ access, hold_reason: reason, sync_state: 'pending' });
   }
@@ -157,19 +165,27 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
   }
   let pass = await GatePass.findOne({ where: { device_id: device.id, person_type: personType, person_id: personId } });
   if (!pass) {
-    const pins = await GatePass.findAll({ where: { device_id: device.id }, attributes: ['pin'] });
-    const next = pins.reduce((max, row) => Math.max(max, Number(row.pin) || 0), 1000) + 1;
-    if (next > 999999999) {
-      const err = new Error('This reader has no free face IDs');
-      err.statusCode = 422;
-      throw err;
+    let pinValue = null;
+    if (personType === 'resident') {
+      const tenantRow = await ops.Tenant.findByPk(personId, { attributes: ['bio_id'] });
+      if (tenantRow?.bio_id) pinValue = String(tenantRow.bio_id);
+    }
+    if (!pinValue) {
+      const pins = await GatePass.findAll({ where: { device_id: device.id }, attributes: ['pin'] });
+      const next = pins.reduce((max, row) => Math.max(max, Number(row.pin) || 0), 1000) + 1;
+      if (next > 999999999) {
+        const err = new Error('This reader has no free face IDs');
+        err.statusCode = 422;
+        throw err;
+      }
+      pinValue = String(next);
     }
     pass = await GatePass.create({
       hostel_id: hostelId,
       device_id: device.id,
       person_type: personType,
       person_id: personId,
-      pin: String(next),
+      pin: pinValue,
       access: decision.access,
       sync_state: 'pending',
       hold_reason: decision.access === 'hold' ? decision.reason : null,

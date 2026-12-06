@@ -269,6 +269,7 @@ const RoomViewPage = () => {
                     return (
                       <Box
                         key={person.id}
+                        onClick={() => navigate(`/tenants/${person.id}${room?.hostel_id ? `?hostelId=${room.hostel_id}` : ''}`)}
                         sx={{
                           display: 'grid',
                           gridTemplateColumns: { xs: '1fr', sm: 'minmax(180px, 1.3fr) 1fr 1fr auto' },
@@ -277,6 +278,10 @@ const RoomViewPage = () => {
                           p: 1.25,
                           borderRadius: 1.5,
                           border: `1px solid ${alpha(brand.navy, 0.1)}`,
+                          cursor: 'pointer',
+                          transition: 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, background-color 150ms ease',
+                          '&:hover': { borderColor: brand.navy, bgcolor: alpha(brand.navy, 0.02) },
+                          '&:active': { transform: 'scale(0.99)' },
                         }}
                       >
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>

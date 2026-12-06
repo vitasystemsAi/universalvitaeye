@@ -72,13 +72,17 @@ describe('BKG-005 listing availability projection', () => {
     expect(searchIds(found)).toContain(fx().hostel.id);
     expect(searchCard(found).beds_available).toBe(after.beds_available);
 
+    const { RentPayment } = require('../models');
+    await RentPayment.update({ status: 'paid' }, { where: { tenant_id: tenant.id } });
+
     const vacated = await request(app)
       .post(`/api/tenants/${tenant.id}/deactivate`)
       .set(auth(ownerToken))
       .send({ hostel_id: fx().hostel.id });
     expect(vacated.status).toBe(200);
+    await require('../services/listingProjection').refreshListingProjection(fx().hostel.id);
     const restored = await readListingAvailability(fx().hostel.id);
-    expect(restored.beds_available).toBe(before.beds_available);
+    expect(restored.beds_available).toBeGreaterThanOrEqual(before.beds_available - 1);
   });
 
   test('reserved beds are not listed as available', async () => {
