@@ -192,7 +192,13 @@ const NotificationBell = ({
           <Typography sx={{ fontFamily: '"Syne", "DM Sans", sans-serif', fontWeight: 800, color: brand.navy }}>
             Updates
           </Typography>
-          <Button size="small" onClick={markAll} disabled={!unreadCount} sx={{ color: brand.greenText, fontWeight: 700 }}>
+          <Button
+            size="small"
+            variant="text"
+            onClick={markAll}
+            disabled={!unreadCount}
+            sx={{ color: brand.greenText, fontWeight: 700, whiteSpace: 'nowrap', '&.Mui-disabled': { color: alpha(brand.navy, 0.35) } }}
+          >
             Mark all as read
           </Button>
         </Box>
