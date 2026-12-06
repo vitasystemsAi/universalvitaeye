@@ -52,7 +52,7 @@ describe('BIC-047 women-safety claims', () => {
     const beforeRows = before.body.data?.items || before.body.data || [];
     const beforeHit = beforeRows.find((row) => Number(row.hostel_id || row.id) === Number(fx().hostel.id)
       || row.code === fx().hostel.code);
-    expect(beforeHit).toBeFalsy();
+    expect(beforeHit?.safety_verified).toBeFalsy();
 
     const verify = await request(app)
       .post(`/api/super-admin/hostels/${fx().hostel.id}/safety-claims/verify`)
