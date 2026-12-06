@@ -1202,6 +1202,9 @@ exports.checkIn = async (req, res, next) => {
     const incoming = (req.body.id_type && req.body.id_number)
       ? [{ document_type: req.body.id_type, id_number: req.body.id_number }, ...identities]
       : identities;
+    if (!incoming.length && !tenant.id_number) {
+      return error(res, 'ID proof (id_type and id_number) is required for check-in', 422);
+    }
     const idError = normalizeAndValidateIdentities(incoming);
     if (idError) return error(res, idError, 422);
     const idPatch = {};
