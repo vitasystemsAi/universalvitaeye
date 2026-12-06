@@ -131,7 +131,7 @@ const refreshListingProjection = async (hostelOrId) => {
 
   const { planOf, planIsLive } = require('./ownerPlan');
   const { normalizeModel, normalizeAdvancePercent } = require('./bookingModel');
-  const isPublic = String(hostel.status) === 'active' && planIsLive(hostel);
+  const isPublic = Boolean(hostel.listing_published) && String(hostel.status) === 'active' && planIsLive(hostel);
   const marketOk = isPublic;
   const bookingModel = normalizeModel(hostel.booking_model);
   const amenities = asList(hostel.amenities);
