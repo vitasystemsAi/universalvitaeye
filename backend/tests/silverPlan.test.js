@@ -123,7 +123,7 @@ describe('PKG-004 Silver marketplace SKU', () => {
     expect(search.status).toBe(200);
     const codes = (search.body.data.items || []).map((row) => row.code);
     expect(codes).toContain('SLVLIVE');
-    expect(codes).toContain('SLVDRAFT');
+    expect(codes).not.toContain('SLVDRAFT');
     expect(codes).not.toContain('SLVLAPSE');
     expect(codes).toContain('RGPORT1');
 

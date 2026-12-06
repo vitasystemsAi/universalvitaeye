@@ -141,7 +141,7 @@ describe('PKG-009 Super Admin assign plan', () => {
     const { ListingProjection } = require('../models');
     const proj = await ListingProjection.findOne({ where: { hostel_id: hostel.id } });
     expect(proj).toBeTruthy();
-    expect(Boolean(proj.marketplace_ok)).toBe(true);
-    expect(Boolean(proj.is_public)).toBe(true);
+    expect(Boolean(proj.marketplace_ok)).toBe(false);
+    expect(Boolean(proj.is_public)).toBe(false);
   });
 });

@@ -71,6 +71,7 @@ describe('TC-M public listing media', () => {
   });
 
   test('TC-M-35 active hostel is listed and leaks no KYC paths', async () => {
+    await fx().hostel.update({ listing_published: true });
     const res = await request(app).get(publicMedia(fx().hostel.id));
     expect(res.status).toBe(200);
     const body = JSON.stringify(res.body);
@@ -254,7 +255,7 @@ describe('TC-M public listing media', () => {
         .get(publicListing(fx().hostel.id))
         .set(auth(ownerToken));
       expect(ownerPreview.status).toBe(200);
-      expect(ownerPreview.body.data.preview).toBe(false);
+      expect(ownerPreview.body.data.preview).toBe(true);
       expect(ownerPreview.headers['cache-control']).toMatch(/public/i);
       expect(ownerPreview.body.data.hostel.name).toBe(fx().hostel.name);
       expect(ownerPreview.body.data.hostel).not.toHaveProperty('owner_id');
