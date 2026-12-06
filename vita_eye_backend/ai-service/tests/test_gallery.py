@@ -1,8 +1,25 @@
 import numpy as np
 
 from app.services.gallery import GalleryStore, build_gallery
+from app.models.schemas import Policy
+from app.pipelines.classifier import classify
 
 MV = "test-model"
+
+
+def test_1500_member_gallery_distinguishes_clear_and_ambiguous_probes():
+    rng = np.random.default_rng(42)
+    vectors = rng.normal(size=(1500, 128)).astype(np.float32)
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    gallery = build_gallery("v1", [
+        {"personId": str(i), "modelVersion": MV, "embedding": v} for i, v in enumerate(vectors)
+    ], MV)
+    policy = Policy()
+    person, best, second = gallery.match(vectors[-1] + 0.1 * vectors[1])
+    assert person == "1499" and classify(True, best, second, policy, gallery.person_count) == "KNOWN"
+    _, best, second = gallery.match(vectors[-1] + vectors[1])
+    assert classify(True, best, second, policy, gallery.person_count) == "UNCERTAIN"
+    assert classify(True, 0.75, 0.52, Policy(match_margin=0.25), gallery.person_count) == "UNCERTAIN"
 
 
 def unit(seed: int) -> list[float]:

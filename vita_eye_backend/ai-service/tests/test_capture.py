@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 
-from app.pipelines.capture import open_working_capture, rtsp_candidates
+from app.pipelines.capture import open_working_capture, rtsp_candidates, stream_candidates
 
 JPEG = cv2.imencode(".jpg", np.full((48, 64, 3), 40, dtype=np.uint8))[1].tobytes()
 

@@ -9,10 +9,9 @@ escaping unrecorded:
 * a registered match that leaves the frame before reaching the frame quota is finalised from
   whatever usable observations it collected (the event carries ``frames_observed``).
 
-Each track emits at most one event. A clear face is confirmed as soon as the frame quota
-agrees, including an unrecognized face, so someone walking through a door is not held on
-"Verifying". A person who leaves before that quota is still recorded from the frames that
-were seen. Unknown faces are de-duplicated against a short-term memory of recently
+Each track emits at most one event. An unknown alert needs two independent agreeing
+passes so a brief false detection cannot create an alert on departure.
+Unknown faces are de-duplicated against a short-term memory of recently
 reported unknown embeddings on the same camera.
 """
 from __future__ import annotations
@@ -74,6 +73,8 @@ class Track:
     evidence_frame: Optional[np.ndarray] = None
     evidence_bbox: Optional[tuple[int, int, int, int]] = None
     shown_person_id: Optional[str] = None
+    unknown_first_pass_end: Optional[float] = None
+    unknown_first_pass_count: int = 0
 
     def appearance(self) -> Optional[np.ndarray]:
         """Unit mean of the recent embeddings on this track, used to keep a name on the right face."""
@@ -295,21 +296,32 @@ class CameraTracker:
             known = [o for o in usable if o.label == "KNOWN" and o.person_id == last.person_id]
             return self._decide(track, known, policy, now, final=True, observed=len(usable))
 
+        if track.unknown_first_pass_end is not None:
+            usable = [o for o in usable if o.t > track.unknown_first_pass_end]
         if len(usable) < policy.temporal_min_frames:
             return None
-        # Decide on this pass. Waiting for a second pass held doorway crossings on "Verifying".
+        label, _, agreement = _majority(usable)
+        if label == "UNKNOWN" and agreement >= policy.temporal_agreement:
+            if track.unknown_first_pass_end is None:
+                track.unknown_first_pass_end = usable[-1].t
+                track.unknown_first_pass_count = len(usable)
+                return None
+            return self._decide(track, usable, policy, now, final=True,
+                                observed=track.unknown_first_pass_count + len(usable))
         return self._decide(track, usable, policy, now, final=True)
 
     def finalize(self, track: Track, policy: Policy) -> Optional[Decision]:
         """Record a face that left the frame before the frame quota was filled.
 
         Someone walking through an entry is often visible for a single sample. That sample
-        is still a detection. Low-quality frames never count.
+        may still confirm a registered person, but cannot bypass unknown verification.
         """
         if track.emitted:
             return None
         usable = _usable(track, track.last_seen, policy)
-        if not usable:
+        if track.unknown_first_pass_end is not None:
+            usable = [o for o in usable if o.t > track.unknown_first_pass_end]
+        if not usable or _majority(usable)[0] == "UNKNOWN":
             return None
         return self._decide(track, usable, policy, track.last_seen, final=True)
 

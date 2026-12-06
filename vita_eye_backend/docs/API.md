@@ -61,9 +61,10 @@ cookies. **CSRF**: every non-GET request must send header `X-CSRF-Token` equal t
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/cameras` | `cameras:view` | site-scoped; `?site&location&status&type` |
-| POST | `/cameras` | `cameras:manage` | `{ cameraName, cameraType, location, site?, streamUrl?, username?, password?, schedule?, samplingFps? }` |
+| POST | `/cameras` | `cameras:manage` | `{ cameraName, cameraType, location, site?, streamUrl?, username?, password?, schedule?, samplingFps?, detectionZones? }` |
 | GET | `/cameras/:id` | `cameras:view` | credentials never returned (`hasCredentials: true`) |
-| PATCH | `/cameras/:id` | `cameras:manage` | |
+| PATCH | `/cameras/:id` | `cameras:manage` | `detectionZones`: up to 8 `{ name, points: [[x, y], …] }` polygons (3–32 points, 0..1 of the unmirrored picture); `null` = whole picture. A running network stream restarts with the new area |
+| POST | `/cameras/:id/snapshot` | `cameras:manage` | `{ image (base64 JPEG), width, height, source: 'live' \| 'camera' }` for drawing the detection area |
 | DELETE | `/cameras/:id` | `cameras:manage` | only if no events, otherwise deactivate |
 | POST | `/cameras/:id/test-connection` | `cameras:manage` | AI service opens stream and grabs one frame |
 | POST | `/cameras/:id/start-monitoring` | `cameras:monitor` | RTSP/MJPEG: starts AI stream worker; BROWSER: enables frame ingest |
@@ -175,10 +176,11 @@ not erased by this job.
 |---|---|---|
 | GET | `/health` | model load status + versions |
 | POST | `/v1/enroll/embed` | multipart `image` → `{ embedding[128], quality{…}, bbox }` or 422 with reasons |
-| POST | `/v1/frames/process` | multipart `frame` + `meta` JSON (`organizationId, cameraId, galleryVersion, policy`) → `{ faces[], events[] }` |
-| POST | `/v1/streams/start` | `{ cameraId, organizationId, url, samplingFps, policy, galleryVersion }` |
+| POST | `/v1/frames/process` | multipart `frame` + `meta` JSON (`organizationId, cameraId, galleryVersion, policy, zones?`) → `{ faces[], events[] }`. With `zones`, only that part of the frame is searched and faces whose centre is outside are dropped |
+| POST | `/v1/streams/start` | `{ cameraId, organizationId, url, samplingFps, policy, galleryVersion, zones? }` |
 | POST | `/v1/streams/stop` | `{ cameraId }` |
 | POST | `/v1/streams/test` | `{ url }` → `{ ok, width, height, error? }` |
+| POST | `/v1/streams/snapshot` | `{ url }` → `{ ok, jpegB64, width, height, error? }` |
 | GET | `/v1/streams` | running stream workers + health |
 | POST | `/v1/policy` | `{ organizationId, policy, galleryVersion }` push updated thresholds to running streams |
 

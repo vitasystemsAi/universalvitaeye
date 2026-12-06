@@ -6,6 +6,7 @@ A failing camera never blocks other workers; inference concurrency is bounded by
 """
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import threading
@@ -80,6 +81,29 @@ def test_stream(url: str) -> dict:
         cap.release()
 
 
+SNAPSHOT_MAX_EDGE = 1280
+
+
+def snapshot_stream(url: str) -> dict:
+    cap, _resolved, error = open_working_capture(url)
+    if cap is None:
+        return {"ok": False, "error": error or "Unable to connect to stream"}
+    try:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return {"ok": False, "error": "Stream opened but no frame could be read"}
+        height, width = frame.shape[:2]
+        scale = min(1.0, SNAPSHOT_MAX_EDGE / max(height, width))
+        if scale < 1:
+            frame = cv2.resize(frame, (round(width * scale), round(height * scale)), interpolation=cv2.INTER_AREA)
+        encoded, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        if not encoded:
+            return {"ok": False, "error": "Could not encode the camera picture"}
+        return {"ok": True, "jpegB64": base64.b64encode(buf.tobytes()).decode(), "width": int(width), "height": int(height)}
+    finally:
+        cap.release()
+
+
 @dataclass
 class StreamConfig:
     camera_id: str
@@ -88,6 +112,7 @@ class StreamConfig:
     sampling_fps: float
     gallery_version: str
     policy: Policy
+    zones: Optional[list] = None
 
 
 class StreamWorker(threading.Thread):
@@ -246,7 +271,8 @@ class StreamWorker(threading.Thread):
                 self.cfg.gallery_version = latest
         try:
             result = self.pipeline.process(
-                frame, self.cfg.organization_id, self.cfg.camera_id, self.cfg.gallery_version, self.cfg.policy, now
+                frame, self.cfg.organization_id, self.cfg.camera_id, self.cfg.gallery_version, self.cfg.policy, now,
+                zones=self.cfg.zones,
             )
         except Exception as exc:  # noqa: BLE001
             log.error("Camera %s: recognition failed: %s", self.cfg.camera_id, exc)

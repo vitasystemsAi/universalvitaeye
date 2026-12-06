@@ -15,6 +15,7 @@ r.get('/:id', requirePermission('cameras:view'), c.get);
 r.patch('/:id', requirePermission('cameras:manage'), c.update);
 r.delete('/:id', requirePermission('cameras:manage'), c.remove);
 r.post('/:id/test-connection', sensitiveLimiter, requirePermission('cameras:manage'), c.test);
+r.post('/:id/snapshot', sensitiveLimiter, requirePermission('cameras:manage'), c.snapshot);
 r.post('/:id/start-monitoring', requirePermission('cameras:monitor'), c.start);
 r.post('/:id/stop-monitoring', requirePermission('cameras:monitor'), c.stop);
 

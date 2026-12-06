@@ -44,6 +44,10 @@ export async function enrollCpPlus(req: Request, res: Response) {
   created(res, await addCpPlusCameras(authOf(req), parse(cpPlusSchema, req.body), clientIp(req)));
 }
 
+export async function snapshot(req: Request, res: Response) {
+  ok(res, await cameras.cameraSnapshot(authOf(req), parse(idParam, req.params).id));
+}
+
 export async function start(req: Request, res: Response) {
   ok(res, await cameras.startMonitoring(authOf(req), parse(idParam, req.params).id, clientIp(req)));
 }

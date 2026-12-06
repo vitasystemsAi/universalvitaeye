@@ -2,6 +2,7 @@ import { env } from '../config/env';
 import { AppError } from '../utils/errors';
 import { Semaphore } from '../utils/semaphore';
 import type { AppSettings } from '../config/defaultSettings';
+import type { DetectionZone } from '../models/Camera';
 
 export const inferenceSlots = new Semaphore(env.MAX_CONCURRENT_INFERENCE);
 
@@ -60,6 +61,13 @@ export type RecognitionPolicy = AppSettings['recognition'] & {
   unknownCooldownSec: number;
   captureEvidence: boolean;
 };
+
+/** Only the polygon points travel to the AI service; zone names stay in the backend. */
+export type ZonePolygon = Array<[number, number]>;
+
+export function zonesFrom(zones: DetectionZone[] | null | undefined): ZonePolygon[] | null {
+  return zones?.length ? zones.map((zone) => zone.points) : null;
+}
 
 export function policyFrom(settings: AppSettings): RecognitionPolicy {
   return { ...settings.recognition, unknownCooldownSec: settings.events.unknownCooldownSec, captureEvidence: settings.events.captureEvidence };
@@ -127,7 +135,7 @@ export async function embedFace(image: Buffer, mimeType: string, policy: Recogni
 
 export async function processFrame(
   frame: Buffer,
-  meta: { organizationId: string; cameraId: string; galleryVersion: string; policy: RecognitionPolicy },
+  meta: { organizationId: string; cameraId: string; galleryVersion: string; policy: RecognitionPolicy; zones: ZonePolygon[] | null },
 ): Promise<FrameResult> {
   const form = new FormData();
   form.append('frame', new Blob([new Uint8Array(frame)], { type: 'image/jpeg' }), 'frame.jpg');
@@ -142,12 +150,17 @@ export function startStream(body: {
   samplingFps: number;
   galleryVersion: string;
   policy: RecognitionPolicy;
+  zones: ZonePolygon[] | null;
 }) {
   return call<{ started: boolean }>('/v1/streams/start', json(body));
 }
 
 export function stopStream(cameraId: string) {
   return call<{ stopped: boolean }>('/v1/streams/stop', json({ cameraId }));
+}
+
+export function snapshotStream(url: string) {
+  return call<{ ok: boolean; jpegB64?: string; width?: number; height?: number; error?: string }>('/v1/streams/snapshot', { ...json({ url }), timeoutMs: 45000 });
 }
 
 export function testStream(url: string) {

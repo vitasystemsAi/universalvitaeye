@@ -18,6 +18,7 @@ Only similarity scores are produced; embeddings are kept in memory and never wri
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import itertools
 import json
 import random
@@ -33,6 +34,26 @@ from app.services.face_engine import FaceEngine, ModelsMissingError, decode_imag
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 MAX_IMPOSTOR_PAIRS = 500_000
+
+
+def evaluate_backgrounds(engine: FaceEngine, root: Path, min_score: float) -> dict:
+    """Image-level false detections, independent of gallery matching or track labels."""
+    frames = hits = unreadable = 0
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        try:
+            data = path.read_bytes()
+            if not data:
+                raise ValueError("Empty file")
+            image = decode_image(data)
+        except (OSError, ValueError):
+            unreadable += 1
+            continue
+        frames += 1
+        hits += bool(engine.detect(image, min_score))
+    return {"frames": frames, "framesWithFaceBox": hits, "unreadable": unreadable,
+            "falseDetectionRate": hits / frames if frames else None}
 
 
 def embed_dataset(engine: FaceEngine, root: Path, args) -> tuple[dict[str, list[np.ndarray]], dict[str, int]]:
@@ -71,11 +92,21 @@ def score_pairs(identities: dict[str, list[np.ndarray]], seed: int) -> tuple[np.
         for vecs in identities.values()
         for a, b in itertools.combinations(vecs, 2)
     ]
-    flat = [(name, v) for name, vecs in identities.items() for v in vecs]
-    impostor_pairs = [(i, j) for i, j in itertools.combinations(range(len(flat)), 2) if flat[i][0] != flat[j][0]]
-    if len(impostor_pairs) > MAX_IMPOSTOR_PAIRS:
-        impostor_pairs = random.Random(seed).sample(impostor_pairs, MAX_IMPOSTOR_PAIRS)
-    impostor = [float(np.dot(flat[i][1], flat[j][1])) for i, j in impostor_pairs]
+    # Rank pairs by first image, with partners drawn only from subsequent identities.
+    # Sampling ranks avoids allocating millions of Python tuples for a full organization.
+    flat = [v for vecs in identities.values() for v in vecs]
+    starts = []
+    end = 0
+    for vecs in identities.values():
+        end += len(vecs)
+        starts.extend([end] * len(vecs))
+    offsets = list(itertools.accumulate((len(flat) - start for start in starts), initial=0))
+    ranks = range(offsets[-1])
+    sampled = random.Random(seed).sample(ranks, MAX_IMPOSTOR_PAIRS) if len(ranks) > MAX_IMPOSTOR_PAIRS else ranks
+    impostor = []
+    for rank in sampled:
+        i = bisect_right(offsets, rank) - 1
+        impostor.append(float(np.dot(flat[i], flat[starts[i] + rank - offsets[i]])))
     return np.array(genuine, dtype=np.float64), np.array(impostor, dtype=np.float64)
 
 
@@ -106,6 +137,7 @@ def pct(a: np.ndarray, q: float) -> float | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", required=True, type=Path)
+    parser.add_argument("--backgrounds", type=Path, help="Separate folder of camera frames containing no faces")
     parser.add_argument("--models-dir", type=Path, default=SERVICE_DIR / "models")
     parser.add_argument("--min-face-size", type=int, default=64)
     parser.add_argument("--min-detection-score", type=float, default=0.85)
@@ -116,6 +148,8 @@ def main() -> int:
     parser.add_argument("--json", type=Path, default=None, help="Write the full report as JSON")
     args = parser.parse_args()
 
+    if args.backgrounds is not None and not args.backgrounds.is_dir():
+        parser.error("--backgrounds must be an existing directory")
     if not args.dataset.is_dir():
         print(f"Dataset folder not found: {args.dataset}", file=sys.stderr)
         return 2
@@ -159,6 +193,9 @@ def main() -> int:
         "warnings": warnings,
     }
 
+    if args.backgrounds is not None:
+        report["backgrounds"] = evaluate_backgrounds(engine, args.backgrounds, args.min_detection_score)
+        print(f"Object-only frames: {report['backgrounds']}")
     print(f"Model {report['modelVersion']}  |  identities {report['identities']}  |  images {stats}")
     print(f"Comparisons: genuine {genuine.size}, impostor {impostor.size}")
     print(f"Genuine  similarity p1/p5/median : {report['genuine']['p1']} / {report['genuine']['p5']} / {report['genuine']['median']}")

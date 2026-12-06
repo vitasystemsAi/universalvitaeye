@@ -14,7 +14,7 @@ def required_margin(policy: Policy, person_count: int) -> float:
     named once thousands of people are enrolled: +0 at 10 people, about +0.06 at 10,000.
     """
     extra = 0.02 * math.log10(max(int(person_count), 10) / 10.0)
-    return min(0.20, policy.match_margin + extra)
+    return max(policy.match_margin, min(0.20, policy.match_margin + extra))
 
 
 def classify(

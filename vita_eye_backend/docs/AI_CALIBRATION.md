@@ -11,13 +11,21 @@ simply someone without a matching registration, not an intruder.
 
 ## 1. How a face is scored
 
-1. **Detection** – YuNet finds faces and five landmarks (`minDetectionScore`, default 0.85).
+1. **Detection** – YuNet candidates must score at least 0.80 and have plausible eyes, nose
+   and    mouth positions before they can become face boxes. Live processing also enforces the
+   organization's `minDetectionScore` when it is higher. Each candidate then passes a second
+   stage: SFace must respond to it like a face (raw feature norm ≥ 5.5), and unless YuNet is
+   very sure (≥ 0.90) the face must be found again in a re-centred, zoomed crop. This removes
+   hands, the back of heads, plants and phone screens whose landmarks happen to look facial.
+   This is not a liveness check: a phone displaying an actual face can still produce a box.
 2. **Quality gate** – the aligned crop is scored for size (`minFaceSize`, default 64 px),
    sharpness, brightness, pose and detector confidence. Crops below `minQuality` (0.5) become
    `LOW_QUALITY` and are ignored; they never count as unknown.
 3. **Embedding** – SFace produces a 128-dimensional L2-normalised vector. Templates are stored
    AES-256-GCM encrypted and decrypted only inside the private network for the AI service.
-4. **Matching** – each enrolled person is scored by a quality-weighted centroid of their
+4. **Matching** – on a live camera the probe is not one frame: the current embedding is
+   averaged (quality-weighted) with up to four earlier embeddings of the same track inside
+   `temporalWindowSec` that agree with it (cosine ≥ 0.5). Each enrolled person is scored by a quality-weighted centroid of their
    templates (cosine similarity, -1…1). A template that sits far above that centroid is ignored,
    so one bad enrollment photo cannot steal a match. The best person and the best *other*
    person are kept. The required gap between them starts at `matchMargin` and widens slightly
@@ -60,7 +68,7 @@ The same `knownThreshold` is used at enrollment: images of one person must agree
 | `matchMargin` | 0.05 | More look-alike pairs routed to Uncertain instead of guessed |
 | `minFaceSize` | 64 px | Distant faces ignored; better accuracy on the rest |
 | `minQuality` | 0.5 | Fewer low-quality observations used |
-| `minDetectionScore` | 0.85 | Fewer non-face detections, more missed faces |
+| `minDetectionScore` | Effective live minimum: max(0.80, organization setting) | Fewer non-face detections, more missed faces |
 | `temporalMinFrames` | 3 | Slower but more reliable confirmation |
 | `temporalWindowSec` | 10 | Frames must arrive within this window to be combined |
 | `temporalAgreement` | 0.7 | Stricter consensus; more Uncertain results |
@@ -70,6 +78,24 @@ photographs are far cleaner than CCTV frames, so the defaults are deliberately s
 a starting point.
 
 ## 3. Calibration procedure
+
+For a 1,500-member organization, validate against its **whole enrolled gallery**, using
+recordings from separate sessions, not the enrollment photos. Report these separately by camera:
+
+- **Object false detections:** among sampled frames containing no human faces, how many
+  have any face box? Include flower pots, empty phones and hands, in daylight and low light.
+- **Face recall:** among manually marked human faces, how many have a matching box?
+  Include distant faces; a stricter confidence floor can miss these.
+- **Identification:** among visits by enrolled members, how many produce the correct name,
+  a wrong name, or no name? Separately count visits by non-members that receive a member's
+  name. Count visits, not repeated frames of one stationary subject.
+
+Record numerators and denominators. Pairwise calibration scores below are useful for tuning,
+but do not measure the risk of picking a wrong name from 1,500 candidates.
+
+From `ai-service`, run `python scripts/calibrate.py --dataset path/to/member-photos --backgrounds path/to/object-only-frames --min-detection-score 0.85 --json report.json`
+with your organization's actual threshold. Keep the two directories separate.
+`backgrounds.falseDetectionRate` is the fraction of readable face-free frames with at least one box.
 
 ### 3.1 Collect a validation set
 

@@ -204,6 +204,12 @@ export interface CameraSchedule {
   timezone: string;
 }
 
+/** Polygon in 0..1 coordinates of the unmirrored camera picture. */
+export interface DetectionZone {
+  name: string;
+  points: Array<[number, number]>;
+}
+
 export interface Camera {
   id: string;
   cameraName: string;
@@ -216,6 +222,7 @@ export interface Camera {
   isActive: boolean;
   monitoringEnabled: boolean;
   schedule: CameraSchedule | null;
+  detectionZones: DetectionZone[] | null;
   withinSchedule: boolean;
   samplingFps: number;
   lastError: string | null;

@@ -5,7 +5,7 @@ import base64
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Sequence
 
 import cv2
 import numpy as np
@@ -13,13 +13,38 @@ import numpy as np
 from app.models.schemas import Policy
 from app.pipelines.classifier import classify
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
-from app.services.face_engine import FaceEngine
+from app.pipelines.zones import Zone, crop_window, face_in_zones, shift_row
+from app.services.face_engine import DetectedFace, FaceEngine
 from app.services.gallery import GalleryStore
 
 
 SCENE_MAX_SIDE = 1920
 CLOSEUP_SIZE = 480
 CLOSEUP_CONTEXT = 1.9  # crop side as a multiple of the face box: whole head, hair and chin
+# Earlier embeddings of the same track averaged into the gallery probe. One CCTV frame is noisy;
+# the fused probe separates lookalikes in a large gallery far better.
+FUSE_FRAMES = 4
+# An earlier embedding this far from the current face is not the same person (swapped track).
+FUSE_AGREE = 0.5
+
+
+def track_probe(track: Track, embedding: np.ndarray, quality: float, now: float, policy: Policy) -> np.ndarray:
+    """Quality-weighted mean of this face and its recent agreeing embeddings on the track."""
+    vectors, weights = [embedding], [max(quality, 0.05)]
+    for obs in reversed(track.observations):
+        if len(vectors) > FUSE_FRAMES:
+            break
+        if obs.embedding is None or now - obs.t > policy.temporal_window_sec:
+            continue
+        if float(obs.embedding @ embedding) < FUSE_AGREE:
+            continue
+        vectors.append(obs.embedding)
+        weights.append(max(obs.quality, 0.05))
+    if len(vectors) == 1:
+        return embedding
+    fused = np.average(np.vstack(vectors), axis=0, weights=np.asarray(weights, dtype=np.float32))
+    norm = float(np.linalg.norm(fused))
+    return (fused / norm).astype(np.float32) if norm > 0 else embedding
 
 
 def _encode(img: np.ndarray, quality: int) -> bytes:
@@ -84,18 +109,19 @@ class RecognitionPipeline:
         gallery_version: str,
         policy: Policy,
         now: Optional[float] = None,
+        zones: Optional[Sequence[Zone]] = None,
     ) -> dict:
         now = time.time() if now is None else now
         gallery = self.galleries.get(organization_id, gallery_version)
         tracker, lock = self._camera(camera_id)
 
         with self.engine.slot():
-            faces = self.engine.detect(img)
+            faces = self._detect_in_zones(img, policy, zones)
             analysed = []
             for f in faces:
                 aligned, q = self.engine.analyse(img, f, policy.min_face_size, policy.min_detection_score)
                 ok = q.identifiable(policy.min_face_size, policy.min_detection_score)
-                emb = self.engine.embed_aligned(aligned) if ok else None
+                emb = self.engine.embed_aligned(aligned, f) if ok else None
                 analysed.append((f, q, ok, emb))
 
         face_results = []
@@ -113,7 +139,8 @@ class RecognitionPipeline:
             )
             matched = []
             for (f, q, ok, emb), track in zip(analysed, tracks):
-                person_id, best, second = gallery.match(emb) if emb is not None else (None, None, None)
+                probe = track_probe(track, emb, q.score, now, policy) if emb is not None else None
+                person_id, best, second = gallery.match(probe) if probe is not None else (None, None, None)
                 label = classify(ok, best, second, policy, gallery.person_count)
                 matched.append(
                     {
@@ -192,6 +219,17 @@ class RecognitionPipeline:
 
         h, w = img.shape[:2]
         return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}
+
+    def _detect_in_zones(self, img: np.ndarray, policy: Policy, zones: Optional[Sequence[Zone]]) -> list[DetectedFace]:
+        window = crop_window(img.shape, zones)
+        if window is None:
+            faces = self.engine.detect(img, policy.min_detection_score)
+        else:
+            x0, y0, x1, y1 = window
+            faces = self.engine.detect(np.ascontiguousarray(img[y0:y1, x0:x1]), policy.min_detection_score)
+            for face in faces:
+                shift_row(face.row, x0, y0)
+        return [face for face in faces if face_in_zones(zones, face.bbox, img.shape)]
 
     def _event(self, track: Track, decision: Decision, at: float, policy: Policy) -> dict:
         scene = face = None

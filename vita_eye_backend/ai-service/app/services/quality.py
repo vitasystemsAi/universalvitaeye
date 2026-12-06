@@ -40,9 +40,7 @@ class QualityReport:
             return False
         if self.face_size < max(32, int(min_face_size * 0.5)):
             return False
-        # Never demand more detector confidence than the organization asked for, and never
-        # let a strict enrollment-style cutoff throw away a clear but distant face.
-        if self.detection_score < min(0.62, min_detection_score):
+        if self.detection_score < min_detection_score:
             return False
         # |yaw| > 0.55 is a strong profile; similarity in that pose is too noisy to name.
         if abs(self.pose_yaw) > 0.55:

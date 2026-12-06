@@ -10,7 +10,7 @@ import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { isCameraBusyError, useMonitor, type MonitorStatus } from '@/lib/monitor';
 import { useSocket } from '@/lib/socket';
-import { isLocalCamera, type Camera, type FrameFace } from '@/lib/types';
+import { isLocalCamera, type Camera, type DetectionZone, type FrameFace } from '@/lib/types';
 import { listVideoInputs, splitVideoInputs } from '@/lib/usbCameras';
 
 const PILL: Partial<Record<MonitorStatus, { text: string; className: string }>> = {
@@ -19,13 +19,36 @@ const PILL: Partial<Record<MonitorStatus, { text: string; className: string }>> 
   paused: { text: 'PAUSED · OUTSIDE SCHEDULE', className: 'bg-sky-700/90' },
 };
 
-function FaceOverlay({ frameSize, faces, fit, mirror = false }: { frameSize: [number, number]; faces: FrameFace[]; fit: 'stretch' | 'contain'; mirror?: boolean }) {
+function FaceOverlay({
+  frameSize,
+  faces,
+  fit,
+  mirror = false,
+  zones,
+}: {
+  frameSize: [number, number];
+  faces: FrameFace[];
+  fit: 'stretch' | 'contain';
+  mirror?: boolean;
+  zones?: DetectionZone[] | null;
+}) {
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${frameSize[0]} ${frameSize[1]}`}
       preserveAspectRatio={fit === 'contain' ? 'xMidYMid meet' : 'none'}
     >
+      {zones?.map((zone, i) => (
+        <polygon
+          key={`zone-${i}`}
+          points={zone.points.map(([x, y]) => `${(mirror ? 1 - x : x) * frameSize[0]},${y * frameSize[1]}`).join(' ')}
+          fill="none"
+          stroke="#7dd3fc"
+          strokeOpacity="0.75"
+          strokeWidth={Math.max(1.5, frameSize[0] / 480)}
+          strokeDasharray={`${frameSize[0] / 90} ${frameSize[0] / 140}`}
+        />
+      ))}
       {faces.map((f) => {
         const [, y, w, h] = f.bbox;
         const x = mirror ? frameSize[0] - f.bbox[0] - w : f.bbox[0];
@@ -272,7 +295,7 @@ export function RemotePreview({
   return (
     <div className={fill || bare ? `absolute inset-0 ${waiting && passthrough ? 'pointer-events-none' : 'bg-black'}` : 'relative aspect-video w-full overflow-hidden bg-black'}>
       <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${camera.cameraType === 'BROWSER' ? 'scale-x-[-1]' : ''} ${waiting ? 'invisible' : ''}`} />
-      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit="contain" mirror={camera.cameraType === 'BROWSER'} />}
+      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit="contain" mirror={camera.cameraType === 'BROWSER'} zones={camera.detectionZones} />}
       {hasFrame && !bare && (
         <span className="absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1.5 text-sm font-semibold text-white">
           <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE · {camera.cameraName}
@@ -327,7 +350,7 @@ export function BrowserStage({ camera, mirror = true }: { camera: Camera; mirror
     <div className="absolute inset-0 bg-black">
       <video ref={videoRef} playsInline muted className="pointer-events-none absolute h-px w-px opacity-0" />
       <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${mirror ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'invisible'}`} />
-      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="contain" mirror={mirror} />}
+      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="contain" mirror={mirror} zones={camera.detectionZones} />}
       {!showVideo && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ink-500">
           <CameraIcon className="h-8 w-8" />
@@ -506,7 +529,7 @@ export function BrowserMonitor({
       <div className="relative overflow-hidden rounded-xl border border-ink-700 bg-black">
         <video ref={videoRef} playsInline muted className="pointer-events-none absolute h-px w-px opacity-0" />
         <canvas ref={canvasRef} className={`block h-auto max-h-[70vh] w-full object-contain ${mirrorPreview ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'hidden'}`} />
-        {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="stretch" mirror={mirrorPreview} />}
+        {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="stretch" mirror={mirrorPreview} zones={camera?.detectionZones} />}
         {!showVideo && (
           <div className="flex aspect-video flex-col items-center justify-center gap-2 text-center text-ink-400">
             <CameraIcon className="h-10 w-10" />

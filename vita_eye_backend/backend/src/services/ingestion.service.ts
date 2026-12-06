@@ -9,7 +9,7 @@ import { cipher, credentialsAad } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
-import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, type FrameFace } from './ai.client';
+import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, zonesFrom, type FrameFace } from './ai.client';
 import { recordEvents } from './detections.service';
 import { galleryVersion } from './gallery.service';
 import { cameraInScope } from './scope';
@@ -93,6 +93,7 @@ export async function startNetworkStream(camera: Camera): Promise<'started' | 'o
     samplingFps: camera.samplingFps,
     galleryVersion: await galleryVersion(camera.organizationId),
     policy: policyFrom(settings),
+    zones: zonesFrom(camera.detectionZones),
   });
   return 'started';
 }
@@ -169,6 +170,7 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
       cameraId,
       galleryVersion: await galleryVersion(camera.organizationId),
       policy: policyFrom(settings),
+      zones: zonesFrom(camera.detectionZones),
     });
     const saved = result.events.length ? await recordEvents(camera.organizationId, camera, result.events) : [];
     const alerts = saved.filter((e) => e.eventType !== 'KNOWN').map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' }));

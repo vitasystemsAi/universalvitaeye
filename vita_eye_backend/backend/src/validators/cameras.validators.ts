@@ -21,6 +21,27 @@ export const scheduleSchema = z.object({
     }, 'Unknown time zone'),
 });
 
+const unit = z.number().min(0).max(1);
+
+/** Twice the signed area of a polygon in normalised coordinates. */
+function doubledArea(points: Array<[number, number]>) {
+  return points.reduce((sum, [x, y], i) => {
+    const [nx, ny] = points[(i + 1) % points.length]!;
+    return sum + x * ny - nx * y;
+  }, 0);
+}
+
+export const detectionZoneSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  points: z
+    .array(z.tuple([unit, unit]))
+    .min(3)
+    .max(32)
+    .refine((points) => Math.abs(doubledArea(points)) / 2 >= 0.002, 'The area is too small to hold a face'),
+});
+
+export const detectionZonesSchema = z.array(detectionZoneSchema).max(8).nullable();
+
 const base = {
   cameraName: z.string().trim().min(2).max(120),
   location: z.string().trim().min(2).max(160),
@@ -30,6 +51,7 @@ const base = {
   password: z.string().max(256).optional().nullable(),
   schedule: scheduleSchema.optional().nullable(),
   samplingFps: z.number().min(0.2).max(15).optional(),
+  detectionZones: detectionZonesSchema.optional(),
 };
 
 const cameraTypes = ['BROWSER', 'RTSP', 'ONVIF', 'HTTP_MJPEG', 'USB', 'LAN', 'LAN_PORT'] as const;

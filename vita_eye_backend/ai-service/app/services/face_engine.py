@@ -11,6 +11,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -27,14 +28,25 @@ MAX_DETECT_SIDE = 1280
 # A second pass upscales toward this so a face across the room still crosses YuNet's stride.
 DISTANCE_DETECT_SIDE = 1920
 DISTANCE_FACE_PX = 96
-DETECTOR_SCORE_FLOOR = 0.45
+# Minimum for publishing a face box; organization policy may be stricter.
+DETECTOR_SCORE_FLOOR = 0.80
 # Aligned faces brighter than this are embedded unchanged, so well-lit enrollments stay valid.
 LIGHT_LIFT_BELOW = 78.0
+# Second stage. YuNet scores hands, the back of a head, plants and phone screens up to ~0.8,
+# and their landmarks often pass the geometry check. SFace answers weakly on anything that is
+# not a face (raw feature norm), and a real face is found again in a re-centred, zoomed crop.
+MIN_FEATURE_NORM = 5.5
+VERIFY_CONTEXT = 2.0
+VERIFY_FACE_PX = 64
+VERIFY_REDETECT = 0.5
+VERIFY_STRONG_SCORE = 0.9
 
 
 @dataclass
 class DetectedFace:
     row: np.ndarray  # YuNet row in original-image coordinates (15 floats)
+    aligned: Optional[np.ndarray] = None
+    feature: Optional[np.ndarray] = None  # raw SFace output for ``aligned``
 
     @property
     def bbox(self) -> tuple[int, int, int, int]:
@@ -73,6 +85,8 @@ class FaceEngine:
                 str(self.detector_path), "", (320, 320), DETECTOR_SCORE_FLOOR, 0.3, 50
             )
             self._local.recognizer = cv2.FaceRecognizerSF.create(str(self.recognizer_path), "")
+            side = int(VERIFY_FACE_PX * VERIFY_CONTEXT)
+            self._local.verifier = cv2.FaceDetectorYN.create(str(self.detector_path), "", (side, side), 0.3, 0.3, 20)
         return self._local.detector, self._local.recognizer
 
     @contextmanager
@@ -83,17 +97,24 @@ class FaceEngine:
         finally:
             self._slots.release()
 
-    def detect(self, img: np.ndarray) -> list[DetectedFace]:
+    def detect(self, img: np.ndarray, min_detection_score: float = DETECTOR_SCORE_FLOOR) -> list[DetectedFace]:
         prepared = _detection_view(img)
-        found = self._detect_scaled(prepared, 1.0, MAX_DETECT_SIDE)
+        floor = max(DETECTOR_SCORE_FLOOR, min_detection_score)
+
+        def candidates(scale: float, side: int) -> list[DetectedFace]:
+            return [f for f in self._detect_scaled(prepared, scale, side)
+                    if f.score >= floor and _looks_like_face(f.row) and self._verify(img, prepared, f)]
+
+        # Reject objects before they can suppress the distance pass or a valid overlapping face.
+        found = candidates(1.0, MAX_DETECT_SIDE)
         largest = max((min(face.bbox[2], face.bbox[3]) for face in found), default=0)
         long_side = max(img.shape[:2])
         if largest < DISTANCE_FACE_PX and long_side < DISTANCE_DETECT_SIDE:
             scale = min(1.6, DISTANCE_DETECT_SIDE / float(long_side))
             if scale > 1.08:
-                found = _merge_faces(found, self._detect_scaled(prepared, scale, DISTANCE_DETECT_SIDE))
+                found = _merge_faces(found, candidates(scale, DISTANCE_DETECT_SIDE))
         # Drop nested/ear-sized duplicates so one person does not get two live tracks.
-        return _prune_faces([face for face in found if _looks_like_face(face.row)])
+        return _prune_faces(found)
 
     def _detect_scaled(self, img: np.ndarray, scale: float, max_side: int) -> list[DetectedFace]:
         detector, _ = self._models()
@@ -145,17 +166,55 @@ class FaceEngine:
             row[index + 1] = (face.row[index + 1] - y0) * factor
         return recognizer.alignCrop(big, row)
 
-    def embed_aligned(self, aligned: np.ndarray) -> np.ndarray:
+    def _raw_feature(self, aligned: np.ndarray) -> np.ndarray:
         _, recognizer = self._models()
-        feat = recognizer.feature(_compensate_light(aligned)).astype(np.float32).reshape(-1)
+        return recognizer.feature(_compensate_light(aligned)).astype(np.float32).reshape(-1)
+
+    def embed_aligned(self, aligned: np.ndarray, face: Optional[DetectedFace] = None) -> np.ndarray:
+        cached = face is not None and face.aligned is aligned and face.feature is not None
+        feat = face.feature if cached else self._raw_feature(aligned)
         norm = float(np.linalg.norm(feat))
         return feat / norm if norm > 0 else feat
 
     def analyse(
         self, img: np.ndarray, face: DetectedFace, min_face_size: int, min_detection_score: float
     ) -> tuple[np.ndarray, QualityReport]:
-        aligned = self.align(img, face)
+        aligned = face.aligned if face.aligned is not None else self.align(img, face)
         return aligned, assess(aligned, face.row, min_face_size, min_detection_score)
+
+    def _verify(self, img: np.ndarray, prepared: np.ndarray, face: DetectedFace) -> bool:
+        """Second-stage check that a YuNet box is a human face and not an object or a hand."""
+        face.aligned = self.align(img, face)
+        face.feature = self._raw_feature(face.aligned)
+        if float(np.linalg.norm(face.feature)) < MIN_FEATURE_NORM:
+            return False
+        return face.score >= VERIFY_STRONG_SCORE or self._redetect_score(prepared, face.row) >= VERIFY_REDETECT
+
+    def _redetect_score(self, img: np.ndarray, row: np.ndarray) -> float:
+        """YuNet score for the same face in a re-centred crop where it is VERIFY_FACE_PX wide."""
+        self._models()
+        verifier = self._local.verifier
+        x, y, width, height = (float(value) for value in row[:4])
+        long_edge = max(width, height, 1.0)
+        span = int(round(VERIFY_CONTEXT * long_edge))
+        x0 = int(round(x + width / 2 - span / 2))
+        y0 = int(round(y + height / 2 - span / 2))
+        padded = cv2.copyMakeBorder(img, span, span, span, span, cv2.BORDER_REPLICATE)
+        crop = padded[y0 + span:y0 + 2 * span, x0 + span:x0 + 2 * span]
+        if crop.size == 0:
+            return 0.0
+        side = int(VERIFY_FACE_PX * VERIFY_CONTEXT)
+        interpolation = cv2.INTER_AREA if span > side else cv2.INTER_LINEAR
+        crop = cv2.resize(crop, (side, side), interpolation=interpolation)
+        verifier.setInputSize((side, side))
+        _, faces = verifier.detect(crop)
+        if faces is None:
+            return 0.0
+        scale = side / float(span)
+        expected = DetectedFace(np.array([
+            (x - x0) * scale, (y - y0) * scale, width * scale, height * scale, *([0.0] * 10), 1.0,
+        ], dtype=np.float32))
+        return max((float(r[14]) for r in faces if _iou(DetectedFace(r), expected) >= 0.3), default=0.0)
 
 
 def _detection_view(img: np.ndarray) -> np.ndarray:
@@ -252,9 +311,13 @@ def _looks_like_face(row: np.ndarray) -> bool:
     if float(nose[1]) < eye_y:
         return False
     mouth_y = float(right_mouth[1] + left_mouth[1]) / 2.0
-    if mouth_y < float(nose[1]):
+    # Reject collapsed or reversed landmarks, even when the box itself is face-shaped.
+    if (left_eye[0] <= right_eye[0] or left_mouth[0] - right_mouth[0] < 0.18 * eye_dist
+            or float(nose[1]) - eye_y < 0.05 * height
+            or mouth_y - float(nose[1]) < 0.035 * height
+            or mouth_y - eye_y < 0.22 * height):
         return False
-    pad_x, pad_y = 0.35 * width, 0.35 * height
+    pad_x, pad_y = 0.08 * width, 0.08 * height
     for point in (right_eye, left_eye, nose, right_mouth, left_mouth):
         px, py = float(point[0]), float(point[1])
         if not (x - pad_x <= px <= x + width + pad_x and y - pad_y <= py <= y + height + pad_y):

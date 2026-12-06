@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.api.deps import require_internal_token
 from app.config.settings import get_settings
 from app.models.schemas import FrameMeta, FrameResponse, Policy, PolicyUpdate, StreamStart, StreamStop, StreamTest
-from app.pipelines.stream_worker import StreamConfig, test_stream
+from app.pipelines.stream_worker import StreamConfig, snapshot_stream, test_stream
 from app.services.face_engine import decode_image
 from app.services.quality import POSE_TARGETS, guide_reading, pose_nudge
 
@@ -139,7 +139,9 @@ def process_frame(request: Request, frame: UploadFile = File(...), meta: str = F
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        return request.app.state.pipeline.process(img, m.organization_id, m.camera_id, m.gallery_version, m.policy)
+        return request.app.state.pipeline.process(
+            img, m.organization_id, m.camera_id, m.gallery_version, m.policy, zones=m.zones
+        )
     except Exception as exc:  # noqa: BLE001
         log.exception("Frame processing failed for camera %s", m.camera_id)
         raise HTTPException(status_code=500, detail=f"Recognition failed: {exc}") from exc
@@ -156,6 +158,7 @@ def streams_start(request: Request, body: StreamStart):
                 sampling_fps=body.sampling_fps,
                 gallery_version=body.gallery_version,
                 policy=body.policy,
+                zones=body.zones,
             )
         )
     except RuntimeError as exc:
@@ -171,6 +174,12 @@ def streams_stop(request: Request, body: StreamStop):
 @router.post("/streams/test")
 def streams_test(body: StreamTest):
     return test_stream(body.url)
+
+
+@router.post("/streams/snapshot")
+def streams_snapshot(body: StreamTest):
+    """One JPEG from a network camera, for drawing its detection area."""
+    return snapshot_stream(body.url)
 
 
 @router.get("/streams")

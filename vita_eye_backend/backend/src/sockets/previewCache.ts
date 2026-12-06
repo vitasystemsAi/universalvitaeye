@@ -6,9 +6,9 @@ export function rememberPreview(cameraId: string, payload: unknown) {
   latest.set(cameraId, { payload, at: Date.now() });
 }
 
-export function latestPreview(cameraId: string): unknown | null {
+export function latestPreview(cameraId: string, maxAgeMs = MAX_AGE_MS): unknown | null {
   const row = latest.get(cameraId);
-  if (!row || Date.now() - row.at > MAX_AGE_MS) return null;
+  if (!row || Date.now() - row.at > maxAgeMs) return null;
   return row.payload;
 }
 

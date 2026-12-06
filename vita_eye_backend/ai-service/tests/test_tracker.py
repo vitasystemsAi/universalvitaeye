@@ -70,17 +70,21 @@ def test_known_leaving_before_quota_is_still_reported():
     assert tr.finalize(gone[0], P) is None
 
 
-def test_unknown_confirmed_as_soon_as_the_frame_quota_agrees():
+def test_unknown_requires_two_nonoverlapping_quotas():
     tr = CameraTracker()
     e = unit(1)
     _, d1 = feed(tr, "UNKNOWN", 0.0, sim=0.05, emb=e)
     _, d2 = feed(tr, "UNKNOWN", 1.0, sim=0.05, emb=e)
     assert d1 is None and d2 is None
-    _, decision = feed(tr, "UNKNOWN", 2.0, sim=0.05, emb=e)
-    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
+    for t in (2, 3, 4):
+        track, pending = feed(tr, "UNKNOWN", t, sim=0.05, emb=e)
+        assert pending is None
+        assert tr.evaluate(track, P, t) is None
+    _, decision = feed(tr, "UNKNOWN", 5, sim=0.05, emb=e)
+    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 6
 
 
-def test_unknown_leaving_after_one_look_is_still_recorded():
+def test_unknown_leaving_after_one_look_is_not_recorded():
     tr = CameraTracker()
     e = unit(7)
     track, d1 = feed(tr, "UNKNOWN", 0.0, sim=0.05, emb=e)
@@ -88,7 +92,19 @@ def test_unknown_leaving_after_one_look_is_still_recorded():
     gone = tr.expire(5.0, P)
     assert [t.id for t in gone] == [track.id]
     decision = tr.finalize(gone[0], P)
-    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 1
+    assert decision is None and not tr.unknown_memory
+
+
+def test_second_pass_can_identify_a_registered_face():
+    tr = CameraTracker()
+    for i in range(3):
+        _, d = feed(tr, "UNKNOWN", i, sim=0.05)
+        assert d is None
+    for i in (3, 4, 5):
+        _, d = feed(tr, "KNOWN", i, person="p1", sim=0.5)
+        if i < 5:
+            assert d is None
+    assert d is not None and d.event_type == "KNOWN" and d.person_id == "p1"
 
 
 def test_registered_match_wins_before_the_unknown_quota():
@@ -217,3 +233,32 @@ def test_observations_outside_window_are_ignored():
     (track,) = tr.assign([BOX], 2.0, P)
     track.observations.append(Observation(20.0, "KNOWN", "p1", 0.6, 0.8, None))
     assert tr.evaluate(track, P, 20.0) is None
+
+
+def test_track_probe_fuses_agreeing_frames_and_skips_another_person():
+    from app.pipelines.recognition import track_probe
+
+    tr = CameraTracker()
+    (track,) = tr.assign([BOX], 0.0, P)
+    identity = unit(1)
+    noisy = [identity + 0.6 * unit(10 + i) for i in range(3)]
+    noisy = [v / np.linalg.norm(v) for v in noisy]
+    for i, emb in enumerate(noisy[:2]):
+        track.observations.append(Observation(float(i), "UNCERTAIN", None, 0.4, 0.8, emb.astype(np.float32)))
+    track.observations.append(Observation(2.0, "UNKNOWN", None, 0.1, 0.8, unit(99)))
+    probe = track_probe(track, noisy[2].astype(np.float32), 0.8, 2.5, P)
+    assert float(probe @ identity) > float(noisy[2] @ identity) + 0.05
+    assert float(probe @ unit(99)) < 0.2
+    assert abs(float(np.linalg.norm(probe)) - 1.0) < 1e-5
+
+
+def test_track_probe_ignores_frames_outside_the_window():
+    from app.pipelines.recognition import track_probe
+
+    tr = CameraTracker()
+    (track,) = tr.assign([BOX], 0.0, P)
+    old = unit(1)
+    track.observations.append(Observation(0.0, "UNCERTAIN", None, 0.4, 0.8, old))
+    current = unit(1) + 0.01 * unit(2)
+    current = (current / np.linalg.norm(current)).astype(np.float32)
+    assert track_probe(track, current, 0.8, P.temporal_window_sec + 5.0, P) is current

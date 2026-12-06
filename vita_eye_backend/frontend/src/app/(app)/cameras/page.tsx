@@ -1,10 +1,11 @@
 'use client';
 
-import { Camera as CameraIcon, MoreHorizontal, Pencil, Play, Plus, Power, PlugZap, Square, Trash2, TriangleAlert } from 'lucide-react';
+import { Camera as CameraIcon, MoreHorizontal, Pencil, Play, Plus, Power, PlugZap, ScanFace, Square, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CameraStatusBadge } from '@/components/badges';
 import { CameraForm, type CameraPayload } from '@/components/cameras/CameraForm';
+import { DetectionAreaEditor } from '@/components/cameras/DetectionAreaEditor';
 import { RequirePermission } from '@/components/RequirePermission';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Input, LoadingBlock, Modal, PageHeader, Select } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -87,6 +88,7 @@ function CamerasView() {
   const sites = (raw?.sites as string[] | undefined) ?? [];
   const [editing, setEditing] = useState<Camera | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Camera | null>(null);
+  const [zoning, setZoning] = useState<Camera | null>(null);
   const [errorCamera, setErrorCamera] = useState<Camera | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -247,6 +249,7 @@ function CamerasView() {
                     <td className="table-cell">
                       <Badge>{TYPE_LABEL[c.cameraType]}</Badge>
                       {c.hasCredentials && <Badge className="ml-1" tone="violet">Credentials</Badge>}
+                      {c.detectionZones?.length ? <Badge className="ml-1" tone="blue">{c.detectionZones.length === 1 ? 'Detection area' : `${c.detectionZones.length} areas`}</Badge> : null}
                     </td>
                     <td className="table-cell">
                       {c.location}
@@ -288,6 +291,7 @@ function CamerasView() {
                               <MenuItem icon={<PlugZap className="h-4 w-4" />} onClick={() => void run(c, 'test')}>Test connection</MenuItem>
                             )}
                             <MenuItem icon={<Pencil className="h-4 w-4" />} onClick={() => { setMenu(null); setEditing(c); }}>Edit</MenuItem>
+                            <MenuItem icon={<ScanFace className="h-4 w-4" />} onClick={() => { setMenu(null); setZoning(c); }}>Detection area</MenuItem>
                             <MenuItem icon={<Power className="h-4 w-4" />} onClick={() => void run(c, 'toggle')}>{c.isActive ? 'Deactivate' : 'Activate'}</MenuItem>
                             <MenuItem icon={<Trash2 className="h-4 w-4" />} danger onClick={() => { setMenu(null); setDeleting(c); }}>Delete</MenuItem>
                           </ActionsMenu>
@@ -304,6 +308,19 @@ function CamerasView() {
 
       <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add camera' : `Edit ${editing?.cameraName ?? ''}`} size="lg">
         {editing !== null && <CameraForm camera={editing === 'new' ? undefined : editing} onSubmit={save} onCancel={() => setEditing(null)} />}
+      </Modal>
+      <Modal open={zoning !== null} onClose={() => setZoning(null)} title={`Detection area · ${zoning?.cameraName ?? ''}`} size="xl">
+        {zoning && (
+          <DetectionAreaEditor
+            camera={zoning}
+            onCancel={() => setZoning(null)}
+            onSaved={(updated) => {
+              replace(updated);
+              setZoning(null);
+              notify('success', 'Detection area saved', updated.detectionZones?.length ? 'Faces outside the area are now ignored.' : 'Faces are detected in the whole picture.');
+            }}
+          />
+        )}
       </Modal>
       <Modal
         open={errorCamera !== null}

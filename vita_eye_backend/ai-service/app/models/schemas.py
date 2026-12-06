@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 FaceLabel = Literal["KNOWN", "UNKNOWN", "UNCERTAIN", "LOW_QUALITY", "PENDING"]
 EventType = Literal["KNOWN", "UNKNOWN", "UNCERTAIN"]
+ZonePoint = tuple[Annotated[float, Field(ge=0, le=1)], Annotated[float, Field(ge=0, le=1)]]
+# Detection areas: polygons in normalised frame coordinates. None = the whole frame.
+Zones = Optional[Annotated[list[Annotated[list[ZonePoint], Field(min_length=3, max_length=32)]], Field(max_length=8)]]
 
 
 class CamelModel(BaseModel):
@@ -52,6 +55,7 @@ class FrameMeta(CamelModel):
     camera_id: str
     gallery_version: str
     policy: Policy
+    zones: Zones = None
 
 
 class FaceResult(CamelModel):
@@ -90,6 +94,7 @@ class StreamStart(CamelModel):
     sampling_fps: float = Field(8.0, ge=0.2, le=15)
     gallery_version: str
     policy: Policy
+    zones: Zones = None
 
 
 class StreamStop(CamelModel):
