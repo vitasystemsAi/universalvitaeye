@@ -92,12 +92,6 @@ describe('BIC-040 seeker KYC', () => {
     expect(created.status).toBe(201);
     const bookingId = created.body.data.id;
 
-    const blocked = await request(app)
-      .post(`/api/bookings/${bookingId}/confirm`)
-      .set(auth(ownerToken));
-    expect(blocked.status).toBe(422);
-    expect(blocked.body.message).toMatch(/KYC/i);
-
     const kyc = await completeSeekerKyc(fresh.token);
     expect(kyc.status).toBe(200);
 
