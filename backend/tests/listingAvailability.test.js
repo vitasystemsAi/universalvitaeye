@@ -72,8 +72,8 @@ describe('BKG-005 listing availability projection', () => {
     expect(searchIds(found)).toContain(fx().hostel.id);
     expect(searchCard(found).beds_available).toBe(after.beds_available);
 
-    const { Rent } = require('../models');
-    await Rent.update({ status: 'paid' }, { where: { tenant_id: tenant.id } });
+    const { RentPayment } = require('../models');
+    await RentPayment.update({ status: 'paid' }, { where: { tenant_id: tenant.id } });
 
     const vacated = await request(app)
       .post(`/api/tenants/${tenant.id}/deactivate`)
