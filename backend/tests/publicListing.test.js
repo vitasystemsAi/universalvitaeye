@@ -256,7 +256,7 @@ describe('TC-M public listing media', () => {
         .set(auth(ownerToken));
       expect(ownerPreview.status).toBe(200);
       expect(ownerPreview.body.data.preview).toBe(true);
-      expect(ownerPreview.headers['cache-control']).toMatch(/public/i);
+      expect(ownerPreview.headers['cache-control']).toMatch(/no-store/i);
       expect(ownerPreview.body.data.hostel.name).toBe(fx().hostel.name);
       expect(ownerPreview.body.data.hostel).not.toHaveProperty('owner_id');
     } finally {
