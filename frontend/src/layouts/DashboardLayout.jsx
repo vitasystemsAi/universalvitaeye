@@ -113,6 +113,7 @@ const ICON_MAP = {
   Assessment: AssessmentIcon,
   TrendingUp: TrendingUpIcon,
   Settings: SettingsIcon,
+  Person: PersonIcon,
   EventNote: EventNoteIcon,
   Insights: InsightsIcon,
   CardMembership: CardMembershipIcon,

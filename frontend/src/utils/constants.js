@@ -251,6 +251,7 @@ export const NAV_ITEMS = [
   { label: 'Gate', path: '/gate', icon: 'SensorDoor', roles: ['super_admin', 'owner', 'supervisor', 'staff'] },
   { label: 'Reports', path: '/reports', icon: 'Assessment', roles: ['owner', 'supervisor'] },
   { label: 'Settings', path: '/settings', icon: 'Settings', roles: ['owner'] },
+  { label: 'Profile', path: '/profile', icon: 'Person', roles: ['super_admin', 'owner', 'supervisor', 'tenant', 'staff'] },
 ];
 
 export const DEFAULT_PAGE_SIZE = 100;
