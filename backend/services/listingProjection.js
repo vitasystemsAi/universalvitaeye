@@ -179,6 +179,8 @@ const refreshListingProjection = async (hostelOrId) => {
     has_food: essentials.has_food,
     has_ac: essentials.has_ac,
     has_attached_bath: essentials.has_attached_bath,
+    female_warden: hostel.safety_claims_status === 'verified' && Boolean(hostel.claim_female_warden),
+    safety_verified: hostel.safety_claims_status === 'verified',
     vita_verified: Boolean(hostel.verified_at),
     refreshed_at: new Date(),
   };
