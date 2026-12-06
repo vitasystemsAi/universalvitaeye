@@ -80,7 +80,7 @@ describe('BKG-005 listing availability projection', () => {
       .set(auth(ownerToken))
       .send({ hostel_id: fx().hostel.id });
     expect(vacated.status).toBe(200);
-    await refreshListingAvailability(fx().hostel.id);
+    await require('../services/listingAvailability').refreshListingAvailability(fx().hostel.id);
     const restored = await readListingAvailability(fx().hostel.id);
     expect(restored.beds_available).toBe(before.beds_available);
   });
