@@ -141,7 +141,7 @@ describe('PKG-004 Silver marketplace SKU', () => {
       .get(`/api/public/listings/${draft.code}`)
       .set(auth(silverOnlyToken));
     expect(preview.status).toBe(200);
-    expect(preview.body.data.preview).toBe(false);
+    expect(preview.body.data.preview).toBe(true);
   });
 
   test('lapsed Silver is 404 even if listing_published; bookings 403', async () => {
