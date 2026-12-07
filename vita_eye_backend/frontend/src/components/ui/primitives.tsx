@@ -372,12 +372,12 @@ export function PageHeader({ title, description, actions, icon }: { title: strin
 export function StatCard({ label, value, icon, tone = 'blue', sub, href }: { label: string; value: ReactNode; icon: ReactNode; tone?: 'blue' | 'green' | 'amber' | 'red' | 'neutral'; sub?: ReactNode; href?: string }) {
   const ring = { blue: 'text-brand-400 bg-brand-500/10', green: 'text-emerald-400 bg-emerald-500/10', amber: 'text-amber-400 bg-amber-500/10', red: 'text-red-400 bg-red-500/10', neutral: 'text-ink-200 bg-ink-700/50' }[tone];
   const body = (
-    <div className="card flex h-full items-start gap-4 p-5 transition hover:border-ink-600">
+    <div className="card flex h-full items-start gap-4 p-5 transition duration-200 hover:-translate-y-0.5 hover:border-ink-500 hover:shadow-lg hover:shadow-ink-950/40">
       <div className={cn('rounded-lg p-2.5', ring)}>{icon}</div>
       <div className="min-w-0">
         <p className="text-xs font-medium tracking-wide text-ink-300 uppercase">{label}</p>
-        <p className="mt-1 text-2xl font-semibold text-ink-100 tabular-nums">{value}</p>
-        {sub && <p className="mt-0.5 text-xs text-ink-400">{sub}</p>}
+        <p className="mt-1 text-2xl font-semibold tracking-tight text-ink-100 tabular-nums">{value}</p>
+        {sub && <p className="mt-0.5 text-xs leading-relaxed text-ink-400">{sub}</p>}
       </div>
     </div>
   );

@@ -48,10 +48,26 @@ export function StackedBars<T extends TypeCounts>({ data, label, height = 200 }:
             return (
               <g key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
                 <rect x={i * w} y="0" width={w} height={chartH} fill={hover === i ? 'rgba(96,165,250,0.06)' : 'transparent'} />
-                {SERIES.map((s) => {
+                {SERIES.map((s, si) => {
                   const h = (d[s.key] / top) * chartH;
                   y -= h;
-                  return h > 0 ? <rect key={s.key} x={i * w + w * 0.2} y={y} width={w * 0.6} height={h} fill={s.color} opacity={0.9} /> : null;
+                  if (h <= 0) return null;
+                  const x = i * w + w * 0.18;
+                  const barW = w * 0.64;
+                  const isTop = SERIES.slice(si + 1).every((next) => d[next.key] === 0);
+                  return (
+                    <rect
+                      key={s.key}
+                      x={x}
+                      y={y}
+                      width={barW}
+                      height={h}
+                      fill={s.color}
+                      opacity={hover === null || hover === i ? 0.92 : 0.35}
+                      rx={isTop ? Math.min(1.2, barW / 2) : 0}
+                      style={{ transition: 'opacity 160ms ease' }}
+                    />
+                  );
                 })}
               </g>
             );
