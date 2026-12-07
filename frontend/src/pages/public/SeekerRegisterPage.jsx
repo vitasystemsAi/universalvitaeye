@@ -11,6 +11,8 @@ import Visibility from '@mui/icons-material/Visibility';
 import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import { useSnackbar } from 'notistack';
 import authService from '../../services/authService';
+import { auth } from '../../services/firebase';
+import { createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 import { setCredentials } from '../../redux/slices/authSlice';
 import { brand } from '../../styles/theme';
 import { MOBILE_REGEX } from '../../utils/constants';
@@ -57,6 +59,12 @@ const SeekerRegisterPage = () => {
     }
     setBusy(true);
     try {
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, form.email, form.password);
+        await sendEmailVerification(cred.user);
+      } catch {
+        // Ignore if already registered in Firebase or network restricted
+      }
       const result = await authService.requestSeekerOtp({ email: form.email, phone: form.phone });
       if (result?.dev_codes) {
         setForm((prev) => ({

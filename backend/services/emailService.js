@@ -11,6 +11,9 @@ const getTransporter = () => {
       port: config.smtp.port,
       secure: false,
       auth: { user: config.smtp.user, pass: config.smtp.pass },
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 5000,
     });
   }
   return transporter;

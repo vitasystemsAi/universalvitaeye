@@ -150,6 +150,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       if (!byHostel.has(hid)) byHostel.set(hid, []);
       byHostel.get(hid).push(row.id);
     });
+    const hasFace = new Set();
     for (const [hid, hIds] of byHostel.entries()) {
       const ctx = await getModelsForHostel(hid);
       if (!ctx.models?.GatePass) continue;
@@ -162,11 +163,22 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
         if (pass.access === 'open') open.add(key);
         else held.add(key);
       });
+      if (ctx.models?.FaceEnrollment) {
+        const faces = await ctx.models.FaceEnrollment.findAll({
+          where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
+          attributes: ['person_id', 'hostel_id'],
+        });
+        faces.forEach((f) => hasFace.add(`${f.hostel_id}:${f.person_id}`));
+      }
     }
   }
   return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
-    row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+    if (typeof hasFace !== 'undefined' && !hasFace.has(key)) {
+      row.gate_access = 'not_created';
+    } else {
+      row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+    }
     row.grace_days_left = null;
     if (row.gate_access === 'active' && row.next_rent_due_date) {
       const today = dayjs().startOf('day');
