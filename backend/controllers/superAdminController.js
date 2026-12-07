@@ -494,7 +494,7 @@ exports.getUsersByHostel = async (req, res, next) => {
       });
 
       const tenants = await Tenant.findAll({
-        where: { hostel_id: hostel.id },
+        where: { hostel_id: hostel.id, status: 'active' },
         include: [{ model: User, as: 'user', attributes: userPublicAttrs }],
       });
       tenants.forEach((t) => {
@@ -550,7 +550,30 @@ exports.getUsersByHostel = async (req, res, next) => {
       });
     }
 
-    return success(res, result);
+    let guestUsers = [];
+    if (!req.query.hostelId) {
+      const guestRows = await User.findAll({
+        where: { role: 'seeker' },
+        attributes: userPublicAttrs,
+        order: [['id', 'ASC']],
+      });
+      guestUsers = guestRows.map((u) => mapUserRow(u, { link_role: 'guest' }));
+
+      if (req.query.role) {
+        guestUsers = guestUsers.filter((u) => u.role === req.query.role || u.link_role === req.query.role);
+      }
+      if (req.query.userSearch) {
+        const q = String(req.query.userSearch).toLowerCase();
+        guestUsers = guestUsers.filter((u) =>
+          String(u.id).includes(q)
+          || u.name?.toLowerCase().includes(q)
+          || u.email?.toLowerCase().includes(q)
+          || u.phone?.toLowerCase().includes(q)
+        );
+      }
+    }
+
+    return res.json({ success: true, data: result, guestUsers });
   } catch (err) {
     next(err);
   }
