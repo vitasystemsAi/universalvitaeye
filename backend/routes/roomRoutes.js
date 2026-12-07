@@ -18,6 +18,7 @@ router.patch('/:id/active', authorize('owner', 'supervisor'), roomController.set
 router.get('/:id', authorize('owner', 'supervisor'), roomController.getById);
 router.post('/', authorize('owner', 'supervisor'), (req, res, next) => { req.uploadFolder = 'rooms'; next(); }, upload.array('images', 5), roomValidation, validate, roomController.create);
 router.put('/:id', authorize('owner', 'supervisor'), (req, res, next) => { req.uploadFolder = 'rooms'; next(); }, upload.array('images', 5), roomController.update);
+router.delete('/floors/:floorNumber', authorize('owner', 'supervisor'), roomController.removeFloor);
 router.delete('/:id', authorize('owner', 'supervisor'), roomController.remove);
 
 module.exports = router;

@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import PageHeader from '../../components/common/PageHeader';
 import StatusChip from '../../components/common/StatusChip';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
+import { useTableSort, SortableCell } from '../../utils/tableSort';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 import DateField from '../../components/common/DateField';
@@ -17,6 +18,11 @@ const AttendancePage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [hostels, setHostels] = useState([]);
   const [staffList, setStaffList] = useState([]);
+  const { orderBy, order, handleSort, sortedRows: sortedStaff } = useTableSort(staffList, {
+    name: (s) => `${s.user?.first_name || ''} ${s.user?.last_name || ''}`.trim(),
+    designation: (s) => s.designation || '',
+    status: (s) => getAttendanceStatus(s.id),
+  });
   const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -112,9 +118,9 @@ const AttendancePage = () => {
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600 }}>Staff Member</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>Designation</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>Status</TableCell>
+                  <SortableCell sortKey="name" orderBy={orderBy} order={order} onSort={handleSort} sx={{ fontWeight: 600 }}>Staff Member</SortableCell>
+                  <SortableCell sortKey="designation" orderBy={orderBy} order={order} onSort={handleSort} sx={{ fontWeight: 600 }}>Designation</SortableCell>
+                  <SortableCell sortKey="status" orderBy={orderBy} order={order} onSort={handleSort} sx={{ fontWeight: 600 }}>Status</SortableCell>
                   <TableCell align="right" sx={{ fontWeight: 600 }}>Actions</TableCell>
                 </TableRow>
               </TableHead>
@@ -126,7 +132,7 @@ const AttendancePage = () => {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  staffList.map((staff) => {
+                  sortedStaff.map((staff) => {
                     const status = getAttendanceStatus(staff.id);
                     return (
                       <TableRow key={staff.id} hover>

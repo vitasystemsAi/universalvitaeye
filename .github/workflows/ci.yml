@@ -11,6 +11,8 @@ jobs:
     name: Backend Tests
     runs-on: ubuntu-latest
     continue-on-error: true
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
 
     services:
       mysql:

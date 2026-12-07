@@ -543,7 +543,7 @@ const DashboardLayout = () => {
         onClose={() => dispatch(setSidebarOpen(false))}
         ModalProps={{ keepMounted: true }}
         sx={{
-          width: isMobile ? 0 : drawerWidth,
+          width: isMobile ? 0 : (sidebarOpen ? drawerWidth : 0),
           flexShrink: 0,
           zIndex: (t) => (isMobile ? t.zIndex.modal : 'auto'),
           '& .MuiDrawer-paper': {
@@ -581,13 +581,12 @@ const DashboardLayout = () => {
         sx={{
           position: 'relative',
           zIndex: 1,
-          flexGrow: 1,
+          flex: 1,
           minWidth: 0,
-          maxWidth: '100%',
-          p: { xs: 1.5, sm: 2 },
+          width: '100%',
+          p: { xs: 1.5, sm: 2.5 },
           mt: isMobile ? '52px' : 0,
-          width: { md: sidebarOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
-          transition: theme.transitions.create(['width', 'margin'], { duration: theme.transitions.duration.shorter }),
+          transition: theme.transitions.create(['margin', 'width'], { duration: theme.transitions.duration.shorter }),
           bgcolor: '#F4F6FA',
           color: brand.ink,
           minHeight: isMobile ? 'calc(100dvh - 52px)' : '100dvh',

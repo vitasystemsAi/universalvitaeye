@@ -449,7 +449,18 @@ exports.details = async (req, res, next) => {
     if (!found.room) return error(res, found.message, found.status);
     const { ctx, room, hostel } = found;
 
-    const tenants = await tenantsInRoom(ctx.models, room.id);
+    const allTenants = await tenantsInRoom(ctx.models, room.id);
+    const stale = allTenants.filter((t) => ['inactive', 'moved_out'].includes(String(t.status || '').toLowerCase()));
+    if (stale.length) {
+      const staleBedIds = stale.map((t) => t.bed_id).filter(Boolean);
+      const staleIds = stale.map((t) => t.id);
+      if (staleBedIds.length) {
+        await ctx.models.Bed.update({ status: 'vacant' }, { where: { id: staleBedIds } });
+        await room.reload({ include: [{ model: ctx.models.Bed, as: 'beds', required: false }, { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false }] });
+      }
+      await ctx.models.Tenant.update({ bed_id: null, room_id: null }, { where: { id: staleIds } });
+    }
+    const tenants = allTenants.filter((t) => !['inactive', 'moved_out'].includes(String(t.status || '').toLowerCase()));
     const users = await userNames(tenants.map((t) => t.user_id));
     const json = room.toJSON();
     const bedNumber = new Map((json.beds || []).map((b) => [b.id, b.bed_number]));
@@ -492,37 +503,121 @@ exports.details = async (req, res, next) => {
   }
 };
 
+const deleteRoomWithArchive = async ({ ctx, room, t }) => {
+  const BedModel = ctx?.models?.Bed || Bed;
+  const TenantModel = ctx?.models?.Tenant || masterDb.Tenant;
+  const RentModel = ctx?.models?.RentPayment || masterDb.RentPayment;
+  const { Op } = require('sequelize');
+  const today = new Date().toISOString().slice(0, 10);
+
+  const beds = await BedModel.findAll({ where: { room_id: room.id }, transaction: t });
+  const bedIds = beds.map((b) => b.id);
+
+  const tenantWhere = bedIds.length
+    ? { [Op.or]: [{ bed_id: { [Op.in]: bedIds } }, { room_id: room.id, status: 'active' }] }
+    : { room_id: room.id, status: 'active' };
+  const tenants = await TenantModel.findAll({ where: tenantWhere, transaction: t });
+
+  if (tenants.length) {
+    const tenantIds = tenants.map((ten) => ten.id);
+    if (RentModel) {
+      await RentModel.destroy({
+        where: {
+          tenant_id: { [Op.in]: tenantIds },
+          status: { [Op.in]: ['pending', 'overdue'] },
+        },
+        transaction: t,
+      });
+    }
+    for (const ten of tenants) {
+      await ten.update(
+        {
+          status: 'inactive',
+          bed_id: null,
+          room_id: null,
+          vacate_date: ten.vacate_date || today,
+        },
+        { transaction: t }
+      );
+    }
+  }
+
+  if (bedIds.length) {
+    await BedModel.destroy({ where: { id: bedIds }, transaction: t });
+  }
+  await room.destroy({ transaction: t });
+  return { archivedTenants: tenants.length };
+};
+
 exports.remove = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
     const ctx = hostelId ? await getModelsForHostel(hostelId) : null;
     const RoomModel = ctx?.models?.Room || Room;
-    const BedModel = ctx?.models?.Bed || Bed;
     const room = await RoomModel.findByPk(req.params.id);
     if (!room) return error(res, 'Room not found', 404);
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     if (ownedIds && !ownedIds.includes(Number(room.hostel_id))) {
       return error(res, 'This PG is not yours', 403);
     }
-    const beds = await BedModel.findAll({ where: { room_id: room.id } });
-    if (beds.some((bed) => bed.status !== 'vacant')) {
-      return error(res, 'Free every bed before deleting this room', 409);
-    }
     const hostelIdForMedia = room.hostel_id;
     const roomId = room.id;
     const t = await (ctx?.sequelize || masterDb.sequelize).transaction();
+    let result;
     try {
-      if (beds.length) {
-        await BedModel.destroy({ where: { id: beds.map((bed) => bed.id) }, transaction: t });
-      }
-      await room.destroy({ transaction: t });
+      result = await deleteRoomWithArchive({ ctx, room, t });
       await t.commit();
     } catch (err) {
       await t.rollback();
       throw err;
     }
     await PropertyMedia.destroy({ where: { hostel_id: hostelIdForMedia, room_id: roomId } });
-    return success(res, null, 'Room deleted successfully');
+    require('../services/listingProjection').refreshListingProjection(hostelIdForMedia).catch(() => {});
+    return success(res, result, 'Room deleted, tenants archived, and pending dues cleared');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.removeFloor = async (req, res, next) => {
+  try {
+    const hostelId = Number(req.query.hostelId || req.body?.hostel_id || req.body?.hostelId);
+    const floorNumber = Number(req.params.floorNumber);
+    if (!hostelId || !Number.isFinite(floorNumber)) {
+      return error(res, 'hostelId and floorNumber are required', 422);
+    }
+    const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (ownedIds && !ownedIds.includes(hostelId)) {
+      return error(res, 'This PG is not yours', 403);
+    }
+    const ctx = await getModelsForHostel(hostelId);
+    const RoomModel = ctx?.models?.Room || Room;
+    const rooms = await RoomModel.findAll({
+      where: { hostel_id: hostelId, floor_number: floorNumber },
+    });
+    if (!rooms.length) {
+      return error(res, `No rooms found on floor ${floorNumber}`, 404);
+    }
+    const roomIds = rooms.map((r) => r.id);
+    const t = await (ctx?.sequelize || masterDb.sequelize).transaction();
+    let archivedTenants = 0;
+    try {
+      for (const room of rooms) {
+        const resRoom = await deleteRoomWithArchive({ ctx, room, t });
+        archivedTenants += resRoom.archivedTenants;
+      }
+      await t.commit();
+    } catch (err) {
+      await t.rollback();
+      throw err;
+    }
+    await PropertyMedia.destroy({ where: { hostel_id: hostelId, room_id: roomIds } });
+    require('../services/listingProjection').refreshListingProjection(hostelId).catch(() => {});
+    return success(
+      res,
+      { deletedRooms: rooms.length, archivedTenants },
+      `Floor ${floorNumber} deleted (${rooms.length} rooms, ${archivedTenants} tenants archived)`
+    );
   } catch (err) {
     next(err);
   }

@@ -23,6 +23,7 @@ import CollectStayDialog from './CollectStayDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, withDemo } from '../../utils/constants';
 import { personPhotoSrc } from '../../utils/demoImages';
+import { useTableSort, SortableCell } from '../../utils/tableSort';
 
 const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
 
@@ -68,6 +69,13 @@ const TenantListPage = () => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
+  const { orderBy, order, handleSort, sortedRows } = useTableSort(rows, {
+    tenant: (r) => tenantName(r),
+    room: (r) => `${r.room?.room_number || ''} ${r.bed?.bed_number || ''}`,
+    type: (r) => (r.stay_type === 'daily' || r.move_out_date ? 'Day Wise' : 'Monthly'),
+    timeline: (r) => r.move_in_date || '',
+    status: (r) => `${r.status || ''} ${r.gate_access || ''}`,
+  });
   const [hostels, setHostels] = useState([]);
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -141,7 +149,7 @@ const TenantListPage = () => {
     .filter((hostel) => !hostelFilter || String(hostel.id) === String(hostelFilter))
     .reduce((sum, hostel) => sum + (Number(hostel.capacity) || 0), 0);
   const bedCount = rooms.reduce((sum, room) => sum + (room.beds?.length || 0), 0);
-  const capacityLabel = capacity || bedCount;
+  const capacityLabel = bedCount || capacity;
 
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(rowKey(row)));
   const toggleAll = () => {
@@ -307,11 +315,11 @@ const TenantListPage = () => {
           <TableHead>
             <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', borderBottom: '1px solid #E6E8EF', py: 1.25 } }}>
               <TableCell padding="checkbox"><Checkbox size="small" checked={allChecked} onChange={toggleAll} /></TableCell>
-              <TableCell>TENANT</TableCell>
-              <TableCell>ROOM & BED</TableCell>
-              <TableCell>TYPE</TableCell>
-              <TableCell>STAY TIMELINE</TableCell>
-              <TableCell>STATUS & ACCESS</TableCell>
+              <SortableCell sortKey="tenant" orderBy={orderBy} order={order} onSort={handleSort}>TENANT</SortableCell>
+              <SortableCell sortKey="room" orderBy={orderBy} order={order} onSort={handleSort}>ROOM & BED</SortableCell>
+              <SortableCell sortKey="type" orderBy={orderBy} order={order} onSort={handleSort}>TYPE</SortableCell>
+              <SortableCell sortKey="timeline" orderBy={orderBy} order={order} onSort={handleSort}>STAY TIMELINE</SortableCell>
+              <SortableCell sortKey="status" orderBy={orderBy} order={order} onSort={handleSort}>STATUS & ACCESS</SortableCell>
               <TableCell align="right">ACTIONS</TableCell>
             </TableRow>
           </TableHead>
@@ -321,7 +329,7 @@ const TenantListPage = () => {
                 <TableCell colSpan={7} sx={{ py: 6, textAlign: 'center', color: '#64748B' }}>No residents match these filters</TableCell>
               </TableRow>
             )}
-            {rows.map((row) => {
+            {sortedRows.map((row) => {
               const name = tenantName(row);
               const phone = row.user?.phone;
               const open = row.gate_access === 'active';
@@ -363,7 +371,15 @@ const TenantListPage = () => {
                   </TableCell>
                   <TableCell>
                     <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700, mr: 0.5 }} />
-                    <Chip size="small" label={open ? 'Access Active' : 'Access Restricted'} sx={{ bgcolor: open ? '#E8F8EF' : '#FDECEC', color: open ? '#15803D' : '#DC2626', fontWeight: 700 }} />
+                    <Chip
+                      size="small"
+                      label={row.gate_access === 'not_created' ? 'Access Not Created' : (open ? 'Access Active' : 'Access Restricted')}
+                      sx={{
+                        bgcolor: row.gate_access === 'not_created' ? '#FEF3C7' : (open ? '#E8F8EF' : '#FDECEC'),
+                        color: row.gate_access === 'not_created' ? '#B45309' : (open ? '#15803D' : '#DC2626'),
+                        fontWeight: 700,
+                      }}
+                    />
                     {open && row.grace_days_left !== null && row.grace_days_left !== undefined && (
                       <Chip size="small" label={`Grace: ${row.grace_days_left}d left`} sx={{ ml: 0.5, bgcolor: '#FEF3C7', color: '#B45309', fontWeight: 700 }} />
                     )}
