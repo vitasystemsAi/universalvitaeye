@@ -95,35 +95,37 @@ function MonitoringView() {
   if (preview) {
     return (
       <>
-      <div className="absolute inset-0 bg-black">
-        {cams.error && (
-          <div className="absolute top-4 left-4 z-20 max-w-md">
-            <ErrorBanner error={cams.error} onRetry={cams.reload} />
+        <div className="absolute inset-0 flex bg-black">
+          <div className="relative min-h-0 min-w-0 flex-1">
+            {cams.error && (
+              <div className="absolute top-4 left-4 z-20 max-w-md">
+                <ErrorBanner error={cams.error} onRetry={cams.reload} />
+              </div>
+            )}
+            {cams.loading && !cams.data ? (
+              <div className="flex h-full items-center justify-center">
+                <LoadingBlock />
+              </div>
+            ) : (
+              <CameraWall
+                className="h-full rounded-none border-0"
+                cameras={cams.data ?? []}
+                busyId={busy}
+                canMonitor={can('cameras:monitor')}
+                onToggle={(camera) => void toggle(camera)}
+                onCameraChange={replace}
+                emptyHint="Ask an administrator to add an active camera for this organization."
+              />
+            )}
           </div>
-        )}
-        {cams.loading && !cams.data ? (
-          <div className="flex h-full items-center justify-center">
-            <LoadingBlock />
-          </div>
-        ) : (
-          <CameraWall
-            className="h-full rounded-none border-0"
-            cameras={cams.data ?? []}
-            busyId={busy}
-            canMonitor={can('cameras:monitor')}
-            onToggle={(camera) => void toggle(camera)}
-            onCameraChange={replace}
-            emptyHint="Ask an administrator to add an active camera for this organization."
-          />
-        )}
-        {recent.data && recent.data.length > 0 && (
-          <aside className="absolute top-16 right-4 bottom-20 z-20 w-96 overflow-y-auto rounded-xl bg-ink-950/80 ring-1 ring-white/10 backdrop-blur">
-            <p className="sticky top-0 border-b border-white/10 bg-ink-950/90 px-4 py-3 text-sm font-semibold text-ink-100">Live detections</p>
-            {detections}
-          </aside>
-        )}
-      </div>
-      <EvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />
+          {can('events:view') && (
+            <aside className="flex h-full w-80 shrink-0 flex-col overflow-hidden border-l border-white/10 bg-ink-950">
+              <p className="shrink-0 border-b border-white/10 px-4 py-3 text-sm font-semibold text-ink-100">Live detections</p>
+              <div className="min-h-0 flex-1 overflow-y-auto">{detections}</div>
+            </aside>
+          )}
+        </div>
+        <EvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />
       </>
     );
   }
