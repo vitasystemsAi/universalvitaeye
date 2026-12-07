@@ -2,8 +2,9 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab, Stack,
-  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha,
+  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha, IconButton,
 } from '@mui/material';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
 import AcUnitIcon from '@mui/icons-material/AcUnit';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
@@ -120,6 +121,9 @@ const RoomListPage = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [availability, setAvailability] = useState('');
   const [toggleTarget, setToggleTarget] = useState(null);
+  const [deleteRoomTarget, setDeleteRoomTarget] = useState(null);
+  const [deleteFloorOpen, setDeleteFloorOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [acFilter, setAcFilter] = useState('');
   const [upcomingVacates, setUpcomingVacates] = useState([]);
 
@@ -339,17 +343,24 @@ const RoomListPage = () => {
       ? `${busy} bed${busy === 1 ? ' is' : 's are'} occupied or reserved — transfer tenants before making it inactive`
       : isActive ? 'Active · click to make inactive' : 'Inactive · click to activate';
     return (
-      <Tooltip arrow title={hint}>
-        <span>
-          <Switch
-            size="small"
-            color="success"
-            checked={isActive}
-            disabled={blocked}
-            onChange={() => openToggle(row)}
-          />
-        </span>
-      </Tooltip>
+      <Stack direction="row" spacing={0.5} alignItems="center">
+        <Tooltip arrow title={hint}>
+          <span>
+            <Switch
+              size="small"
+              color="success"
+              checked={isActive}
+              disabled={blocked}
+              onChange={() => openToggle(row)}
+            />
+          </span>
+        </Tooltip>
+        <Tooltip arrow title="Delete room">
+          <IconButton size="small" color="error" onClick={() => setDeleteRoomTarget(row)}>
+            <DeleteOutlineIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Stack>
     );
   };
 
@@ -357,7 +368,10 @@ const RoomListPage = () => {
 
   return (
     <Box>
-      <PageHeader dense title="Rooms" subtitle="Every room, and how many beds are free." actionLabel="Add Room" actionTo="/rooms/new" />
+      <PageHeader
+        dense
+        title="Rooms"
+        subtitle={`${totalCount} rooms · ${rows.reduce((sum, r) => sum + (Number(busyBeds(r)) || 0), 0)} / ${rows.reduce((sum, r) => sum + (r.beds?.length || roomCapacity(r) || 0), 0)} beds occupied`} actionLabel="Add Room" actionTo="/rooms/new" />
 
       <FilterToolbar
         tabs={(
@@ -421,6 +435,17 @@ const RoomListPage = () => {
               <MenuItem value="">All</MenuItem>
               {floorOptions.map((f) => <MenuItem key={f} value={f}>Floor {f}</MenuItem>)}
             </TextField>
+            {hostelFilter && floorFilter && (
+              <Button
+                size="small"
+                color="error"
+                variant="outlined"
+                startIcon={<DeleteOutlineIcon />}
+                onClick={() => setDeleteFloorOpen(true)}
+              >
+                Delete Floor {floorFilter}
+              </Button>
+            )}
             <TextField select size="small" label="Type" value={typeFilter} onChange={withReset(setTypeFilter)} sx={selectSx}>
               <MenuItem value="">All types</MenuItem>
               {ROOM_TYPES.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
@@ -668,7 +693,74 @@ const RoomListPage = () => {
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    
+      <Dialog open={Boolean(deleteRoomTarget)} onClose={() => !deleting && setDeleteRoomTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Delete Room {deleteRoomTarget?.room_number}?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Active tenants in this room will be moved to Archive, pending rent dues will be removed, and paid payment history will be preserved.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDeleteRoomTarget(null)} disabled={deleting}>Cancel</Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={deleting}
+            onClick={async () => {
+              if (!deleteRoomTarget) return;
+              setDeleting(true);
+              try {
+                const hid = deleteRoomTarget.hostel_id || deleteRoomTarget.hostel?.id;
+                await api.delete(`/rooms/${deleteRoomTarget.id}`, { params: hid ? { hostelId: hid } : undefined });
+                enqueueSnackbar(`Room ${deleteRoomTarget.room_number} deleted`, { variant: 'success' });
+                setDeleteRoomTarget(null);
+                fetchRooms();
+              } catch (err) {
+                enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+              } finally {
+                setDeleting(false);
+              }
+            }}
+          >
+            {deleting ? 'Deleting...' : 'Delete Room'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={deleteFloorOpen} onClose={() => !deleting && setDeleteFloorOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Delete Floor {floorFilter}?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Every room on Floor {floorFilter} will be deleted. Active tenants will be moved to Archive, pending rent dues will be removed, and paid payment history will be preserved.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDeleteFloorOpen(false)} disabled={deleting}>Cancel</Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={deleting}
+            onClick={async () => {
+              setDeleting(true);
+              try {
+                await api.delete(`/rooms/floors/${floorFilter}`, { params: { hostelId: hostelFilter } });
+                enqueueSnackbar(`Floor ${floorFilter} deleted`, { variant: 'success' });
+                setDeleteFloorOpen(false);
+                setFloorFilter('');
+                fetchRooms();
+              } catch (err) {
+                enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+              } finally {
+                setDeleting(false);
+              }
+            }}
+          >
+            {deleting ? 'Deleting...' : `Delete Floor ${floorFilter}`}
+          </Button>
+        </DialogActions>
+      </Dialog>
+</Box>
   );
 };
 
