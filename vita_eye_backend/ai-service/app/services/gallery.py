@@ -29,6 +29,7 @@ log = logging.getLogger("vita.gallery")
 OUTLIER_GAP = 0.12
 CENTROID_WEIGHT = 0.8
 TEMPLATE_WEIGHT = 0.2
+PERSON_STATUSES = frozenset({"ACTIVE", "SUSPENDED", "INACTIVE"})
 
 
 def fuse_identity_score(centroid_similarity: float, template_max: float) -> float:
@@ -46,6 +47,7 @@ class Gallery:
     centroids: np.ndarray = field(default_factory=lambda: np.zeros((0, 128), dtype=np.float32))
     person_ids: list[str] = field(default_factory=list)
     person_names: dict[str, str] = field(default_factory=dict)
+    person_statuses: dict[str, str] = field(default_factory=dict)
     loaded_at: float = field(default_factory=time.time)
 
     @property
@@ -84,10 +86,16 @@ class Gallery:
             return None
         return self.person_names.get(person_id)
 
+    def status_for(self, person_id: Optional[str]) -> Optional[str]:
+        if not person_id:
+            return None
+        return self.person_statuses.get(person_id, "ACTIVE")
+
 
 def build_gallery(version: str, templates: list[dict], model_version: str) -> Gallery:
     person_index: dict[str, int] = {}
     names: dict[str, str] = {}
+    statuses: dict[str, str] = {}
     rows: list[np.ndarray] = []
     owners: list[int] = []
     weights: list[float] = []
@@ -106,6 +114,9 @@ def build_gallery(version: str, templates: list[dict], model_version: str) -> Ga
         raw_name = t.get("personName")
         if isinstance(raw_name, str) and raw_name.strip():
             names.setdefault(person_id, raw_name.strip())
+        raw_status = t.get("personStatus")
+        if raw_status in PERSON_STATUSES:
+            statuses.setdefault(person_id, raw_status)
         quality = t.get("qualityScore")
         weight = float(quality) if isinstance(quality, (int, float)) and float(quality) > 0 else 0.75
         rows.append(emb / n)
@@ -135,6 +146,7 @@ def build_gallery(version: str, templates: list[dict], model_version: str) -> Ga
         centroids=centroids,
         person_ids=persons,
         person_names=names,
+        person_statuses=statuses,
     )
 
 

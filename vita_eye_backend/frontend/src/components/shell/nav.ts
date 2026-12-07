@@ -2,6 +2,7 @@ import {
   Bell,
   Building2,
   Camera,
+  HardDrive,
   History,
   LayoutDashboard,
   MonitorPlay,
@@ -29,6 +30,7 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'dashboard:view', feature: 'dashboard', section: 'Operations' },
   { href: '/monitoring', label: 'Live Monitoring', icon: MonitorPlay, permission: 'cameras:view', feature: 'liveMonitoring', section: 'Operations' },
+  { href: '/recordings', label: 'Local recordings', icon: HardDrive, permission: 'cameras:monitor', feature: 'liveMonitoring', section: 'Operations' },
   { href: '/alerts', label: 'Unknown Alerts', icon: ShieldAlert, permission: 'events:view', feature: 'unknownAlerts', section: 'Operations' },
   { href: '/events', label: 'Detection History', icon: History, permission: 'events:view', feature: 'detectionHistory', section: 'Operations' },
   { href: '/notifications', label: 'Notifications', icon: Bell, permission: 'dashboard:view', feature: 'notifications', section: 'Operations' },

@@ -15,8 +15,8 @@ import { getSettings } from './settings.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
-import { fetchStayTenant, fetchStayTenants } from './vitaStayLink';
-import { mobileDigits, stayTenantReady } from './vitaStayLinkCode';
+import { STAY_LINK_STALE, fetchStayTenant, fetchStayTenants, lookupStayHostelById } from './vitaStayLink';
+import { LINK_CODE, mobileDigits, sameHostelName, stayTenantReady } from './vitaStayLinkCode';
 
 const MAX_TEMPLATES_PER_PERSON = 10;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -39,12 +39,13 @@ function present(p: RegisteredPerson, templateCount?: number) {
     statusChangedAt: p.statusChangedAt,
     canDiscard: canDiscardRegistration(p.enrollmentStatus, templateCount ?? p.templates?.length ?? 0),
     ...deletionHold(p.status, p.statusChangedAt),
+    vitaStay: p.stayStatus ? { status: p.stayStatus, reason: p.stayReason, changedAt: p.staySyncedAt } : null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
 }
 
-async function galleryChanged(organizationId: string) {
+export async function galleryChanged(organizationId: string) {
   try {
     const version = await bumpGalleryVersion(organizationId);
     await syncPolicyToStreams(organizationId, version);
@@ -162,15 +163,59 @@ async function assertHostelTenant(
   }
 }
 
-async function linkedStayCode(organizationId: string) {
-  const org = await Organization.findByPk(organizationId);
-  if (!org?.vitaStayLinkCode) throw AppError.conflict('This hostel is not linked to Vita Stay. The platform owner enters the 12-digit code first.');
-  return org.vitaStayLinkCode;
+function staleLink(org: Organization) {
+  const hostel = org.vitaStayHostelName ? `"${org.vitaStayHostelName}"` : 'this hostel';
+  return new AppError(
+    409,
+    STAY_LINK_STALE,
+    `Vita Stay no longer recognises the link code saved for ${hostel}. In Vita Stay, open Hostels, then ${hostel}, and copy the Vita Eye link code. The platform owner pastes it under Clients, then Update link.`,
+  );
 }
 
+/** The hostel at the saved id still counts only when its name matches, so a different Vita Stay database is never linked silently. */
+async function relinkStay(org: Organization, userId: string | null): Promise<string> {
+  if (!org.vitaStayHostelId) throw staleLink(org);
+  let stay: Awaited<ReturnType<typeof lookupStayHostelById>>;
+  try {
+    stay = await lookupStayHostelById(org.vitaStayHostelId);
+  } catch (err) {
+    if (err instanceof AppError && err.status === 404) throw staleLink(org);
+    throw err;
+  }
+  if (!LINK_CODE.test(stay.linkCode) || !sameHostelName(stay.name, org.vitaStayHostelName)) throw staleLink(org);
+  const taken = await Organization.findOne({ where: { vitaStayLinkCode: stay.linkCode } });
+  if (taken && taken.id !== org.id) throw staleLink(org);
+  const previous = org.vitaStayLinkCode;
+  await org.update({ vitaStayLinkCode: stay.linkCode, vitaStayHostelName: stay.name });
+  await audit({
+    organizationId: org.id,
+    userId,
+    action: 'VITA_STAY_RELINKED',
+    entityType: 'organization',
+    entityId: org.id,
+    ipAddress: null,
+    metadata: { hostelId: stay.hostelId, hostelName: stay.name, previousCodeEnding: previous?.slice(-4) ?? null },
+  });
+  logger.info({ organizationId: org.id, hostelId: stay.hostelId }, 'Vita Stay link code refreshed');
+  return stay.linkCode;
+}
+
+/** Calls Vita Stay with the organization's link code, refreshing a stale code once. */
+export async function withLinkedStay<T>(organizationId: string, userId: string | null, run: (code: string) => Promise<T>): Promise<T> {
+  const org = await Organization.findByPk(organizationId);
+  if (!org?.vitaStayLinkCode) throw AppError.conflict('This hostel is not linked to Vita Stay. The platform owner enters the 12-digit code first.');
+  try {
+    return await run(org.vitaStayLinkCode);
+  } catch (err) {
+    if (!(err instanceof AppError) || err.code !== STAY_LINK_STALE) throw err;
+    return run(await relinkStay(org, userId));
+  }
+}
+
+const withStayCode = <T>(ctx: AuthContext, run: (code: string) => Promise<T>) => withLinkedStay(ctx.organizationId, ctx.userId, run);
+
 export async function searchStayTenants(ctx: AuthContext, q: string) {
-  const code = await linkedStayCode(ctx.organizationId);
-  const tenants = await fetchStayTenants(code, q);
+  const tenants = await withStayCode(ctx, (code) => fetchStayTenants(code, q));
   const mobiles = tenants.map((tenant) => mobileDigits(tenant.mobile)).filter((mobile): mobile is string => Boolean(mobile));
   const existing = mobiles.length
     ? await RegisteredPerson.findAll({ where: { organizationId: ctx.organizationId, referenceId: mobiles }, attributes: ['id', 'referenceId'] })
@@ -191,8 +236,7 @@ export async function searchStayTenants(ctx: AuthContext, q: string) {
 }
 
 export async function createPersonFromStay(ctx: AuthContext, stayTenantId: number, ip: string | null) {
-  const code = await linkedStayCode(ctx.organizationId);
-  const tenant = await fetchStayTenant(code, stayTenantId);
+  const tenant = await withStayCode(ctx, (code) => fetchStayTenant(code, stayTenantId));
   const mobile = mobileDigits(tenant.mobile);
   const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
   if (!gate.ready || !mobile) throw AppError.validation([{ path: 'stayTenantId', message: gate.blockedReason || 'This tenant cannot be enrolled yet' }]);
@@ -251,7 +295,7 @@ export async function updatePerson(
       metadata: statusChanged ? { from, to: input.status } : { fields: Object.keys(input) },
     }, transaction);
   });
-  if (statusChanged && (from === 'ACTIVE' || input.status === 'ACTIVE')) await galleryChanged(ctx.organizationId);
+  if (statusChanged) await galleryChanged(ctx.organizationId);
   return getPerson(ctx, id);
 }
 
@@ -271,7 +315,7 @@ export async function setStatus(ctx: AuthContext, id: string, status: PersonStat
       metadata: { from, to: status },
     }, transaction);
   });
-  if (from === 'ACTIVE' || status === 'ACTIVE') await galleryChanged(ctx.organizationId);
+  await galleryChanged(ctx.organizationId);
   return getPerson(ctx, id);
 }
 

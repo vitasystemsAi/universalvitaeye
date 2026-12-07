@@ -212,6 +212,7 @@ class RecognitionPipeline:
                         "label": display,
                         "personId": disp_person,
                         "personName": gallery.name_for(disp_person) if display == "KNOWN" else None,
+                        "personStatus": gallery.status_for(disp_person) if display == "KNOWN" else None,
                         "similarity": None if disp_sim is None else round(disp_sim, 4),
                         "quality": round(q.score, 4),
                     }

@@ -477,7 +477,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
           return 'ok';
         }
         if (ack.ok) {
-          for (const a of ack.alerts ?? []) playAlert(a.eventType, a.id);
+          for (const a of ack.alerts ?? []) playAlert(a.eventType === 'UNKNOWN' ? 'UNKNOWN' : 'UNCERTAIN', a.id);
           const done = performance.now();
           const gap = lastProcessedAt.current ? done - lastProcessedAt.current : 0;
           lastProcessedAt.current = done;

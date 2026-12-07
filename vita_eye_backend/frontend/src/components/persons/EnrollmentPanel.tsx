@@ -123,8 +123,8 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
 
   const inactive = person.status !== 'ACTIVE';
   const holdReason = person.status === 'SUSPENDED'
-    ? 'This person is suspended and is not in recognition. Make them active before enrolling biometric data.'
-    : 'This person is inactive and is not in recognition. Retrieve them to active before enrolling biometric data.';
+    ? 'This person is suspended. They are still recognised and flagged as Suspended. Make them active before enrolling new biometric data.'
+    : 'This person is inactive. They are still recognised and flagged as Inactive. Retrieve them to active before enrolling new biometric data.';
   const consentLooksLikeOtherId =
     consentReference.trim().length >= 3 &&
     consentReference.trim().toLowerCase() !== person.referenceId.trim().toLowerCase();

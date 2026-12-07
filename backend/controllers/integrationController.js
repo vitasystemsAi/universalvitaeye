@@ -1,7 +1,9 @@
 const { Op } = require('sequelize');
-const { Hostel, User } = require('../models');
+const { Hostel, User, GatePass } = require('../models');
 const { success, error } = require('../utils/response');
 const { getModelsForHostel } = require('../helpers/hostelContext');
+const { ensureEyeLinkCode } = require('../services/eyeLinkCode');
+const { tenantStanding, standingsByMobile, mobileDigits } = require('../services/eyeStanding');
 
 const likeOf = (q) => `%${String(q).replace(/[\\%_]/g, '').slice(0, 80)}%`;
 
@@ -29,6 +31,8 @@ const presentHostel = (hostel) => ({
   contactEmail: hostel.contact_email,
   status: hostel.status,
 });
+
+const unknownCode = (res) => error(res, 'No Vita Stay hostel uses that code', 404, { reason: 'link_code_unknown' });
 
 async function loadTenants(hostel, where, limit) {
   const ctx = await getModelsForHostel(hostel);
@@ -58,8 +62,21 @@ async function loadTenants(hostel, where, limit) {
 exports.hostel = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
-    if (!hostel) return error(res, 'No Vita Stay hostel uses that code', 404);
+    if (!hostel) return unknownCode(res);
     return success(res, presentHostel(hostel));
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.hostelById = async (req, res, next) => {
+  try {
+    const hostelId = Number(req.params.hostelId);
+    if (!Number.isInteger(hostelId) || hostelId < 1) return error(res, 'Hostel not found', 404);
+    const hostel = await Hostel.findByPk(hostelId);
+    if (!hostel) return error(res, 'Hostel not found', 404);
+    const linkCode = await ensureEyeLinkCode(hostel);
+    return success(res, { ...presentHostel(hostel), linkCode });
   } catch (err) {
     next(err);
   }
@@ -68,7 +85,7 @@ exports.hostel = async (req, res, next) => {
 exports.tenants = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
-    if (!hostel) return error(res, 'No Vita Stay hostel uses that code', 404);
+    if (!hostel) return unknownCode(res);
     const q = String(req.query.q || '').trim();
     const safe = q.replace(/[\\%_]/g, '');
     if (safe.length < 2) return error(res, 'Type at least 2 letters of the name', 400);
@@ -91,10 +108,50 @@ exports.tenants = async (req, res, next) => {
   }
 };
 
+exports.standings = async (req, res, next) => {
+  try {
+    const hostel = await findHostel(req.params.code);
+    if (!hostel) return unknownCode(res);
+    const ctx = await getModelsForHostel(hostel);
+    const tenants = await ctx.models.Tenant.findAll({
+      where: { hostel_id: hostel.id },
+      attributes: ['id', 'user_id', 'full_name', 'status'],
+      limit: 10000,
+    });
+    const userIds = [...new Set(tenants.map((tenant) => tenant.user_id).filter(Boolean))];
+    const users = userIds.length
+      ? await User.findAll({ where: { id: userIds }, attributes: ['id', 'first_name', 'last_name', 'phone'] })
+      : [];
+    const byUser = new Map(users.map((user) => [user.id, user]));
+    const passes = await GatePass.findAll({
+      where: { hostel_id: hostel.id, person_type: 'resident' },
+      attributes: ['person_id', 'access', 'hold_reason'],
+    });
+    const passesOf = new Map();
+    passes.forEach((pass) => {
+      const list = passesOf.get(pass.person_id) || [];
+      list.push(pass);
+      passesOf.set(pass.person_id, list);
+    });
+    const rows = tenants.map((tenant) => {
+      const user = byUser.get(tenant.user_id);
+      return {
+        stayTenantId: tenant.id,
+        name: tenantName(tenant, user),
+        mobile: mobileDigits(user?.phone),
+        ...tenantStanding(tenant.status, passesOf.get(tenant.id)),
+      };
+    });
+    return success(res, { checkedAt: new Date().toISOString(), standings: standingsByMobile(rows) });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.tenant = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
-    if (!hostel) return error(res, 'No Vita Stay hostel uses that code', 404);
+    if (!hostel) return unknownCode(res);
     const stayTenantId = Number(req.params.tenantId);
     if (!Number.isInteger(stayTenantId) || stayTenantId < 1) return error(res, 'Tenant not found', 404);
     const rows = await loadTenants(hostel, { id: stayTenantId }, 1);

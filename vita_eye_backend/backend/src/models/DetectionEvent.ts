@@ -3,6 +3,7 @@ import { sequelize } from '../config/database';
 import type { Camera } from './Camera';
 import type { RegisteredPerson } from './Person';
 import type { User } from './User';
+import type { PersonStatus } from '../utils/personStatus';
 
 export type EventType = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN';
 export type ReviewStatus = 'NEW' | 'ACKNOWLEDGED' | 'INVESTIGATING' | 'RESOLVED';
@@ -20,6 +21,7 @@ export class DetectionEvent extends Model<InferAttributes<DetectionEvent>, Infer
   declare organizationId: string;
   declare cameraId: string;
   declare registeredPersonId: string | null;
+  declare personStatus: CreationOptional<PersonStatus | null>;
   declare eventType: EventType;
   declare confidenceScore: number | null;
   declare qualityScore: number | null;
@@ -51,6 +53,7 @@ DetectionEvent.init(
     organizationId: { type: DataTypes.UUID, allowNull: false },
     cameraId: { type: DataTypes.UUID, allowNull: false },
     registeredPersonId: { type: DataTypes.UUID, allowNull: true },
+    personStatus: { type: DataTypes.ENUM('ACTIVE', 'SUSPENDED', 'INACTIVE'), allowNull: true },
     eventType: { type: DataTypes.ENUM('KNOWN', 'UNKNOWN', 'UNCERTAIN'), allowNull: false },
     confidenceScore: { type: DataTypes.DECIMAL(6, 4), allowNull: true, get: decimalGetter('confidenceScore') },
     qualityScore: { type: DataTypes.DECIMAL(6, 4), allowNull: true, get: decimalGetter('qualityScore') },

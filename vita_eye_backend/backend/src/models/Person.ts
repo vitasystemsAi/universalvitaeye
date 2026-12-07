@@ -12,6 +12,9 @@ export class RegisteredPerson extends Model<InferAttributes<RegisteredPerson>, I
   declare department: string | null;
   declare status: CreationOptional<'ACTIVE' | 'SUSPENDED' | 'INACTIVE'>;
   declare statusChangedAt: CreationOptional<Date>;
+  declare stayStatus: CreationOptional<'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null>;
+  declare stayReason: CreationOptional<string | null>;
+  declare staySyncedAt: CreationOptional<Date | null>;
   declare enrollmentStatus: CreationOptional<EnrollmentStatus>;
   declare legalBasis: CreationOptional<string | null>;
   declare consentReference: CreationOptional<string | null>;
@@ -33,6 +36,9 @@ RegisteredPerson.init(
     department: { type: DataTypes.STRING(120), allowNull: true },
     status: { type: DataTypes.ENUM('ACTIVE', 'SUSPENDED', 'INACTIVE'), allowNull: false, defaultValue: 'ACTIVE' },
     statusChangedAt: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
+    stayStatus: { type: DataTypes.ENUM('ACTIVE', 'SUSPENDED', 'INACTIVE'), allowNull: true },
+    stayReason: { type: DataTypes.STRING(255), allowNull: true },
+    staySyncedAt: { type: DataTypes.DATE(3), allowNull: true },
     enrollmentStatus: {
       type: DataTypes.ENUM('PENDING', 'ENROLLED', 'FAILED', 'REVOKED'),
       allowNull: false,

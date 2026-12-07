@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { EventTypeBadge, ReviewBadge } from '@/components/badges';
+import { EventTypeBadge, PersonStatusBadge, ReviewBadge } from '@/components/badges';
 import { EvidenceViewer } from '@/components/events/EvidenceImage';
 import { RESOLUTIONS, ReviewActions } from '@/components/events/ReviewActions';
 import { RequirePermission } from '@/components/RequirePermission';
@@ -53,11 +53,22 @@ function EventDetailView() {
   return (
     <>
       <PageHeader
-        title={e.eventType === 'UNKNOWN' ? 'Unrecognized person detection' : e.eventType === 'UNCERTAIN' ? 'Uncertain match' : 'Registered person detected'}
+        title={
+          e.eventType === 'UNKNOWN'
+            ? 'Unrecognized person detection'
+            : e.eventType === 'UNCERTAIN'
+              ? 'Uncertain match'
+              : e.personStatus === 'SUSPENDED'
+                ? 'Suspended person detected'
+                : e.personStatus === 'INACTIVE'
+                  ? 'Inactive person detected'
+                  : 'Registered person detected'
+        }
         icon={<FileText className="h-5 w-5" />}
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             <EventTypeBadge type={e.eventType} />
+            {e.personStatus && e.personStatus !== 'ACTIVE' && <PersonStatusBadge status={e.personStatus} />}
             <ReviewBadge status={e.reviewStatus} />
             <span className="font-mono text-xs text-ink-400">{e.id}</span>
           </span>

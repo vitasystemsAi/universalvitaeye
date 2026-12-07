@@ -31,6 +31,8 @@ export interface FrameFace {
   bbox: [number, number, number, number];
   label: FaceLabel;
   personId: string | null;
+  personName?: string | null;
+  personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null;
   similarity: number | null;
   quality: number;
 }

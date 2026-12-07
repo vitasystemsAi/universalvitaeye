@@ -7,6 +7,7 @@ import type { Camera } from '@/lib/types';
 
 export interface EventFilterState {
   type: string;
+  personStatus: string;
   reviewStatus: string;
   cameraId: string;
   site: string;
@@ -15,12 +16,13 @@ export interface EventFilterState {
   search: string;
 }
 
-export const EMPTY_FILTERS: EventFilterState = { type: '', reviewStatus: '', cameraId: '', site: '', from: '', to: '', search: '' };
+export const EMPTY_FILTERS: EventFilterState = { type: '', personStatus: '', reviewStatus: '', cameraId: '', site: '', from: '', to: '', search: '' };
 
 /** Converts local datetime-input values to ISO timestamps for the API. */
 export function filtersToQuery(f: EventFilterState) {
   return {
     type: f.type,
+    personStatus: f.personStatus,
     reviewStatus: f.reviewStatus,
     cameraId: f.cameraId,
     site: f.site,
@@ -30,11 +32,11 @@ export function filtersToQuery(f: EventFilterState) {
   };
 }
 
-export function EventFilters({ value, onChange, lockType }: { value: EventFilterState; onChange: (v: EventFilterState) => void; lockType?: boolean }) {
+export function EventFilters({ value, onChange, lockType, lockPersonStatus }: { value: EventFilterState; onChange: (v: EventFilterState) => void; lockType?: boolean; lockPersonStatus?: boolean }) {
   const cams = useApi<Camera[]>('/cameras', { pageSize: 200 });
   const sites = (cams.raw?.sites as string[] | undefined) ?? [];
   const set = (k: keyof EventFilterState, v: string) => onChange({ ...value, [k]: v });
-  const active = Object.entries(value).some(([k, v]) => v && !(lockType && k === 'type'));
+  const active = Object.entries(value).some(([k, v]) => v && !(lockType && k === 'type') && !(lockPersonStatus && k === 'personStatus'));
 
   return (
     <div className="flex flex-wrap items-end gap-3 border-b border-ink-700/70 p-4">
@@ -49,6 +51,15 @@ export function EventFilters({ value, onChange, lockType }: { value: EventFilter
           <option value="UNKNOWN">Unrecognized</option>
           <option value="UNCERTAIN">Uncertain</option>
           <option value="UNKNOWN,UNCERTAIN">Unrecognized + uncertain</option>
+        </Select>
+      )}
+      {!lockPersonStatus && (
+        <Select className="w-52" value={value.personStatus} onChange={(e) => set('personStatus', e.target.value)} aria-label="Person standing">
+          <option value="">All standings</option>
+          <option value="ACTIVE">Active only</option>
+          <option value="SUSPENDED,INACTIVE">Suspended + inactive</option>
+          <option value="SUSPENDED">Suspended</option>
+          <option value="INACTIVE">Inactive</option>
         </Select>
       )}
       <Select className="w-44" value={value.reviewStatus} onChange={(e) => set('reviewStatus', e.target.value)} aria-label="Review status">
@@ -86,7 +97,15 @@ export function EventFilters({ value, onChange, lockType }: { value: EventFilter
         <Input type="datetime-local" className="w-52" value={value.to} onChange={(e) => set('to', e.target.value)} />
       </div>
       {active && (
-        <Button variant="ghost" icon={<X className="h-4 w-4" />} onClick={() => onChange({ ...EMPTY_FILTERS, type: lockType ? value.type : '' })}>
+        <Button
+          variant="ghost"
+          icon={<X className="h-4 w-4" />}
+          onClick={() => onChange({
+            ...EMPTY_FILTERS,
+            type: lockType ? value.type : '',
+            personStatus: lockPersonStatus ? value.personStatus : '',
+          })}
+        >
           Clear
         </Button>
       )}

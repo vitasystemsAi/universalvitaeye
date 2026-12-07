@@ -1,0 +1,68 @@
+import type { LocalRecordingSettings } from './types';
+import { LOCAL_RETENTION_DEFAULT } from './types';
+
+const DB_NAME = 'vita-eye-local-recordings';
+const DB_VERSION = 1;
+const STORE = 'meta';
+
+type MetaKey = 'settings' | 'directory';
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Could not open local recording storage'));
+  });
+}
+
+async function getMeta<T>(key: MetaKey): Promise<T | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readonly');
+    const req = tx.objectStore(STORE).get(key);
+    req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+    req.onerror = () => reject(req.error ?? new Error('Could not read local recording settings'));
+  });
+}
+
+async function setMeta(key: MetaKey, value: unknown): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not save local recording settings'));
+  });
+}
+
+export async function loadSettings(): Promise<LocalRecordingSettings> {
+  const saved = await getMeta<LocalRecordingSettings>('settings');
+  if (saved?.retentionDays && saved.folderName) return saved;
+  return { retentionDays: LOCAL_RETENTION_DEFAULT, folderName: '', updatedAt: new Date().toISOString() };
+}
+
+export async function saveSettings(settings: LocalRecordingSettings): Promise<void> {
+  await setMeta('settings', settings);
+}
+
+export async function loadDirectory(): Promise<FileSystemDirectoryHandle | null> {
+  return getMeta<FileSystemDirectoryHandle>('directory');
+}
+
+export async function saveDirectory(handle: FileSystemDirectoryHandle): Promise<void> {
+  await setMeta('directory', handle);
+}
+
+export async function clearDirectory(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).delete('directory');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not clear the saved folder'));
+  });
+}

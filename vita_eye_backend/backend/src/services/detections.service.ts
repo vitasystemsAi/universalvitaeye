@@ -13,10 +13,12 @@ import { countUnrecognizedToday, notifyForEvent } from './notifications.service'
 import { assertCameraInScope, cameraScopeWhere } from './scope';
 import { getSettings } from './settings.service';
 import { organizationStorageBytes } from './storageUsage.service';
+import type { PersonStatus } from '../utils/personStatus';
 import type { AuthContext } from '../types/auth';
 
 const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024;
 const EVIDENCE_ORDER: Record<string, number> = { FACE: 0, SNAPSHOT: 1, CLIP: 2 } satisfies Record<EvidenceType, number>;
+const PERSON_STATUSES = new Set<PersonStatus>(['ACTIVE', 'SUSPENDED', 'INACTIVE']);
 
 function decodeJpeg(b64: string | null | undefined): Buffer | null {
   if (!b64) return null;
@@ -30,9 +32,11 @@ export function presentEventSummary(e: DetectionEvent) {
   const face = all.find((v) => v.evidenceType === 'FACE');
   const scene = all.find((v) => v.evidenceType === 'SNAPSHOT');
   const evidence = face ?? scene;
+  const personStatus = e.personStatus && PERSON_STATUSES.has(e.personStatus) ? e.personStatus : null;
   return {
     id: e.id,
     eventType: e.eventType,
+    personStatus,
     confidenceScore: e.confidenceScore,
     qualityScore: e.qualityScore,
     eventTimestamp: e.eventTimestamp,
@@ -72,17 +76,22 @@ export async function recordEvents(organizationId: string, camera: Camera, event
   for (const ev of events) {
     let eventType: EventType = ev.eventType;
     let personId = ev.personId;
+    let personStatus: PersonStatus | null = null;
 
     if (eventType === 'KNOWN') {
+      // Suspended and inactive stay in the gallery so they are recognised and flagged, not treated as unknown.
       const person = personId
-        ? await RegisteredPerson.findOne({ where: { id: personId, organizationId, status: 'ACTIVE' } })
+        ? await RegisteredPerson.findOne({ where: { id: personId, organizationId } })
         : null;
       if (!person) {
         // Gallery changed between recognition and persistence; do not attribute identity.
         eventType = 'UNCERTAIN';
         personId = null;
-      } else if (!settings.events.recordKnownEvents) {
-        continue;
+      } else {
+        personStatus = person.status;
+        const restricted = personStatus !== 'ACTIVE';
+        // Active known faces can be skipped when history is quiet; restricted sightings are always kept.
+        if (!restricted && !settings.events.recordKnownEvents) continue;
       }
     } else {
       personId = null;
@@ -90,7 +99,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
 
     let cooldownKey: string | null = null;
     if (eventType === 'KNOWN' && settings.events.knownCooldownSec > 0) {
-      cooldownKey = `vita:cooldown:known:${camera.id}:${personId}`;
+      cooldownKey = `vita:cooldown:known:${camera.id}:${personId}:${personStatus ?? 'ACTIVE'}`;
       const fresh = await redis.set(cooldownKey, '1', 'EX', settings.events.knownCooldownSec, 'NX');
       if (!fresh) continue;
     }
@@ -107,6 +116,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
         }
       }
       const ts = new Date(ev.timestamp);
+      const activeKnown = eventType === 'KNOWN' && personStatus === 'ACTIVE';
       const event = await sequelize.transaction(async (transaction) => {
         const row = await DetectionEvent.create(
           {
@@ -114,14 +124,15 @@ export async function recordEvents(organizationId: string, camera: Camera, event
             cameraId: camera.id,
             registeredPersonId: personId,
             eventType,
+            personStatus,
             confidenceScore: ev.confidence,
             qualityScore: ev.quality,
             modelVersion: ev.modelVersion,
             trackId: ev.trackId,
             framesObserved: ev.framesObserved,
             eventTimestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
-            reviewStatus: eventType === 'KNOWN' ? 'RESOLVED' : 'NEW',
-            resolution: eventType === 'KNOWN' ? 'AUTO_KNOWN' : null,
+            reviewStatus: activeKnown ? 'RESOLVED' : 'NEW',
+            resolution: activeKnown ? 'AUTO_KNOWN' : null,
           },
           { transaction },
         );
@@ -169,6 +180,7 @@ export interface EventFilters {
   order: 'asc' | 'desc';
   sort: 'eventTimestamp' | 'eventType' | 'reviewStatus' | 'confidenceScore';
   type?: EventType[];
+  personStatus?: PersonStatus[];
   reviewStatus?: ReviewStatus[];
   cameraId?: string;
   personId?: string;
@@ -181,6 +193,7 @@ export interface EventFilters {
 function buildQuery(ctx: AuthContext, f: EventFilters) {
   const where: Record<string | symbol, unknown> = { organizationId: ctx.organizationId };
   if (f.type) where.eventType = { [Op.in]: f.type };
+  if (f.personStatus) where.personStatus = { [Op.in]: f.personStatus };
   if (f.reviewStatus) where.reviewStatus = { [Op.in]: f.reviewStatus };
   if (f.cameraId) where.cameraId = f.cameraId;
   if (f.personId) where.registeredPersonId = f.personId;

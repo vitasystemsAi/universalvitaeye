@@ -4,6 +4,7 @@ import { logger } from '../config/logger';
 import { MAINTENANCE_QUEUE } from './queues';
 import { runRetention } from './retention';
 import { reconcileCameras } from '../services/ingestion.service';
+import { syncAllStayStandings } from '../services/stayStanding.service';
 
 export function startMaintenanceWorker() {
   const worker = new Worker(
@@ -11,6 +12,7 @@ export function startMaintenanceWorker() {
     async (job) => {
       if (job.name === 'camera-health') return reconcileCameras();
       if (job.name === 'retention') return runRetention();
+      if (job.name === 'stay-standing') return syncAllStayStandings();
       return undefined;
     },
     { connection: bullConnection(), concurrency: 1 },

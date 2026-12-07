@@ -3,6 +3,7 @@ import { csvEnum, paginationSchema } from '../utils/http';
 
 export const listEventsSchema = paginationSchema.extend({
   type: csvEnum(['KNOWN', 'UNKNOWN', 'UNCERTAIN'] as const).optional(),
+  personStatus: csvEnum(['ACTIVE', 'SUSPENDED', 'INACTIVE'] as const).optional(),
   reviewStatus: csvEnum(['NEW', 'ACKNOWLEDGED', 'INVESTIGATING', 'RESOLVED'] as const).optional(),
   cameraId: z.string().uuid().optional(),
   personId: z.string().uuid().optional(),

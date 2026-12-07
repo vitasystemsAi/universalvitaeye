@@ -22,13 +22,14 @@ export async function bumpGalleryVersion(organizationId: string): Promise<string
 export { templateAad };
 
 /**
- * Decrypted gallery for the AI service only (internal endpoint). Includes templates of ACTIVE,
- * ENROLLED, non-deleted persons of a single organization.
+ * Decrypted gallery for the AI service only (internal endpoint). Includes templates of ENROLLED,
+ * non-deleted persons of a single organization. Suspended and inactive people stay in the gallery
+ * so they are recognised and flagged instead of being reported as unknown faces.
  */
 export async function loadGallery(organizationId: string) {
   const persons = await RegisteredPerson.findAll({
-    where: { organizationId, status: 'ACTIVE', enrollmentStatus: 'ENROLLED', deletedAt: { [Op.is]: null } },
-    attributes: ['id', 'personName'],
+    where: { organizationId, enrollmentStatus: 'ENROLLED', deletedAt: { [Op.is]: null } },
+    attributes: ['id', 'personName', 'status'],
     include: [{ model: FaceTemplate.scope('withEmbedding'), as: 'templates', required: true }],
   });
   const templates = persons.flatMap((p) =>
@@ -39,6 +40,7 @@ export async function loadGallery(organizationId: string) {
             templateId: t.id,
             personId: p.id,
             personName: p.personName,
+            personStatus: p.status,
             modelVersion: t.modelVersion,
             qualityScore: t.qualityScore,
             embedding: cipher.decryptEmbedding(t.encryptedEmbedding, templateAad(t.id, p.id)),

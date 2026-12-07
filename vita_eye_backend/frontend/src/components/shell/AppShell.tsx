@@ -81,20 +81,24 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
   const router = useRouter();
   const { can, hasFeature } = useAuth();
   useSocketEvent<EventSummary>('event:new', (e) => {
-    if (!can('events:view') || !hasFeature('unknownAlerts') || e.eventType === 'KNOWN') return;
-    playAlert(e.eventType, e.id);
+    if (!can('events:view') || !hasFeature('unknownAlerts')) return;
+    const restricted = e.eventType === 'KNOWN' && (e.personStatus === 'SUSPENDED' || e.personStatus === 'INACTIVE');
+    if (e.eventType === 'KNOWN' && !restricted) return;
+    playAlert(e.eventType === 'UNKNOWN' ? 'UNKNOWN' : 'UNCERTAIN', e.id);
     if (!toasts) return;
     const where = e.camera ? `${e.camera.name} · ${e.camera.location}` : 'Unknown camera';
+    const who = e.person?.name ? `${e.person.name}. ` : '';
     const tally = e.eventType === 'UNKNOWN' && e.unrecognizedToday != null ? ` Unrecognized today: ${e.unrecognizedToday}.` : '';
-    notify(
-      e.eventType === 'UNKNOWN' ? 'error' : 'warning',
-      e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review',
-      e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`,
-    );
+    const title = restricted
+      ? e.personStatus === 'SUSPENDED' ? 'Suspended person detected' : 'Inactive person detected'
+      : e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review';
+    const detail = restricted
+      ? `${who}${where}. Open Detection History → Suspended & inactive.`
+      : e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`;
+    notify(restricted ? 'warning' : e.eventType === 'UNKNOWN' ? 'error' : 'warning', title, detail);
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-      const body = e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : where;
-      const n = new Notification('VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
-      n.onclick = () => router.push(`/events/${e.id}`);
+      const n = new Notification('VITA EYE alert', { body: detail, tag: e.id, icon: '/icon-192.png' });
+      n.onclick = () => router.push(restricted ? '/events?tab=restricted' : `/events/${e.id}`);
     }
   });
   return null;

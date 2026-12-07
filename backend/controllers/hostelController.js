@@ -270,7 +270,10 @@ exports.getById = async (req, res, next) => {
       rooms = [];
     }
 
+    const seesLinkCode = ['owner', 'super_admin'].includes(req.user.role);
+    if (seesLinkCode) await require('../services/eyeLinkCode').ensureEyeLinkCode(hostel);
     const payload = withEntitlements(hostel);
+    if (!seesLinkCode) delete payload.eye_link_code;
     payload.rooms = rooms;
     return success(res, payload);
   } catch (err) {

@@ -3,7 +3,7 @@
 import { ImageIcon, Inbox } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import { EventTypeBadge, ReviewBadge } from '@/components/badges';
+import { EventTypeBadge, PersonStatusBadge, ReviewBadge } from '@/components/badges';
 import { EvidenceLightbox, EvidenceThumb, useEvidenceImages } from '@/components/events/EvidenceThumbnails';
 import { EmptyState, LoadingBlock } from '@/components/ui/primitives';
 import { useAuth } from '@/lib/auth';
@@ -48,7 +48,10 @@ export function EventsTable({ events, loading, compact, emptyText = 'No detectio
                 <p className="text-[11px] text-ink-400">{fmtRelative(e.eventTimestamp)}</p>
               </td>
               <td className="table-cell">
-                <EventTypeBadge type={e.eventType} />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <EventTypeBadge type={e.eventType} />
+                  {e.personStatus && e.personStatus !== 'ACTIVE' && <PersonStatusBadge status={e.personStatus} />}
+                </div>
               </td>
               {!compact && (
                 <td className="table-cell">
@@ -70,7 +73,7 @@ export function EventsTable({ events, loading, compact, emptyText = 'No detectio
                 </p>
               </td>
               <td className="table-cell tabular-nums">{fmtScore(e.confidenceScore)}</td>
-              <td className="table-cell">{e.eventType === 'KNOWN' && e.reviewStatus === 'RESOLVED' ? <span className="text-xs text-ink-400">Auto-resolved</span> : <ReviewBadge status={e.reviewStatus} />}</td>
+              <td className="table-cell">{e.eventType === 'KNOWN' && e.personStatus === 'ACTIVE' && e.reviewStatus === 'RESOLVED' ? <span className="text-xs text-ink-400">Auto-resolved</span> : <ReviewBadge status={e.reviewStatus} />}</td>
               {!canViewEvidence && <td className="table-cell">{e.hasEvidence && <ImageIcon className="h-4 w-4 text-ink-400" aria-label="Has evidence" />}</td>}
             </tr>
           ))}

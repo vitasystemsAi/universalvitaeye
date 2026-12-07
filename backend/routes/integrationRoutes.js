@@ -17,8 +17,10 @@ const requireLinkKey = (req, res, next) => {
 };
 
 router.use(requireLinkKey);
+router.get('/hostels/:hostelId', controller.hostelById);
 router.get('/:code', controller.hostel);
 router.get('/:code/tenants', controller.tenants);
+router.get('/:code/standings', controller.standings);
 router.get('/:code/tenants/:tenantId', controller.tenant);
 
 module.exports = router;

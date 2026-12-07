@@ -25,15 +25,15 @@ const TABS: Array<{ value: Tab; label: string }> = [
 ];
 
 const TAB_NOTE: Record<Tab, string> = {
-  ACTIVE: 'Enrolled people are included in recognition. Not enrolled registrations can be edited or deleted immediately, because no face is stored. Suspend pauses an enrolled person, or mark them inactive when they should leave.',
-  SUSPENDED: 'Suspended people are out of recognition. Make active restores them. Delete is available 7 days after the suspension.',
-  INACTIVE: 'Inactive people are out of recognition. Retrieve sends them back to active. Delete is available 7 days after they were marked inactive.',
+  ACTIVE: 'Enrolled active people are recognised as allowed. Vita Stay inactive or gate-hold status moves a linked tenant to the Suspended or Inactive tab within about a minute.',
+  SUSPENDED: 'Suspended people stay recognised and are labelled Suspended on live cameras and in Detection History. Make active restores them. Delete is available 7 days after the suspension.',
+  INACTIVE: 'Inactive people stay recognised and are labelled Inactive on live cameras and in Detection History. Retrieve sends them back to active. Delete is available 7 days after they were marked inactive.',
 };
 
 const EMPTY: Record<Tab, { title: string; description: string }> = {
   ACTIVE: { title: 'No active registrations', description: 'Register people who should be recognized. Suspended and inactive people are on the other tabs.' },
-  SUSPENDED: { title: 'No suspended people', description: 'Suspending someone removes them from recognition until you make them active again.' },
-  INACTIVE: { title: 'No inactive people', description: 'Inactive people stay out of recognition until you retrieve them, and can be deleted after 7 days.' },
+  SUSPENDED: { title: 'No suspended people', description: 'A Vita Stay gate hold, or a manual suspend here, moves someone onto this tab. They are still recognised and flagged.' },
+  INACTIVE: { title: 'No inactive people', description: 'A Vita Stay inactive or moved-out status, or a manual inactive here, moves someone onto this tab. They are still recognised and flagged.' },
 };
 
 function unfinished(p: Person) {

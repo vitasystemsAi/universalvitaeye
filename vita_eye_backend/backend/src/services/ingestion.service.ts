@@ -117,11 +117,11 @@ export interface FrameAck {
   ok: boolean;
   dropped?: boolean;
   error?: string;
-  faces?: Array<FrameFace & { personName?: string | null }>;
+  faces?: Array<FrameFace & { personName?: string | null; personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null }>;
   frameSize?: [number, number];
   events?: number;
-  /** Confirmed unknown / uncertain events from this frame, so the monitoring device can sound an alarm. */
-  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' }>;
+  /** Confirmed unknown / uncertain / restricted-known events from this frame, so the monitoring device can sound an alarm. */
+  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' | 'KNOWN'; personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null }>;
 }
 
 /** Forwards one recognized JPEG. Boxes are only sent with the picture they were measured on. */
@@ -173,17 +173,28 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
       zones: zonesFrom(camera.detectionZones),
     });
     const saved = result.events.length ? await recordEvents(camera.organizationId, camera, result.events) : [];
-    const alerts = saved.filter((e) => e.eventType !== 'KNOWN').map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' }));
+    const alerts = saved
+      .filter((e) => e.eventType !== 'KNOWN' || (e.personStatus != null && e.personStatus !== 'ACTIVE'))
+      .map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' | 'KNOWN', personStatus: e.personStatus ?? null }));
 
-    let names = new Map<string, string>();
+    let people = new Map<string, { name: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' }>();
     const ids = [...new Set(result.faces.map((f) => f.personId).filter((x): x is string => !!x))];
     if (ids.length && ctx.permissions.has('persons:view')) {
-      const persons = await RegisteredPerson.findAll({ where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId }, attributes: ['id', 'personName'] });
-      names = new Map(persons.map((p) => [p.id, p.personName]));
+      const persons = await RegisteredPerson.findAll({
+        where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId },
+        attributes: ['id', 'personName', 'status'],
+      });
+      people = new Map(persons.map((p) => [p.id, { name: p.personName, status: p.status }]));
     }
     const faces = result.faces.map((f) => {
       const personId = f.label === 'KNOWN' ? f.personId : null;
-      return { ...f, personId, personName: personId ? (names.get(personId) ?? null) : null };
+      const person = personId ? people.get(personId) : undefined;
+      return {
+        ...f,
+        personId,
+        personName: person?.name ?? f.personName ?? null,
+        personStatus: person?.status ?? f.personStatus ?? null,
+      };
     });
     relayPreview(cameraId, jpeg, { faces, frameSize: result.frameSize });
     return {

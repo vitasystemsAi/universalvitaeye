@@ -149,6 +149,13 @@ function PersonDetailView() {
               items={[
                 [tenant ? 'Room number' : 'Department', p.department ?? '—'],
                 ['Status since', fmtDateTime(p.statusChangedAt)],
+                ...(p.vitaStay
+                  ? [
+                      ['Vita Stay standing', p.vitaStay.status === 'ACTIVE' ? 'Active' : p.vitaStay.status === 'SUSPENDED' ? 'Suspended' : 'Inactive'] as [string, string],
+                      ['Vita Stay reason', p.vitaStay.reason ?? '—'] as [string, string],
+                      ['Vita Stay synced', fmtDateTime(p.vitaStay.changedAt)] as [string, string],
+                    ]
+                  : []),
                 ['Registered', fmtDateTime(p.createdAt)],
                 ['Legal basis', p.legalBasis ? humanize(p.legalBasis) : 'Not recorded'],
                 ['Consent reference', p.consentReference ?? '—'],

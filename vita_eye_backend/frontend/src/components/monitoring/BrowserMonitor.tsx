@@ -8,6 +8,7 @@ import { Badge, Button, Field, Select } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { registerPreviewSurface } from '@/lib/localRecordings/surfaces';
 import { isCameraBusyError, useMonitor, type MonitorStatus } from '@/lib/monitor';
 import { useSocket } from '@/lib/socket';
 import { isLocalCamera, type Camera, type DetectionZone, type FrameFace } from '@/lib/types';
@@ -52,8 +53,10 @@ function FaceOverlay({
       {faces.map((f) => {
         const [, y, w, h] = f.bbox;
         const x = mirror ? frameSize[0] - f.bbox[0] - w : f.bbox[0];
-        const color = FACE_COLORS[f.label];
-        const label = f.label === 'KNOWN' && f.personName ? f.personName : FACE_LABELS[f.label];
+        const restricted = f.label === 'KNOWN' && (f.personStatus === 'SUSPENDED' || f.personStatus === 'INACTIVE');
+        const color = restricted ? (f.personStatus === 'SUSPENDED' ? '#fbbf24' : '#94a3b8') : FACE_COLORS[f.label];
+        const standing = f.personStatus === 'SUSPENDED' ? ' · Suspended' : f.personStatus === 'INACTIVE' ? ' · Inactive' : '';
+        const label = f.label === 'KNOWN' && f.personName ? `${f.personName}${standing}` : FACE_LABELS[f.label];
         const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' ? ` ${f.similarity.toFixed(2)}` : '';
         const fs = Math.max(12, frameSize[0] / 55);
         return (
@@ -96,7 +99,7 @@ function useSmoothFaces(faces: FrameFace[]): FrameFace[] {
           if (Math.abs(next - value) > 0.6) moved = true;
           return next;
         }) as FrameFace['bbox'];
-        if (old.label !== face.label || old.personName !== face.personName || old.similarity !== face.similarity) moved = true;
+        if (old.label !== face.label || old.personName !== face.personName || old.personStatus !== face.personStatus || old.similarity !== face.similarity) moved = true;
         return { ...face, bbox };
       });
       shownRef.current = blended;
@@ -289,6 +292,17 @@ export function RemotePreview({
     if (!camera?.monitoringEnabled) clearFrame();
   }, [camera?.monitoringEnabled, clearFrame]);
 
+  const facesRef = useRef(faces);
+  facesRef.current = faces;
+  useEffect(() => {
+    if (!camera) return;
+    return registerPreviewSurface(camera.id, {
+      getCanvas: () => canvasRef.current,
+      getFaces: () => facesRef.current,
+      mirror: camera.cameraType === 'BROWSER',
+    });
+  }, [camera]);
+
   if (!camera) return <div className="absolute inset-0 bg-black" />;
 
   const waiting = !hasFrame;
@@ -345,6 +359,17 @@ export function BrowserStage({ camera, mirror = true }: { camera: Camera; mirror
   const showVideo = mine && Boolean(stream) && status !== 'other-tab';
   const smoothFaces = useSmoothFaces(showVideo ? faces : []);
   const { videoRef, canvasRef } = useCameraCanvas(stream, showVideo);
+
+  const facesRef = useRef(smoothFaces);
+  facesRef.current = smoothFaces;
+  useEffect(() => {
+    if (!mine || !showVideo) return;
+    return registerPreviewSurface(camera.id, {
+      getCanvas: () => canvasRef.current,
+      getFaces: () => facesRef.current,
+      mirror,
+    });
+  }, [camera.id, mine, mirror, showVideo]);
 
   return (
     <div className="absolute inset-0 bg-black">

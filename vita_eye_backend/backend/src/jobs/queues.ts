@@ -41,6 +41,8 @@ export async function enqueueNotification(notificationId: string) {
 export async function scheduleMaintenance() {
   const q = getMaintenanceQueue();
   await q.upsertJobScheduler('camera-health', { every: 30_000 }, { name: 'camera-health' });
+  // Suspend, inactivate and re-allow in Vita Stay reach Vita Eye within a minute.
+  await q.upsertJobScheduler('stay-standing', { every: 60_000 }, { name: 'stay-standing' });
   // Minute 15 of every hour (UTC). Each organization uses its own time zone and retention cutoff.
   await q.upsertJobScheduler('retention', { pattern: '15 * * * *' }, { name: 'retention' });
 }

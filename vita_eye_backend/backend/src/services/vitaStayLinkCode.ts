@@ -8,6 +8,14 @@ export function mobileDigits(phone: string | null | undefined): string | null {
   return /^\d{10}$/.test(ten) ? ten : null;
 }
 
+const nameKey = (name: string | null | undefined) => (name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Ignores case, spacing and punctuation, so "Sky In Coliving PG - KBHP" equals "SKY IN COLIVING PG KBHP". */
+export function sameHostelName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const key = nameKey(a);
+  return key.length > 0 && key === nameKey(b);
+}
+
 export function stayTenantReady(mobile: string | null | undefined, roomNumber: string | null | undefined) {
   const reasons: string[] = [];
   if (!mobileDigits(mobile)) reasons.push('no 10-digit mobile in Vita Stay');
