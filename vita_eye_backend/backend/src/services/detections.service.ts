@@ -13,6 +13,7 @@ import { countUnrecognizedToday, notifyForEvent } from './notifications.service'
 import { assertCameraInScope, cameraScopeWhere } from './scope';
 import { getSettings } from './settings.service';
 import { organizationStorageBytes } from './storageUsage.service';
+import { rematchUncertainEvent } from './uncertainRematch.service';
 import type { PersonStatus } from '../utils/personStatus';
 import type { AuthContext } from '../types/auth';
 
@@ -165,10 +166,8 @@ export async function recordEvents(organizationId: string, camera: Camera, event
       }
       if (event.eventType === 'UNCERTAIN') {
         // Second gallery pass within seconds: clear hit → KNOWN, otherwise → UNKNOWN.
-        void import('./uncertainRematch.service').then(({ rematchUncertainEvent }) =>
-          rematchUncertainEvent(event.id, organizationId).catch((err) =>
-            logger.warn({ err: (err as Error).message, eventId: event.id }, 'Immediate uncertain rematch failed'),
-          ),
+        void rematchUncertainEvent(event.id, organizationId).catch((err) =>
+          logger.warn({ err: (err as Error).message, eventId: event.id }, 'Immediate uncertain rematch failed'),
         );
       } else {
         void notifyForEvent(full ?? event, camera, unrecognizedToday);
