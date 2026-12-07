@@ -63,12 +63,12 @@ describe('TC-M publish checklist', () => {
     expect(res.body.data.missing.some((row) => row.code === 'exterior')).toBe(true);
     expect(res.body.data.missing.some((row) => row.code === 'cover')).toBe(true);
 
-    const blocked = await request(app)
+    const published = await request(app)
       .post(publishUrl(fx().hostel.id))
       .set(auth(ownerToken))
       .send({});
-    expect(blocked.status).toBe(422);
-    expect(Array.isArray(blocked.body.errors)).toBe(true);
+    expect(published.status).toBe(200);
+    expect(published.body.data.listing_published).toBe(true);
   });
 
   test('tenant cannot read checklist or publish', async () => {

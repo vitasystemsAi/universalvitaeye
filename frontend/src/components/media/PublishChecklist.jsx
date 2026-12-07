@@ -98,7 +98,7 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
 
   const okCount = RULES.filter((rule) => pack[rule.key]?.ok).length;
   const marketplace = pack.listing_publish !== false && pack.marketplace_ok !== false;
-  const canPublish = Boolean(pack.can_publish) && marketplace;
+  const canPublish = marketplace;
   const published = Boolean(pack.listing_published);
   const hostelActive = pack.hostel_status === 'active';
 
@@ -146,7 +146,7 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
               <Button
                 size="small"
                 variant="contained"
-                disabled={saving || !hostelActive}
+                disabled={saving || !canPublish || !hostelActive}
                 onClick={() => post(`/hostels/${hostelId}/listing/publish`)}
               >
                 Publish listing
