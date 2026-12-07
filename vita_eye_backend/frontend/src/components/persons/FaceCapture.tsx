@@ -1,8 +1,9 @@
 'use client';
 
-import { Camera, CameraOff, ImagePlus, Maximize2, SwitchCamera, Trash2, Upload } from 'lucide-react';
+import { Camera, CameraOff, Flashlight, FlashlightOff, ImagePlus, Maximize2, SwitchCamera, Trash2, Upload, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { FaceBlueprint } from '@/components/persons/FaceBlueprint';
 import { Badge, Button, Tabs } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import { useMonitor } from '@/lib/monitor';
@@ -25,18 +26,18 @@ const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
 type PoseId = 'straight' | 'left' | 'right' | 'up' | 'down';
 
 const POSES: Array<{ id: PoseId; title: string; hint: string }> = [
-  { id: 'straight', title: '1 · Look straight', hint: 'Eyes on the line, face filling the guide' },
-  { id: 'left', title: '2 · Turn left', hint: 'Turn your head a little to your left. Both eyes stay visible' },
-  { id: 'right', title: '3 · Turn right', hint: 'Turn your head a little to your right. Both eyes stay visible' },
-  { id: 'up', title: '4 · Chin slightly up', hint: 'Lift your chin a little and look into the guide' },
-  { id: 'down', title: '5 · Chin slightly down', hint: 'Lower your chin a little. Both eyes stay visible' },
+  { id: 'straight', title: '1 · Look straight', hint: 'Match the 3D blueprint · eyes on the line · fill the oval' },
+  { id: 'left', title: '2 · Turn left', hint: 'Turn left until your head matches the blueprint. Both eyes stay visible' },
+  { id: 'right', title: '3 · Turn right', hint: 'Turn right until your head matches the blueprint. Both eyes stay visible' },
+  { id: 'up', title: '4 · Chin slightly up', hint: 'Lift your chin to match the blueprint tilt' },
+  { id: 'down', title: '5 · Chin slightly down', hint: 'Lower your chin to match the blueprint tilt' },
 ];
 
 const AUTO_SHOTS = POSES.length;
-const STILL_MAX = 9;
-const HOLD_MS = 700;
+const STILL_MAX = 8;
+const HOLD_MS = 780;
 const COUNT_MS = 900;
-const COOLDOWN_MS = 1600;
+const COOLDOWN_MS = 1500;
 const POSE_FRESH_MS = 1800;
 const POSE_MATCHED_FRESH_MS = 2800;
 /** Pose-guide hits the AI service — poll only when the local frame is already clean. */
@@ -200,6 +201,23 @@ async function acquireCamera(facing: Facing, previousId?: string): Promise<Media
   throw lastErr instanceof Error ? lastErr : new DOMException('The camera is in use by another app. Close it and try again.', 'NotReadableError');
 }
 
+function trackSupportsTorch(track: MediaStreamTrack | undefined): boolean {
+  if (!track || typeof track.getCapabilities !== 'function') return false;
+  const caps = track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
+  return Boolean(caps.torch);
+}
+
+async function setTorch(stream: MediaStream | null, on: boolean): Promise<boolean> {
+  const track = stream?.getVideoTracks()[0];
+  if (!trackSupportsTorch(track)) return false;
+  try {
+    await track!.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 interface PoseReading {
   target: PoseId;
   matched: boolean;
@@ -234,6 +252,10 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
   const [mobile, setMobile] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [layout, setLayout] = useState<StageLayout | null>(null);
+  /** Screen fill-light (front camera) and/or hardware torch (back camera). Improves dark enrollments. */
+  const [flashOn, setFlashOn] = useState(false);
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const [burstFlash, setBurstFlash] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -250,8 +272,10 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
   const facingRef = useRef<Facing>('user');
   const switchingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
+  const flashOnRef = useRef(false);
   const aliveRef = useRef(true);
   const runRef = useRef(0);
+  flashOnRef.current = flashOn;
   useEffect(() => {
     imagesRef.current = images;
   }, [images]);
@@ -260,10 +284,14 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
     runRef.current += 1;
     const current = streamRef.current;
     streamRef.current = null;
+    void setTorch(current, false);
     current?.getTracks().forEach((track) => track.stop());
     if (videoRef.current) videoRef.current.srcObject = null;
     setLive(null);
     setStream(null);
+    setFlashOn(false);
+    setTorchAvailable(false);
+    setBurstFlash(false);
     if (cameraHeld.current) {
       cameraHeld.current = false;
       restoreDeviceCamera();
@@ -524,9 +552,28 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
     facingRef.current = actual;
     setFacing(actual);
     const current = streamRef.current;
-    if (current && current !== nextStream) current.getTracks().forEach((track) => track.stop());
+    if (current && current !== nextStream) {
+      void setTorch(current, false);
+      current.getTracks().forEach((track) => track.stop());
+    }
     streamRef.current = nextStream;
     setStream(nextStream);
+    const hasTorch = trackSupportsTorch(nextStream.getVideoTracks()[0]);
+    setTorchAvailable(hasTorch);
+    if (flashOnRef.current && hasTorch) void setTorch(nextStream, true);
+    else if (!hasTorch && actual === 'environment') setFlashOn(false);
+  }
+
+  async function toggleFlash() {
+    const next = !flashOn;
+    setFlashOn(next);
+    if (facingRef.current === 'environment') {
+      const ok = await setTorch(streamRef.current, next);
+      if (next && !ok) {
+        setFlashOn(false);
+        setFileError('This camera has no torch. Use the front camera with screen Flash, or move to better light.');
+      }
+    }
   }
 
   function currentRunOpen(run: number) {
@@ -649,22 +696,60 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
 
   shootRef.current = () => {
     const canvas = canvasRef.current;
+    const video = videoRef.current;
     if (!canvas?.width || inflightRef.current || imagesRef.current.length >= MAX_IMAGES) return false;
     const current = assessCanvasGuide(canvas);
     setLive(current);
     if (current?.warnings.length) return false;
-    const { sx, sy, sw, sh } = guideCrop(canvas.width, canvas.height);
-    const out = document.createElement('canvas');
-    out.width = sw;
-    out.height = sh;
-    out.getContext('2d')?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
     const pose = POSES[Math.min(imagesRef.current.length, POSES.length - 1)].title;
     const mirror = facingRef.current === 'user';
+    const useBurst = flashOnRef.current && facingRef.current === 'user';
     inflightRef.current = true;
-    out.toBlob((blob) => {
-      inflightRef.current = false;
-      if (blob) void add(new File([blob], `capture-${pose.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror);
-    }, 'image/jpeg', 0.95);
+
+    const grab = () => {
+      const liveCanvas = canvasRef.current;
+      if (!liveCanvas?.width) {
+        inflightRef.current = false;
+        setBurstFlash(false);
+        return;
+      }
+      // Re-check after the burst so a flash-lit frame is what we keep.
+      const quality = assessCanvasGuide(liveCanvas);
+      setLive(quality);
+      if (quality?.warnings.length) {
+        inflightRef.current = false;
+        setBurstFlash(false);
+        return;
+      }
+      const { sx, sy, sw, sh } = guideCrop(liveCanvas.width, liveCanvas.height);
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      const ctx = out.getContext('2d');
+      if (video && video.videoWidth > 0) {
+        // Prefer a fresh video frame after flash so the JPEG is as sharp/bright as the preview.
+        const full = document.createElement('canvas');
+        full.width = video.videoWidth;
+        full.height = video.videoHeight;
+        full.getContext('2d')?.drawImage(video, 0, 0);
+        const crop = guideCrop(full.width, full.height);
+        ctx?.drawImage(full, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sw, sh);
+      } else {
+        ctx?.drawImage(liveCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      }
+      out.toBlob((blob) => {
+        inflightRef.current = false;
+        setBurstFlash(false);
+        if (blob) void add(new File([blob], `capture-${pose.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror);
+      }, 'image/jpeg', 0.96);
+    };
+
+    if (useBurst) {
+      setBurstFlash(true);
+      window.setTimeout(grab, 120);
+    } else {
+      grab();
+    }
     return true;
   };
 
@@ -729,15 +814,25 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
             className={`absolute max-w-none object-contain ${layout ? '' : 'inset-0 h-full w-full'} ${facing === 'user' ? 'scale-x-[-1]' : ''}`}
             style={layout ? { left: layout.canvasLeft, top: layout.canvasTop, width: layout.canvasW, height: layout.canvasH } : undefined}
           />
+          {burstFlash && <div aria-hidden className="pointer-events-none absolute inset-0 z-[8] bg-white" />}
           {layout && (
-            <div className="pointer-events-none absolute" style={{ left: layout.guideLeft, top: layout.guideTop, width: layout.guideW, height: layout.guideH }}>
-              <div className="absolute inset-0 rounded-[46%] border-[3px] border-brand-300/95 shadow-[0_0_0_9999px_rgba(2,6,16,0.55)]" />
-              <div className="absolute inset-x-[18%] top-[40%] border-t-2 border-brand-200/95" />
-              <div className="absolute top-[40%] left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-200 shadow-[0_0_0_4px_rgba(147,197,253,0.35)]" />
-              <span className="absolute top-[15%] left-1/2 -translate-x-1/2 rounded bg-black/60 px-2 py-0.5 text-[11px] font-medium tracking-wide text-white uppercase">Eyes on the line</span>
+            <div className="pointer-events-none absolute z-[6]" style={{ left: layout.guideLeft, top: layout.guideTop, width: layout.guideW, height: layout.guideH }}>
+              {/* Outside the oval: bright fill-light when Flash is on (front camera lights the face from the screen). */}
+              <div
+                className={`absolute inset-0 rounded-[46%] border-[3px] ${phaseReady ? 'border-emerald-300/95' : 'border-sky-300/95'}`}
+                style={{
+                  boxShadow: flashOn && facing === 'user'
+                    ? '0 0 0 9999px rgba(255,255,255,0.92)'
+                    : '0 0 0 9999px rgba(2,6,16,0.58)',
+                }}
+              />
+              <FaceBlueprint pose={images.length >= AUTO_SHOTS ? 'straight' : POSES[images.length].id} ready={phaseReady} dimmed={phase.kind === 'count'} />
+              <div className="absolute inset-x-[18%] top-[40%] border-t-2 border-white/90" />
+              <div className="absolute top-[40%] left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_0_4px_rgba(255,255,255,0.28)]" />
+              <span className="absolute top-[8%] left-1/2 -translate-x-1/2 rounded bg-black/65 px-2 py-0.5 text-[11px] font-medium tracking-wide text-white uppercase">Eyes on the line</span>
               {phase.kind === 'hold' && (
                 <div className="absolute inset-x-5 -top-4 h-1.5 overflow-hidden rounded-full bg-white/25">
-                  <div className="h-full bg-emerald-400" style={{ width: `${Math.round(phase.progress * 100)}%` }} />
+                  <div className="h-full bg-emerald-400 transition-[width] duration-100" style={{ width: `${Math.round(phase.progress * 100)}%` }} />
                 </div>
               )}
               {phase.kind === 'count' && (
@@ -764,6 +859,16 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
               <p className="min-w-0 truncate rounded bg-black/70 px-2 py-1 text-xs font-medium text-white">{pose.title}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void toggleFlash()}
+                disabled={switching || (facing === 'environment' && !torchAvailable && !flashOn)}
+                aria-label={flashOn ? 'Turn flash off' : 'Turn flash on'}
+                title={facing === 'user' ? (flashOn ? 'Fill light off' : 'Fill light on — brighter enrollment') : (flashOn ? 'Torch off' : 'Torch on')}
+                className={`rounded-full p-2.5 text-white transition disabled:opacity-50 ${flashOn ? 'bg-amber-400 text-ink-950 hover:bg-amber-300' : 'bg-black/70 hover:bg-black/85'}`}
+              >
+                {flashOn ? <Flashlight className="h-5 w-5" /> : <FlashlightOff className="h-5 w-5" />}
+              </button>
               <button
                 type="button"
                 onClick={() => void switchCamera()}
@@ -861,6 +966,14 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
                 <Button onClick={capture} disabled={full || switching} icon={<ImagePlus className="h-4 w-4" />}>
                   Capture now ({images.length}/{MAX_IMAGES})
                 </Button>
+                <Button
+                  variant={flashOn ? 'primary' : 'secondary'}
+                  onClick={() => void toggleFlash()}
+                  disabled={switching || (facing === 'environment' && !torchAvailable && !flashOn)}
+                  icon={flashOn ? <Zap className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+                >
+                  {flashOn ? (facing === 'user' ? 'Flash on' : 'Torch on') : 'Flash'}
+                </Button>
                 <Button variant="secondary" onClick={() => void switchCamera()} disabled={switching} icon={<SwitchCamera className="h-4 w-4" />}>
                   {switching ? 'Switching…' : facing === 'user' ? 'Use back camera' : 'Use front camera'}
                 </Button>
@@ -868,7 +981,10 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
                   Stop camera
                 </Button>
               </div>
-              <p className="text-xs text-ink-400">On a phone, use the back camera for a sharper enrollment photo. {facing === 'user' ? 'This preview is the front camera.' : 'This preview is the back camera.'}</p>
+              <p className="text-xs text-ink-400">
+                Match the 3D blueprint for each pose. Flash lights the face (screen fill on front camera, torch on back when available).
+                {facing === 'user' ? ' Front camera preview.' : ' Back camera preview.'}
+              </p>
             </div>
           )}
         </div>
@@ -916,7 +1032,11 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
           ))}
         </ul>
       )}
-      <p className="text-xs text-ink-400">Fill the oval in even light, eyes on the line. The phone pre-checks blur, brightness, and fill before asking the server for a pose check — this keeps enrollment sharper and reduces server load. Photos auto-capture for straight, left, right, chin up, then chin down. Only encrypted templates are stored.</p>
+      <p className="text-xs text-ink-400">
+        Align to the 3D face-position blueprint, eyes on the line, even light (use Flash if the room is dark).
+        The phone pre-checks blur, brightness, and fill, then confirms the pose before auto-capturing straight → left → right → chin up → chin down.
+        Clear multi-pose enrollments make later recognition more accurate. Only encrypted templates are stored.
+      </p>
     </div>
   );
 }

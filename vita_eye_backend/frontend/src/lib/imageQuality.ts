@@ -65,10 +65,14 @@ function measure(gray: Float32Array, width: number, height: number, fullWidth: n
 
   const warnings: string[] = [];
   if (Math.min(fullWidth, fullHeight) < 320) warnings.push('Low resolution — move closer or use the back camera');
-  if (brightness < 65) warnings.push('Too dark — face a window or turn on a light');
-  if (brightness > 205) warnings.push('Over-exposed — step away from direct light');
-  if (sharpness < 48) warnings.push('Possibly blurry — hold still until capture');
-  if (faceFill < 14) warnings.push('Fill the oval with your face');
+  if (brightness < 58) warnings.push('Too dark — turn on Flash / fill light, or face a window');
+  else if (brightness < 72) warnings.push('A bit dark — Flash helps recognition accuracy');
+  if (brightness > 210) warnings.push('Over-exposed — step away from direct light or turn Flash off');
+  // Soft frames with a well-filled face are usually focus hunting, not a bad enrollment.
+  const blurFloor = faceFill >= 22 ? 36 : faceFill >= 16 ? 42 : 50;
+  if (sharpness < blurFloor) warnings.push('Hold still — waiting for a sharp frame');
+  if (faceFill < 12) warnings.push('Move closer — fill the 3D blueprint with your face');
+  else if (faceFill < 16) warnings.push('A little closer — match the blueprint outline');
   return { width: fullWidth, height: fullHeight, brightness, sharpness, faceFill, warnings };
 }
 

@@ -5,8 +5,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress,
-  FormControlLabel, MenuItem, TextField, Typography,
+  FormControlLabel, IconButton, MenuItem, TextField, Tooltip, Typography,
 } from '@mui/material';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
@@ -273,6 +274,38 @@ const HostelVitaEyePage = () => {
             Enrol known faces, then capture a gate still. Unknown and blocked ping owner and staff.
             Doors are not locked. Embeddings are not sold. Do not upload KYC.
           </Alert>
+
+          {(isOwner || isSuperAdmin) && /^\d{12}$/.test(hostel?.eye_link_code || '') && (
+            <Card sx={{ mb: 2 }}>
+              <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+                <Typography fontWeight={750} sx={{ mb: 0.5 }}>Vita Eye link code</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  Paste this in the Vita Eye platform console under Clients → Update link, so tenant search works there.
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <Typography fontWeight={750} sx={{ fontFamily: 'monospace', fontSize: '1.1rem', letterSpacing: 1, userSelect: 'all' }}>
+                    {String(hostel.eye_link_code).replace(/(\d{4})(?=\d)/g, '$1 ')}
+                  </Typography>
+                  <Tooltip title="Copy">
+                    <IconButton
+                      size="small"
+                      aria-label="Copy Vita Eye link code"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(hostel.eye_link_code);
+                          enqueueSnackbar('Vita Eye link code copied', { variant: 'success' });
+                        } catch {
+                          enqueueSnackbar('Copy failed. Select the code and copy it.', { variant: 'warning' });
+                        }
+                      }}
+                    >
+                      <ContentCopyIcon fontSize="inherit" />
+                    </IconButton>
+                  </Tooltip>
+                </Box>
+              </CardContent>
+            </Card>
+          )}
 
           <Card sx={{ mb: 2 }}>
             <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
