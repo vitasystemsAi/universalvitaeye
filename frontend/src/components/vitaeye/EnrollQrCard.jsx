@@ -1,0 +1,90 @@
+import { useEffect, useState } from 'react';
+import { Box, Button, Typography } from '@mui/material';
+import { useSnackbar } from 'notistack';
+
+/**
+ * Permanent hostel face-enrollment QR. The payload is the Vita Eye public URL
+ * /enroll/{12-digit eye_link_code} — unique per hostel and stable for the life of the link code.
+ */
+export default function EnrollQrCard({ code, hostelName }) {
+  const { enqueueSnackbar } = useSnackbar();
+  const [dataUrl, setDataUrl] = useState('');
+  const base = String(import.meta.env.VITE_VITA_EYE_PUBLIC_URL || '').replace(/\/$/, '');
+  const enrollUrl = base && /^\d{12}$/.test(code || '') ? `${base}/enroll/${code}` : '';
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!enrollUrl) {
+      setDataUrl('');
+      return undefined;
+    }
+    (async () => {
+      try {
+        const QRCode = (await import('qrcode')).default;
+        const url = await QRCode.toDataURL(enrollUrl, {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 280,
+          color: { dark: '#0b1220', light: '#ffffff' },
+        });
+        if (!cancelled) setDataUrl(url);
+      } catch {
+        if (!cancelled) setDataUrl('');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [enrollUrl]);
+
+  if (!enrollUrl) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        Set <code>VITE_VITA_EYE_PUBLIC_URL</code> to your Vita Eye site (for example http://localhost:3002) to show the permanent enrollment QR.
+      </Typography>
+    );
+  }
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, alignItems: { sm: 'center' } }}>
+      {dataUrl ? (
+        <Box
+          component="img"
+          src={dataUrl}
+          alt={`Vita Eye enrollment QR for ${hostelName || 'hostel'}`}
+          sx={{ width: 180, height: 180, borderRadius: 1, border: '1px solid', borderColor: 'divider', bgcolor: '#fff' }}
+        />
+      ) : (
+        <Box sx={{ width: 180, height: 180, borderRadius: 1, border: '1px dashed', borderColor: 'divider', display: 'grid', placeItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary">QR loading…</Typography>
+        </Box>
+      )}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography fontWeight={750} sx={{ mb: 0.5 }}>Permanent face enrollment QR</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Print and fix this at the desk. Tenants scan it, enter their mobile, confirm their name, capture five face angles, tick consent, and finish. Already enrolled tenants are told they are enrolled.
+        </Typography>
+        <Typography
+          variant="body2"
+          sx={{ fontFamily: 'monospace', wordBreak: 'break-all', mb: 1, userSelect: 'all' }}
+        >
+          {enrollUrl}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(enrollUrl);
+              enqueueSnackbar('Enrollment link copied', { variant: 'success' });
+            } catch {
+              enqueueSnackbar('Copy failed. Select the link and copy it.', { variant: 'warning' });
+            }
+          }}
+        >
+          Copy link
+        </Button>
+      </Box>
+    </Box>
+  );
+}

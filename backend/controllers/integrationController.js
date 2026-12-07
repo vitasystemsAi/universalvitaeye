@@ -86,6 +86,22 @@ exports.tenants = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
     if (!hostel) return unknownCode(res);
+
+    const mobile = mobileDigits(req.query.mobile);
+    if (mobile) {
+      const phoneUsers = await User.findAll({
+        where: { phone: { [Op.like]: `%${mobile}%` } },
+        attributes: ['id', 'phone'],
+        limit: 50,
+      });
+      const userIds = phoneUsers
+        .filter((user) => mobileDigits(user.phone) === mobile)
+        .map((user) => user.id);
+      if (!userIds.length) return success(res, []);
+      const rows = await loadTenants(hostel, { user_id: { [Op.in]: userIds } }, 5);
+      return success(res, rows.filter((row) => mobileDigits(row.mobile) === mobile));
+    }
+
     const q = String(req.query.q || '').trim();
     const safe = q.replace(/[\\%_]/g, '');
     if (safe.length < 2) return error(res, 'Type at least 2 letters of the name', 400);

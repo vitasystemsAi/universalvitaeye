@@ -254,7 +254,16 @@ function guideJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/jpeg', 0.72));
 }
 
-export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onChange: (imgs: CapturedImage[]) => void }) {
+export function FaceCapture({
+  images,
+  onChange,
+  poseGuidePath = '/persons/pose-guide',
+}: {
+  images: CapturedImage[];
+  onChange: (imgs: CapturedImage[]) => void;
+  /** Override for public QR self-enrollment (session-scoped pose guide). */
+  poseGuidePath?: string;
+}) {
   const { releaseDeviceCamera, restoreDeviceCamera } = useMonitor();
   const cameraHeld = useRef(false);
   const [mode, setMode] = useState<'camera' | 'upload'>('camera');
@@ -466,7 +475,7 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
         const form = new FormData();
         form.append('image', blob, 'pose.jpg');
         form.append('target', target);
-        const { data } = await api.post<{ matched: boolean; nudge: string }>('/persons/pose-guide', form);
+        const { data } = await api.post<{ matched: boolean; nudge: string }>(poseGuidePath, form);
         // Never revoke a good local match — only keep a friendly nudge if server disagrees.
         if (!stopped) {
           poseRef.current = {
@@ -487,7 +496,7 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
       stopped = true;
       window.clearInterval(id);
     };
-  }, [stream]);
+  }, [stream, poseGuidePath]);
 
   useEffect(() => {
     if (mode !== 'camera') stopCamera();

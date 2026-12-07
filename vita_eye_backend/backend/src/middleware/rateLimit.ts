@@ -42,3 +42,13 @@ export const sensitiveLimiter = rateLimit({
   store: store('sensitive'),
   handler,
 });
+
+/** Public QR enrollment: mobile lookup and face submit from phones. */
+export const publicEnrollLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 40,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  store: store('public-enroll'),
+  handler,
+});

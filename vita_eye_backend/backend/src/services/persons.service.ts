@@ -466,7 +466,7 @@ export async function enroll(
         legalBasis: consent.legalBasis,
         consentReference: consent.consentReference,
         consentRecordedAt: new Date(),
-        enrolledBy: ctx.userId,
+        enrolledBy: ctx.userId || null,
       },
       { transaction },
     );

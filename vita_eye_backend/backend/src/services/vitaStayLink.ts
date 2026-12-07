@@ -64,6 +64,12 @@ export async function fetchStayTenants(code: string, q: string): Promise<StayTen
   return stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
 }
 
+/** Exact 10-digit mobile lookup for QR self-enrollment (scoped to one hostel code). */
+export async function fetchStayTenantsByMobile(code: string, mobile: string): Promise<StayTenant[]> {
+  const query = new URLSearchParams({ mobile });
+  return stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
+}
+
 export interface StayStandingRow {
   stayTenantId: number;
   name: string;

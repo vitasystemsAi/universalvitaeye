@@ -11,6 +11,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
+import EnrollQrCard from '../../components/vitaeye/EnrollQrCard';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
@@ -282,7 +283,7 @@ const HostelVitaEyePage = () => {
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                   Paste this in the Vita Eye platform console under Clients → Update link, so tenant search works there.
                 </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
                   <Typography fontWeight={750} sx={{ fontFamily: 'monospace', fontSize: '1.1rem', letterSpacing: 1, userSelect: 'all' }}>
                     {String(hostel.eye_link_code).replace(/(\d{4})(?=\d)/g, '$1 ')}
                   </Typography>
@@ -303,6 +304,7 @@ const HostelVitaEyePage = () => {
                     </IconButton>
                   </Tooltip>
                 </Box>
+                <EnrollQrCard code={hostel.eye_link_code} hostelName={hostel?.name} />
               </CardContent>
             </Card>
           )}

@@ -78,6 +78,52 @@ describe('Vita Eye link', () => {
     expect((await linked('/hostels/0')).status).toBe(404);
   });
 
+  it('finds a tenant by exact mobile for QR self-enrollment', async () => {
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { User } = require('../models');
+    const { hashPassword } = require('../helpers/password');
+    const ctx = await getModelsForHostel(hostel);
+    const phone = '9876500123';
+    const user = await User.create({
+      email: `eye-mobile-${Date.now()}@test.vitastay.local`,
+      password: await hashPassword(PASSWORD),
+      first_name: 'Qr',
+      last_name: 'Tenant',
+      phone,
+      role: 'tenant',
+      is_active: true,
+      email_verified: true,
+    });
+    const room = await ctx.models.Room.create({
+      hostel_id: hostel.id,
+      room_number: 'Q1',
+      floor: 1,
+      room_type: 'single',
+      sharing_type: 1,
+      rent: 5000,
+      status: 'vacant',
+    });
+    await ctx.models.Tenant.create({
+      hostel_id: hostel.id,
+      user_id: user.id,
+      room_id: room.id,
+      full_name: 'Qr Tenant',
+      monthly_rent: 5000,
+      status: 'active',
+    });
+
+    const hit = await linked(`/${hostel.eye_link_code}/tenants?mobile=${phone}`);
+    expect(hit.status).toBe(200);
+    expect(hit.body.data).toHaveLength(1);
+    expect(hit.body.data[0].name).toBe('Qr Tenant');
+    expect(hit.body.data[0].roomNumber).toBe('Q1');
+    expect(String(hit.body.data[0].mobile || '')).toMatch(/9876500123$/);
+
+    const miss = await linked(`/${hostel.eye_link_code}/tenants?mobile=9000000000`);
+    expect(miss.status).toBe(200);
+    expect(miss.body.data).toEqual([]);
+  });
+
   it('shows the code to the owner but not to staff', async () => {
     const owner = await request(app).get(`/api/hostels/${hostel.id}`).set(auth(ownerToken));
     expect(owner.status).toBe(200);
