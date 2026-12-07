@@ -197,8 +197,8 @@ const resetAndSeed = async () => {
     paid_amount: 0,
     due_date: dayjs().date(5).format('YYYY-MM-DD'),
     status: 'pending',
-    receipt_number: generateReceiptNumber(),
-    invoice_number: generateInvoiceNumber(),
+    receipt_number: `${generateReceiptNumber()}-2`,
+    invoice_number: `${generateInvoiceNumber()}-2`,
     month_year: dayjs().format('YYYY-MM'),
   });
   await db.RentPayment.create({
@@ -209,8 +209,8 @@ const resetAndSeed = async () => {
     paid_amount: 0,
     due_date: dayjs().date(5).format('YYYY-MM-DD'),
     status: 'pending',
-    receipt_number: generateReceiptNumber(),
-    invoice_number: generateInvoiceNumber(),
+    receipt_number: `${generateReceiptNumber()}-2`,
+    invoice_number: `${generateInvoiceNumber()}-2`,
     month_year: dayjs().format('YYYY-MM'),
   });
 
