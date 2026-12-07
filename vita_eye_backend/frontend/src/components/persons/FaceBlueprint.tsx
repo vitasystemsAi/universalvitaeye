@@ -5,69 +5,86 @@ export type BlueprintPose = 'straight' | 'left' | 'right' | 'up' | 'down';
 
 const ROTATE: Record<BlueprintPose, string> = {
   straight: 'rotateY(0deg) rotateX(0deg)',
-  left: 'rotateY(-28deg) rotateX(2deg)',
-  right: 'rotateY(28deg) rotateX(2deg)',
-  up: 'rotateY(0deg) rotateX(-18deg)',
-  down: 'rotateY(0deg) rotateX(18deg)',
-};
-
-const HINT: Record<BlueprintPose, string> = {
-  straight: 'Match the blueprint · face forward',
-  left: 'Turn left to match the blueprint',
-  right: 'Turn right to match the blueprint',
-  up: 'Lift chin to match the blueprint',
-  down: 'Lower chin to match the blueprint',
+  left: 'rotateY(-22deg) rotateX(2deg)',
+  right: 'rotateY(22deg) rotateX(2deg)',
+  up: 'rotateY(0deg) rotateX(-14deg)',
+  down: 'rotateY(0deg) rotateX(14deg)',
 };
 
 /**
- * 3D wireframe head that shows the target pose as a face-position blueprint.
- * Pure CSS/SVG — no WebGL dependency, works on enrollment phones.
+ * Soft 3D head outline — a position hint, not a busy mesh over the real face.
  */
 export function FaceBlueprint({ pose, ready = false, dimmed = false }: { pose: BlueprintPose; ready?: boolean; dimmed?: boolean }) {
-  const stroke = ready ? 'rgba(52, 211, 153, 0.95)' : 'rgba(125, 211, 252, 0.92)';
-  const glow = ready ? '0 0 18px rgba(52, 211, 153, 0.45)' : '0 0 16px rgba(56, 189, 248, 0.35)';
+  const stroke = ready ? 'rgba(52, 211, 153, 0.75)' : 'rgba(186, 230, 253, 0.55)';
   return (
-    <div className={`pointer-events-none absolute inset-0 flex items-center justify-center ${dimmed ? 'opacity-40' : 'opacity-100'}`}>
-      <div className="relative h-[78%] w-[72%]" style={{ perspective: '900px' }}>
+    <div className={`pointer-events-none absolute inset-0 flex items-center justify-center ${dimmed ? 'opacity-25' : ready ? 'opacity-70' : 'opacity-45'}`}>
+      <div className="relative h-[72%] w-[68%]" style={{ perspective: '820px' }}>
         <div
-          className="absolute inset-0 transition-transform duration-500 ease-out"
+          className="absolute inset-0 transition-transform duration-400 ease-out"
           style={{ transformStyle: 'preserve-3d', transform: ROTATE[pose] }}
         >
           <svg viewBox="0 0 200 260" className="h-full w-full" aria-hidden>
-            <defs>
-              <linearGradient id="bpGrid" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor={ready ? '#34d399' : '#7dd3fc'} stopOpacity="0.15" />
-                <stop offset="100%" stopColor={ready ? '#34d399' : '#38bdf8'} stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            {/* Head oval */}
-            <ellipse cx="100" cy="118" rx="62" ry="86" fill="url(#bpGrid)" stroke={stroke} strokeWidth="1.6" style={{ filter: `drop-shadow(${glow})` }} />
-            {/* Meridians / blueprint grid */}
-            <ellipse cx="100" cy="118" rx="42" ry="86" fill="none" stroke={stroke} strokeWidth="0.7" strokeOpacity="0.45" />
-            <ellipse cx="100" cy="118" rx="22" ry="86" fill="none" stroke={stroke} strokeWidth="0.55" strokeOpacity="0.35" />
-            <path d="M38 118 Q100 98 162 118" fill="none" stroke={stroke} strokeWidth="0.7" strokeOpacity="0.45" />
-            <path d="M40 150 Q100 168 160 150" fill="none" stroke={stroke} strokeWidth="0.7" strokeOpacity="0.4" />
-            <path d="M48 78 Q100 60 152 78" fill="none" stroke={stroke} strokeWidth="0.7" strokeOpacity="0.4" />
-            {/* Eyes band — match the capture eye line */}
-            <line x1="52" y1="108" x2="148" y2="108" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" />
-            <circle cx="78" cy="108" r="7" fill="none" stroke={stroke} strokeWidth="1.3" />
-            <circle cx="122" cy="108" r="7" fill="none" stroke={stroke} strokeWidth="1.3" />
-            <circle cx="78" cy="108" r="2.2" fill={stroke} />
-            <circle cx="122" cy="108" r="2.2" fill={stroke} />
-            {/* Nose bridge */}
-            <path d="M100 108 L100 138 L92 148 L108 148" fill="none" stroke={stroke} strokeWidth="1.1" strokeLinejoin="round" />
-            {/* Mouth */}
-            <path d="M78 168 Q100 180 122 168" fill="none" stroke={stroke} strokeWidth="1.2" strokeLinecap="round" />
-            {/* Jaw / chin */}
-            <path d="M55 170 Q100 214 145 170" fill="none" stroke={stroke} strokeWidth="1.1" strokeOpacity="0.7" />
-            {/* Crosshair center */}
-            <circle cx="100" cy="118" r="3" fill="none" stroke={stroke} strokeWidth="1" strokeOpacity="0.7" />
+            <ellipse cx="100" cy="118" rx="58" ry="80" fill="none" stroke={stroke} strokeWidth="2" strokeDasharray={ready ? undefined : '6 5'} />
+            <line x1="58" y1="108" x2="142" y2="108" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="80" cy="108" r="5" fill="none" stroke={stroke} strokeWidth="1.2" />
+            <circle cx="120" cy="108" r="5" fill="none" stroke={stroke} strokeWidth="1.2" />
+            <path d="M100 112 L100 136 L94 144 L106 144" fill="none" stroke={stroke} strokeWidth="1.1" strokeLinejoin="round" />
+            <path d="M82 164 Q100 174 118 164" fill="none" stroke={stroke} strokeWidth="1.2" strokeLinecap="round" />
           </svg>
         </div>
       </div>
-      <span className="absolute bottom-[6%] left-1/2 max-w-[90%] -translate-x-1/2 rounded bg-black/65 px-2 py-0.5 text-center text-[10px] font-medium tracking-wide text-sky-100 uppercase">
-        {HINT[pose]}
-      </span>
     </div>
   );
+}
+
+const COACH: Record<BlueprintPose, { short: string; arrow: 'none' | 'left' | 'right' | 'up' | 'down' }> = {
+  straight: { short: 'Look at the camera', arrow: 'none' },
+  left: { short: 'Turn left a little', arrow: 'left' },
+  right: { short: 'Turn right a little', arrow: 'right' },
+  up: { short: 'Chin up a little', arrow: 'up' },
+  down: { short: 'Chin down a little', arrow: 'down' },
+};
+
+/** One big coaching cue — arrow + short phrase. Avoids stacked conflicting messages. */
+export function PoseCoach({ pose, ready, holdProgress }: { pose: BlueprintPose; ready: boolean; holdProgress?: number }) {
+  const coach = COACH[pose];
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[7]">
+      {coach.arrow === 'left' && !ready && (
+        <div className="absolute top-1/2 left-2 -translate-y-1/2 animate-pulse text-5xl font-light text-sky-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">‹</div>
+      )}
+      {coach.arrow === 'right' && !ready && (
+        <div className="absolute top-1/2 right-2 -translate-y-1/2 animate-pulse text-5xl font-light text-sky-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">›</div>
+      )}
+      {coach.arrow === 'up' && !ready && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 animate-pulse text-4xl font-light text-sky-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">˄</div>
+      )}
+      {coach.arrow === 'down' && !ready && (
+        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 animate-pulse text-4xl font-light text-sky-200/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">˅</div>
+      )}
+      {typeof holdProgress === 'number' && (
+        <div className="absolute inset-x-8 top-3 h-1.5 overflow-hidden rounded-full bg-white/20">
+          <div className="h-full rounded-full bg-emerald-400 transition-[width] duration-75" style={{ width: `${Math.round(holdProgress * 100)}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StepRail({ step, total }: { step: number; total: number }) {
+  return (
+    <div className="flex items-center gap-1.5" aria-label={`Photo ${Math.min(step + 1, total)} of ${total}`}>
+      {Array.from({ length: total }, (_, i) => (
+        <span
+          key={i}
+          className={`h-2 w-2 rounded-full ${i < step ? 'bg-emerald-400' : i === step ? 'bg-sky-300 ring-2 ring-sky-300/40' : 'bg-white/25'}`}
+        />
+      ))}
+      <span className="ml-1 text-[11px] font-medium text-white/90">{Math.min(step + 1, total)}/{total}</span>
+    </div>
+  );
+}
+
+export function coachCopy(pose: BlueprintPose): string {
+  return COACH[pose].short;
 }
