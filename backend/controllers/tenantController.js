@@ -516,8 +516,19 @@ exports.getAll = async (req, res, next) => {
           merged.push(json);
         });
       }
-      const pageRows = merged.slice(offset, offset + limit);
-      return paginated(res, await stampGateAccess(pageRows), { page, limit, total: merged.length });
+      let stamped = await stampGateAccess(merged);
+      const accessFilter = String(req.query.access || '').trim().toLowerCase();
+      if (accessFilter) {
+        stamped = stamped.filter((row) => {
+          const g = String(row.gate_access || '').toLowerCase();
+          if (accessFilter === 'active') return g === 'active';
+          if (accessFilter === 'restricted' || accessFilter === 'hold') return g !== 'active' && g !== 'not_created';
+          if (accessFilter === 'not_created') return g === 'not_created';
+          return true;
+        });
+      }
+      const pageRows = stamped.slice(offset, offset + limit);
+      return paginated(res, pageRows, { page, limit, total: stamped.length });
     }
 
     if (hostelId) {
