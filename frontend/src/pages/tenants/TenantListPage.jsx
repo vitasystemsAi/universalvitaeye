@@ -149,7 +149,7 @@ const TenantListPage = () => {
     .filter((hostel) => !hostelFilter || String(hostel.id) === String(hostelFilter))
     .reduce((sum, hostel) => sum + (Number(hostel.capacity) || 0), 0);
   const bedCount = rooms.reduce((sum, room) => sum + (room.beds?.length || 0), 0);
-  const capacityLabel = capacity || bedCount;
+  const capacityLabel = bedCount || capacity;
 
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(rowKey(row)));
   const toggleAll = () => {
