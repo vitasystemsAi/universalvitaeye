@@ -449,7 +449,18 @@ exports.details = async (req, res, next) => {
     if (!found.room) return error(res, found.message, found.status);
     const { ctx, room, hostel } = found;
 
-    const tenants = await tenantsInRoom(ctx.models, room.id);
+    const allTenants = await tenantsInRoom(ctx.models, room.id);
+    const stale = allTenants.filter((t) => ['inactive', 'moved_out'].includes(String(t.status || '').toLowerCase()));
+    if (stale.length) {
+      const staleBedIds = stale.map((t) => t.bed_id).filter(Boolean);
+      const staleIds = stale.map((t) => t.id);
+      if (staleBedIds.length) {
+        await ctx.models.Bed.update({ status: 'vacant' }, { where: { id: staleBedIds } });
+        await room.reload({ include: [{ model: ctx.models.Bed, as: 'beds', required: false }, { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false }] });
+      }
+      await ctx.models.Tenant.update({ bed_id: null, room_id: null }, { where: { id: staleIds } });
+    }
+    const tenants = allTenants.filter((t) => !['inactive', 'moved_out'].includes(String(t.status || '').toLowerCase()));
     const users = await userNames(tenants.map((t) => t.user_id));
     const json = room.toJSON();
     const bedNumber = new Map((json.beds || []).map((b) => [b.id, b.bed_number]));
