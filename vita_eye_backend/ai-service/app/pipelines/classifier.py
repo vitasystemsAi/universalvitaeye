@@ -13,8 +13,10 @@ def required_margin(policy: Policy, person_count: int) -> float:
     The configured margin is the floor. It widens with gallery size so a lookalike is not
     named once thousands of people are enrolled: +0 at 10 people, about +0.06 at 10,000.
     """
-    extra = 0.02 * math.log10(max(int(person_count), 10) / 10.0)
-    return max(policy.match_margin, min(0.20, policy.match_margin + extra))
+    # Mild growth only: PG / hostel galleries of ~100 peers must not push the margin so high
+    # that every genuine door match collapses to Uncertain.
+    extra = 0.012 * math.log10(max(int(person_count), 10) / 10.0)
+    return max(policy.match_margin, min(0.16, policy.match_margin + extra))
 
 
 def classify(

@@ -39,9 +39,25 @@ def test_dark_crop_is_lifted_toward_daylight():
     assert float(cv2.cvtColor(lifted, cv2.COLOR_BGR2GRAY).mean()) > 60
 
 
+def test_backlit_high_contrast_crop_is_equalized():
+    image = np.zeros((112, 112, 3), np.uint8)
+    image[:, :] = (40, 40, 40)
+    image[:40, :] = (200, 200, 200)
+    lifted = _compensate_light(image)
+    assert lifted is not image
+    assert float(cv2.cvtColor(lifted, cv2.COLOR_BGR2GRAY).std()) >= 1.0
+
+
 def test_bright_frame_skips_detection_enhancement():
     image = np.full((40, 40, 3), 160, np.uint8)
     assert _detection_view(image) is image
+
+
+def test_high_contrast_frame_is_enhanced_for_detection():
+    image = np.zeros((40, 40, 3), np.uint8)
+    image[:, :] = (30, 30, 30)
+    image[:20, :] = (200, 200, 200)
+    assert _detection_view(image) is not image
 
 
 def test_overlapping_distance_pass_does_not_duplicate_a_face():

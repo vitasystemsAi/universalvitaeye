@@ -218,29 +218,44 @@ class FaceEngine:
 
 
 def _detection_view(img: np.ndarray) -> np.ndarray:
-    """Lift a dark frame for the detector only. The embedding is still taken from the original."""
-    if float(img.mean()) >= 90.0:
+    """Lift dark or backlit frames for the detector only. Embeddings still use the aligned crop."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    mean = float(gray.mean())
+    contrast = float(gray.std())
+    # Bright outdoor glass doors raise the frame mean while faces stay in shadow.
+    if mean >= 90.0 and contrast < 48.0:
         return img
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     lightness, green, red = cv2.split(lab)
-    lightness = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(lightness)
+    clip = 3.0 if contrast >= 48.0 else 2.5
+    lightness = cv2.createCLAHE(clipLimit=clip, tileGridSize=(8, 8)).apply(lightness)
     return cv2.cvtColor(cv2.merge((lightness, green, red)), cv2.COLOR_LAB2BGR)
 
 
 def _compensate_light(aligned: np.ndarray) -> np.ndarray:
-    """Bring a dark aligned face toward the brightness SFace saw at a normal enrollment.
+    """Bring a dark or backlit aligned face toward enrollment brightness for SFace.
 
-    A well-lit crop is returned unchanged, so existing gallery templates stay comparable.
+    A flat, well-lit crop is returned unchanged so existing gallery templates stay comparable.
+    Door cameras facing glass often produce high-contrast faces that need shadow lift even when
+    the mean brightness looks acceptable.
     """
-    mean = float(cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY).mean())
-    if mean >= LIGHT_LIFT_BELOW or mean < 8.0:
+    gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
+    mean = float(gray.mean())
+    contrast = float(gray.std())
+    if mean < 8.0:
         return aligned
-    gamma = min(2.4, max(1.05, math.log(mean / 255.0) / math.log(115.0 / 255.0)))
-    lut = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** (1.0 / gamma)) * 255.0, 0, 255).astype(np.uint8)
-    lifted = cv2.LUT(aligned, lut)
-    lab = cv2.cvtColor(lifted, cv2.COLOR_BGR2LAB)
+    needs_lift = mean < LIGHT_LIFT_BELOW or (contrast >= 42.0 and mean < 150.0)
+    if not needs_lift:
+        return aligned
+    work = aligned
+    if mean < LIGHT_LIFT_BELOW:
+        gamma = min(2.4, max(1.05, math.log(mean / 255.0) / math.log(115.0 / 255.0)))
+        lut = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** (1.0 / gamma)) * 255.0, 0, 255).astype(np.uint8)
+        work = cv2.LUT(aligned, lut)
+    lab = cv2.cvtColor(work, cv2.COLOR_BGR2LAB)
     lightness, green, red = cv2.split(lab)
-    lightness = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4)).apply(lightness)
+    clip = 2.5 if contrast >= 42.0 else 2.0
+    lightness = cv2.createCLAHE(clipLimit=clip, tileGridSize=(4, 4)).apply(lightness)
     return cv2.cvtColor(cv2.merge((lightness, green, red)), cv2.COLOR_LAB2BGR)
 
 

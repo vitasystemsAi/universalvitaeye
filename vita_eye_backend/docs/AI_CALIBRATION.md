@@ -63,15 +63,15 @@ The same `knownThreshold` is used at enrollment: images of one person must agree
 
 | Setting | Default | Effect of raising it |
 |---|---|---|
-| `knownThreshold` | 0.42 | Fewer false matches, more registered people shown as Uncertain |
-| `unknownThreshold` | 0.28 | More faces reported as Unrecognized (including poorly captured registered people) |
+| `knownThreshold` | 0.36 | Fewer false matches, more registered people shown as Uncertain |
+| `unknownThreshold` | 0.24 | More faces reported as Unrecognized (including poorly captured registered people) |
 | `matchMargin` | 0.05 | More look-alike pairs routed to Uncertain instead of guessed |
-| `minFaceSize` | 64 px | Distant faces ignored; better accuracy on the rest |
-| `minQuality` | 0.5 | Fewer low-quality observations used |
+| `minFaceSize` | 48 px | Distant faces ignored; better accuracy on the rest |
+| `minQuality` | 0.4 | Fewer low-quality observations used |
 | `minDetectionScore` | Effective live minimum: max(0.80, organization setting) | Fewer non-face detections, more missed faces |
-| `temporalMinFrames` | 3 | Slower but more reliable confirmation |
-| `temporalWindowSec` | 10 | Frames must arrive within this window to be combined |
-| `temporalAgreement` | 0.7 | Stricter consensus; more Uncertain results |
+| `temporalMinFrames` | 1 | Slower but more reliable confirmation |
+| `temporalWindowSec` | 3 | Frames must arrive within this window to be combined |
+| `temporalAgreement` | 0.67 | Stricter consensus; more Uncertain results |
 
 OpenCV documents 0.363 as the SFace same-identity cosine threshold on the LFW benchmark. LFW
 photographs are far cleaner than CCTV frames, so the defaults are deliberately stricter and only

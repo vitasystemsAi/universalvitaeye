@@ -32,7 +32,7 @@ TTL_FRAME_INTERVALS = 2.5  # a track survives this many missed frames at slow sa
 IOU_MATCH = 0.25
 # A person walking through a doorway can shift by nearly two face-widths between samples.
 CENTRE_MATCH_FACTOR = 1.8
-INSTANT_KNOWN_BOOST = 0.12  # similarity above known_threshold that confirms a match from one frame
+INSTANT_KNOWN_BOOST = 0.08  # similarity above known_threshold that confirms a match from one frame
 # A name already on a track is not replaced until the new person wins this many frames in a row.
 NAME_SWITCH_FRAMES = 3
 # Appearance repair: only move a box off its track when the faces clearly crossed.

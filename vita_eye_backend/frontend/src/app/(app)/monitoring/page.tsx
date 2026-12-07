@@ -65,6 +65,7 @@ function MonitoringView() {
     }
   }
 
+  const canViewEvidence = can('evidence:view');
   const detections = !can('events:view') ? (
     <p className="px-4 py-4 text-sm text-ink-400">Your role cannot view events.</p>
   ) : recent.data?.length === 0 ? (
@@ -73,18 +74,20 @@ function MonitoringView() {
     <ul className="divide-y divide-ink-800/80">
       {recent.data?.map((e) => (
         <li key={e.id}>
-          {preview ? (
-            <div className="flex items-center gap-3 px-4 py-2.5">
+          <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-ink-800/50">
+            {canViewEvidence && (
               <EvidenceThumb event={e} image={e.evidenceId ? images[e.evidenceId] : undefined} onOpen={() => setViewing(e)} />
+            )}
+            {preview ? (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
                 <DetectionRow e={e} />
               </div>
-            </div>
-          ) : (
-            <Link href={`/events/${e.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-ink-800/50">
-              <DetectionRow e={e} />
-            </Link>
-          )}
+            ) : (
+              <Link href={`/events/${e.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                <DetectionRow e={e} />
+              </Link>
+            )}
+          </div>
         </li>
       ))}
     </ul>
@@ -155,6 +158,7 @@ function MonitoringView() {
           <div className="min-h-0 flex-1 overflow-y-auto">{detections}</div>
         </Card>
       </div>
+      <EvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />
     </>
   );
 }

@@ -3,7 +3,16 @@ import numpy as np
 from app.models.schemas import Policy
 from app.pipelines.tracker import CameraTracker, Observation, iou
 
-P = Policy(temporal_min_frames=3, temporal_window_sec=10, temporal_agreement=0.7, unknown_cooldown_sec=120)
+P = Policy(
+    known_threshold=0.42,
+    unknown_threshold=0.28,
+    temporal_min_frames=3,
+    temporal_window_sec=10,
+    temporal_agreement=0.7,
+    unknown_cooldown_sec=120,
+)
+# Below known_threshold + INSTANT_KNOWN_BOOST so confirmation still waits for temporal_min_frames.
+MULTI = 0.48
 BOX = (100, 100, 80, 80)
 
 
@@ -34,13 +43,13 @@ def test_iou():
 
 def test_known_confirmed_after_min_frames_and_emitted_once():
     tr = CameraTracker()
-    _, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=0.5)
-    _, d2 = feed(tr, "KNOWN", 1.0, "p1", sim=0.5)
+    _, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=MULTI)
+    _, d2 = feed(tr, "KNOWN", 1.0, "p1", sim=MULTI)
     assert d1 is None and d2 is None
-    track, d3 = feed(tr, "KNOWN", 2.0, "p1", sim=0.5)
+    track, d3 = feed(tr, "KNOWN", 2.0, "p1", sim=MULTI)
     assert d3 is not None and d3.event_type == "KNOWN" and d3.person_id == "p1"
     assert d3.frames_observed == 3
-    _, d4 = feed(tr, "KNOWN", 3.0, "p1", sim=0.5)
+    _, d4 = feed(tr, "KNOWN", 3.0, "p1", sim=MULTI)
     assert d4 is None, "a track must emit at most one event"
 
 
@@ -59,8 +68,8 @@ def test_strong_match_not_instant_when_track_named_another_person():
 
 def test_known_leaving_before_quota_is_still_reported():
     tr = CameraTracker()
-    track, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=0.5)
-    _, d2 = feed(tr, "KNOWN", 0.125, "p1", sim=0.5)
+    track, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=MULTI)
+    _, d2 = feed(tr, "KNOWN", 0.125, "p1", sim=MULTI)
     assert d1 is None and d2 is None
     assert tr.expire(0.25, P) == []
     gone = tr.expire(5.0, P)
@@ -101,7 +110,7 @@ def test_second_pass_can_identify_a_registered_face():
         _, d = feed(tr, "UNKNOWN", i, sim=0.05)
         assert d is None
     for i in (3, 4, 5):
-        _, d = feed(tr, "KNOWN", i, person="p1", sim=0.5)
+        _, d = feed(tr, "KNOWN", i, person="p1", sim=MULTI)
         if i < 5:
             assert d is None
     assert d is not None and d.event_type == "KNOWN" and d.person_id == "p1"
