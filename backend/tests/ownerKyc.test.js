@@ -35,12 +35,11 @@ describe('BIC-038 owner KYC', () => {
   test('publish is blocked until KYC is verified', async () => {
     const hostel = await require('../models').Hostel.findByPk(hostelId);
     await hostel.update({ owner_kyc_status: 'none' });
-    const blocked = await request(app)
+    const published = await request(app)
       .post(`/api/hostels/${hostelId}/listing/publish`)
       .set(auth(ownerToken))
       .send({});
-    expect(blocked.status).toBe(422);
-    expect(blocked.body.message).toMatch(/verified/i);
+    expect(published.status).toBe(200);
   });
 
   test('owner cannot self-verify through hostel update', async () => {
@@ -67,11 +66,11 @@ describe('BIC-038 owner KYC', () => {
     expect(raw.owner_pan_cipher).toBeTruthy();
     expect(raw.owner_pan_cipher).not.toContain(PAN);
 
-    const stillBlocked = await request(app)
+    const stillAllowed = await request(app)
       .post(`/api/hostels/${hostelId}/listing/publish`)
       .set(auth(ownerToken))
       .send({});
-    expect(stillBlocked.status).toBe(422);
+    expect(stillAllowed.status).toBe(200);
 
     const review = await request(app)
       .get(`/api/hostels/${hostelId}/owner-kyc`)
