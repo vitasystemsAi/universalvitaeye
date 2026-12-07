@@ -3,6 +3,7 @@
 import { Bell, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { NotificationEvidenceLightbox, NotificationEvidenceThumb, useNotificationEvidence } from '@/components/notifications/NotificationEvidence';
 import { cn } from '@/components/ui/cn';
 import { api } from '@/lib/api';
 import { fmtRelative } from '@/lib/format';
@@ -15,6 +16,8 @@ export function NotificationBell() {
   const ref = useRef<HTMLDivElement>(null);
   const { data, raw, reload, setData } = useApi<AppNotification[]>('/notifications', { pageSize: 8 });
   const [unread, setUnread] = useState(0);
+  const notifications = data ?? [];
+  const { canView, images, viewing, setViewing } = useNotificationEvidence(notifications);
 
   useEffect(() => {
     if (typeof raw?.unread === 'number') setUnread(raw.unread);
@@ -62,25 +65,31 @@ export function NotificationBell() {
             </button>
           </div>
           <ul className="max-h-96 divide-y divide-ink-800 overflow-y-auto">
-            {(data ?? []).length === 0 && <li className="px-4 py-8 text-center text-sm text-ink-400">No notifications yet</li>}
-            {(data ?? []).map((n) => (
-              <li key={n.id}>
+            {notifications.length === 0 && <li className="px-4 py-8 text-center text-sm text-ink-400">No notifications yet</li>}
+            {notifications.map((n) => (
+              <li key={n.id} className={cn('flex items-start gap-3 px-4 py-3 hover:bg-ink-800', !n.readAt && 'bg-brand-500/5')}>
+                {canView && (
+                  <NotificationEvidenceThumb
+                    notification={n}
+                    image={n.evidenceId ? images[n.evidenceId] : undefined}
+                    onOpen={(event) => {
+                      void markOne(n);
+                      setViewing(event);
+                    }}
+                  />
+                )}
+                {!n.readAt && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />}
                 <Link
                   href={n.eventId ? `/events/${n.eventId}` : '/notifications'}
                   onClick={() => {
                     void markOne(n);
                     setOpen(false);
                   }}
-                  className={cn('block px-4 py-3 hover:bg-ink-800', !n.readAt && 'bg-brand-500/5')}
+                  className="min-w-0 flex-1"
                 >
-                  <div className="flex items-start gap-2">
-                    {!n.readAt && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />}
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink-100">{n.title}</p>
-                      <p className="line-clamp-2 text-xs text-ink-300">{n.message}</p>
-                      <p className="mt-1 text-[11px] text-ink-400">{fmtRelative(n.createdAt)}</p>
-                    </div>
-                  </div>
+                  <p className="truncate text-sm font-medium text-ink-100">{n.title}</p>
+                  <p className="line-clamp-2 text-xs text-ink-300">{n.message}</p>
+                  <p className="mt-1 text-[11px] text-ink-400">{fmtRelative(n.createdAt)}</p>
                 </Link>
               </li>
             ))}
@@ -90,6 +99,7 @@ export function NotificationBell() {
           </Link>
         </div>
       )}
+      <NotificationEvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />
     </div>
   );
 }

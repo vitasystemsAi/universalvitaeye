@@ -274,6 +274,12 @@ export interface AppNotification {
   readAt: string | null;
   createdAt: string;
   recipient?: { id: string; name: string; email: string } | null;
+  /** Linked detection classification when the alert came from an event. */
+  eventType?: EventType | null;
+  evidenceId?: string | null;
+  faceEvidenceId?: string | null;
+  sceneEvidenceId?: string | null;
+  evidenceExpired?: boolean;
 }
 
 export interface NotificationSettings {

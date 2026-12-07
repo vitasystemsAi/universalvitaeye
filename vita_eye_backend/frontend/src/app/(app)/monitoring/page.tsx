@@ -1,14 +1,13 @@
 'use client';
 
-import { MonitorPlay, Radio } from 'lucide-react';
+import { Radio } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { EventTypeBadge } from '@/components/badges';
 import { EvidenceLightbox, EvidenceThumb, useEvidenceImages } from '@/components/events/EvidenceThumbnails';
 import { CameraWall } from '@/components/monitoring/CameraWall';
-import { LocalRecordControls } from '@/components/monitoring/LocalRecordControls';
 import { RequirePermission } from '@/components/RequirePermission';
-import { Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader } from '@/components/ui/primitives';
+import { Card, EmptyState, ErrorBanner, LoadingBlock } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -131,11 +130,7 @@ function MonitoringView() {
 
   return (
     <>
-      <PageHeader title="Live Monitoring" icon={<MonitorPlay className="h-5 w-5" />} description="One window for every camera. Watch them together, pick a set, or open a single camera fullscreen." />
       <ErrorBanner error={cams.error} onRetry={cams.reload} />
-      <div className="mb-4">
-        <LocalRecordControls cameras={cams.data ?? []} />
-      </div>
       <div className="flex flex-col items-start gap-4 xl:flex-row">
         {cams.loading && !cams.data ? (
           <LoadingBlock />

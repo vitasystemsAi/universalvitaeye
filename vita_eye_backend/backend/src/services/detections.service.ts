@@ -163,7 +163,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
           ...(unrecognizedToday != null ? { unrecognizedToday } : {}),
         });
       }
-      void notifyForEvent(event, camera, unrecognizedToday);
+      void notifyForEvent(full ?? event, camera, unrecognizedToday);
     } catch (err) {
       if (cooldownKey) await redis.del(cooldownKey).catch(() => undefined);
       await Promise.all(files.map(({ file }) => file.cleanup().catch(() => undefined)));

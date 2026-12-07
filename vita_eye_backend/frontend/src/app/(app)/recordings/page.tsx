@@ -1,18 +1,22 @@
 'use client';
 
-import { Download, FolderOpen, HardDrive, Play, RefreshCw, Trash2, Video } from 'lucide-react';
+import { Download, FolderOpen, HardDrive, Play, RefreshCw, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { LocalRecordControls } from '@/components/monitoring/LocalRecordControls';
 import { RequirePermission } from '@/components/RequirePermission';
 import { Button, Card, EmptyState, ErrorBanner, Field, LoadingBlock, Modal, PageHeader, Select } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
+import { useApi } from '@/lib/hooks';
 import { useLocalRecording } from '@/lib/localRecordings/LocalRecordingProvider';
 import { formatBytes } from '@/lib/localRecordings/folder';
-import { LOCAL_RETENTION_MAX, LOCAL_RETENTION_MIN, type LocalClip } from '@/lib/localRecordings/types';
+import type { LocalClip } from '@/lib/localRecordings/types';
+import type { Camera } from '@/lib/types';
 
 function RecordingsView() {
   const rec = useLocalRecording();
   const notify = useToast();
+  const cams = useApi<Camera[]>('/cameras', { pageSize: 200 });
   const [clips, setClips] = useState<LocalClip[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,11 +24,6 @@ function RecordingsView() {
   const [camera, setCamera] = useState('');
   const [playing, setPlaying] = useState<{ clip: LocalClip; url: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [retention, setRetention] = useState(String(rec.settings.retentionDays));
-
-  useEffect(() => {
-    setRetention(String(rec.settings.retentionDays));
-  }, [rec.settings.retentionDays]);
 
   const reload = useCallback(async () => {
     if (!rec.folderReady && !rec.settings.folderName) {
@@ -103,7 +102,7 @@ function RecordingsView() {
       <PageHeader
         title="Local recordings"
         icon={<HardDrive className="h-5 w-5" />}
-        description="Play and save offline video from the folder on this PC. Retention deletes the oldest day when a new day is written."
+        description="Record live view onto this PC, then play and save clips from the folder. Retention deletes the oldest day when a new day is written."
         actions={
           <>
             <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" />} loading={loading} onClick={() => void reload()}>
@@ -116,47 +115,11 @@ function RecordingsView() {
         }
       />
 
-      <Card className="mb-4" title="Folder & retention" description="Recordings never leave this computer unless you save a copy somewhere else.">
-        <div className="flex flex-wrap items-end gap-3 p-4">
-          <div className="min-w-[220px] flex-1">
-            <Field label="Folder on this PC">
-              <p className="rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-200">
-                {rec.folderReady ? rec.settings.folderName : 'No folder selected yet'}
-              </p>
-            </Field>
-          </div>
-          <div className="w-40">
-            <Field label="Keep offline (days)">
-              <Select
-                value={retention}
-                onChange={(e) => {
-                  setRetention(e.target.value);
-                  void rec.setRetentionDays(Number(e.target.value));
-                }}
-              >
-                {Array.from({ length: LOCAL_RETENTION_MAX - LOCAL_RETENTION_MIN + 1 }, (_, i) => LOCAL_RETENTION_MIN + i).map((n) => (
-                  <option key={n} value={n}>
-                    {n} day{n === 1 ? '' : 's'}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-          <Button icon={<FolderOpen className="h-4 w-4" />} onClick={() => void rec.chooseFolder().then((ok) => ok && void reload())}>
-            {rec.folderReady ? 'Change folder' : 'Choose folder'}
-          </Button>
-          {rec.folderReady && (
-            <Button variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => void rec.forgetFolder().then(() => setClips([]))}>
-              Disconnect
-            </Button>
-          )}
-        </div>
-        <p className="border-t border-ink-700/70 px-4 py-3 text-xs text-ink-400">
-          Example: keep 5 days. When the 6th day starts saving, day 1’s folder is deleted automatically. Files are stored as 5-minute segments under cameras/…/YYYY-MM-DD/.
-        </p>
-      </Card>
+      <div className="mb-4">
+        <LocalRecordControls cameras={cams.data ?? []} />
+      </div>
 
-      <Card>
+      <Card title="Saved clips" description="Recordings never leave this computer unless you save a copy somewhere else. Retention deletes the oldest day when a new day is written.">
         <div className="flex flex-wrap items-end gap-3 border-b border-ink-700/70 p-4">
           <div className="w-44">
             <Field label="Day">
@@ -183,9 +146,9 @@ function RecordingsView() {
         {loading && !clips.length ? (
           <LoadingBlock />
         ) : !rec.folderReady ? (
-          <EmptyState icon={<FolderOpen className="h-6 w-6" />} title="Choose a folder" description="Pick where this PC should keep offline live recordings, then start recording from Live Monitoring." />
+          <EmptyState icon={<FolderOpen className="h-6 w-6" />} title="Choose a folder" description="Pick where this PC should keep offline live recordings, then start recording above." />
         ) : filtered.length === 0 ? (
-          <EmptyState icon={<Video className="h-6 w-6" />} title="No recordings yet" description="Start recording from Live Monitoring. Segments appear here so you can play them or save a copy." />
+          <EmptyState icon={<Video className="h-6 w-6" />} title="No recordings yet" description="Start recording above. Segments appear here so you can play them or save a copy." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full">

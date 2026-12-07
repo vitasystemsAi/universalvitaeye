@@ -4,6 +4,7 @@ import { Bell, BellRing, CheckCheck, Send, Smartphone } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { DeliveryBadge } from '@/components/badges';
+import { NotificationEvidenceLightbox, NotificationEvidenceThumb, useNotificationEvidence } from '@/components/notifications/NotificationEvidence';
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, Input, LoadingBlock, PageHeader, Pagination, Select, Switch, Tabs } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
@@ -20,6 +21,8 @@ function Inbox() {
   const [page, setPage] = useState(1);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const { data, meta, raw, loading, error, reload, setData } = useApi<AppNotification[]>('/notifications', { page, pageSize: 20, unread: unreadOnly ? 'true' : undefined });
+  const notifications = data ?? [];
+  const { canView, images, viewing, setViewing } = useNotificationEvidence(notifications);
   useSocketEvent<AppNotification>('notification:new', (n) => page === 1 && setData((prev) => [n, ...(prev ?? [])].slice(0, 20)));
 
   async function read(n: AppNotification) {
@@ -42,12 +45,22 @@ function Inbox() {
       <div className="px-4 pt-4 empty:hidden">{error && <ErrorBanner error={error} onRetry={reload} />}</div>
       {loading && !data ? (
         <LoadingBlock />
-      ) : !data?.length ? (
+      ) : !notifications.length ? (
         <EmptyState icon={<Bell className="h-6 w-6" />} title="No notifications" description="Alerts for unrecognized detections are delivered here in real time." />
       ) : (
         <ul className="divide-y divide-ink-800">
-          {data.map((n) => (
+          {notifications.map((n) => (
             <li key={n.id} className={`flex items-start gap-3 px-5 py-4 ${n.readAt ? '' : 'bg-brand-500/5'}`}>
+              {canView && (
+                <NotificationEvidenceThumb
+                  notification={n}
+                  image={n.evidenceId ? images[n.evidenceId] : undefined}
+                  onOpen={(event) => {
+                    void read(n);
+                    setViewing(event);
+                  }}
+                />
+              )}
               <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-brand-400'}`} />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-ink-100">{n.title}</p>
@@ -71,6 +84,7 @@ function Inbox() {
         </ul>
       )}
       <Pagination meta={meta} onPage={setPage} />
+      <NotificationEvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />
     </>
   );
 }

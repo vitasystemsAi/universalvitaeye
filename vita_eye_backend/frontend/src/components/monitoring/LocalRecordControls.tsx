@@ -1,6 +1,6 @@
 'use client';
 
-import { Circle, FolderOpen, HardDrive, RotateCcw, Square } from 'lucide-react';
+import { Circle, FolderOpen, HardDrive, RotateCcw, Square, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Field, Select } from '@/components/ui/primitives';
@@ -128,6 +128,11 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
         <Button variant="secondary" icon={<FolderOpen className="h-4 w-4" />} onClick={() => void rec.chooseFolder()} disabled={recording}>
           {rec.folderReady ? rec.settings.folderName || 'Change folder' : 'Choose folder'}
         </Button>
+        {rec.folderReady && !recording && (
+          <Button variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => void rec.forgetFolder()}>
+            Disconnect
+          </Button>
+        )}
         {recording ? (
           <Button variant="danger" icon={<Square className="h-4 w-4" />} loading={rec.phase === 'stopping'} onClick={() => void rec.stopRecording()}>
             Stop recording
@@ -149,7 +154,7 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
           ? `Folder “${rec.settings.folderName}” · keep ${rec.settings.retentionDays} days. After a power cut, recording resumes when Chrome/Edge reopens this console.`
           : 'Choose a folder once. Chrome/Edge remembers it on this PC; after a cold boot it may ask for permission once, then recording continues.'}
         {' '}
-        Open <Link href="/recordings" className="text-brand-300 hover:text-brand-200">Local recordings</Link> to play or save a copy.
+        The camera must be monitoring in <Link href="/monitoring" className="text-brand-300 hover:text-brand-200">Live Monitoring</Link>. Clips appear in the list below so you can play or save a copy.
       </p>
     </div>
   );

@@ -2,7 +2,7 @@ import { Op, type WhereOptions } from 'sequelize';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { redis } from '../config/redis';
-import { Camera, DetectionEvent, Notification, Role, User, UserDevice } from '../models';
+import { Camera, DetectionEvent, EventEvidence, Notification, Role, User, UserDevice } from '../models';
 import { resolveTenant } from './tenancy.service';
 import type { NotificationChannel } from '../models/Notification';
 import { enqueueNotification } from '../jobs/queues';
@@ -19,7 +19,33 @@ export function eventLink(eventId: string) {
   return `${env.PUBLIC_APP_URL.replace(/\/$/, '')}/events/${eventId}`;
 }
 
-function presentNotification(n: Notification) {
+type EvidenceMeta = {
+  eventType: 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN' | null;
+  evidenceId: string | null;
+  faceEvidenceId: string | null;
+  sceneEvidenceId: string | null;
+  evidenceExpired: boolean;
+};
+
+function evidenceMeta(event?: DetectionEvent | null): EvidenceMeta {
+  if (!event || event.eventType === 'KNOWN') {
+    return { eventType: event?.eventType ?? null, evidenceId: null, faceEvidenceId: null, sceneEvidenceId: null, evidenceExpired: false };
+  }
+  const all = Array.isArray(event.evidence) ? event.evidence : [];
+  const face = all.find((v) => v.evidenceType === 'FACE');
+  const scene = all.find((v) => v.evidenceType === 'SNAPSHOT');
+  const evidence = face ?? scene;
+  return {
+    eventType: event.eventType,
+    evidenceId: evidence?.id ?? null,
+    faceEvidenceId: face?.id ?? null,
+    sceneEvidenceId: scene?.id ?? null,
+    evidenceExpired: !!evidence?.expiresAt && evidence.expiresAt < new Date(),
+  };
+}
+
+function presentNotification(n: Notification, evidence?: EvidenceMeta) {
+  const meta = evidence ?? evidenceMeta(n.event);
   return {
     id: n.id,
     eventId: n.eventId,
@@ -32,6 +58,11 @@ function presentNotification(n: Notification) {
     sentAt: n.sentAt,
     readAt: n.readAt,
     createdAt: n.createdAt,
+    eventType: meta.eventType,
+    evidenceId: meta.evidenceId,
+    faceEvidenceId: meta.faceEvidenceId,
+    sceneEvidenceId: meta.sceneEvidenceId,
+    evidenceExpired: meta.evidenceExpired,
   };
 }
 
@@ -63,6 +94,7 @@ async function createAndDispatch(
   channels: NotificationChannel[],
   title: string,
   message: string,
+  evidence?: EvidenceMeta,
 ) {
   let created = 0;
   for (const userId of userIds) {
@@ -86,7 +118,7 @@ async function createAndDispatch(
         throw err;
       }
       created++;
-      if (channel === 'IN_APP') emitToUser(userId, 'notification:new', presentNotification(row));
+      if (channel === 'IN_APP') emitToUser(userId, 'notification:new', presentNotification(row, evidence));
       else if (row.deliveryStatus === 'PENDING') {
         await enqueueNotification(row.id).catch((e) =>
           logger.error({ err: (e as Error).message, notificationId: row.id }, 'Failed to enqueue notification (will remain PENDING)'),
@@ -177,7 +209,14 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
     const verified = event.eventType === 'UNKNOWN' ? ' Confirmed on sight.' : '';
     const countLine = tally != null ? ` Unrecognized today: ${tally}.` : '';
     const message = `${label} at ${camera.location}${camera.site ? ` (${camera.site})` : ''} on ${when}.${verified}${countLine} Event ID: ${event.id}. Review: ${eventLink(event.id)}`;
-    await createAndDispatch(recipients.map((u) => u.id), event.id, channels, title, message);
+    let withEvidence = event;
+    if (!Array.isArray(event.evidence)) {
+      const loaded = await DetectionEvent.findByPk(event.id, {
+        include: [{ model: EventEvidence, as: 'evidence', attributes: ['id', 'evidenceType', 'expiresAt'] }],
+      });
+      if (loaded) withEvidence = loaded;
+    }
+    await createAndDispatch(recipients.map((u) => u.id), event.id, channels, title, message, evidenceMeta(withEvidence));
   } catch (err) {
     logger.error({ err, eventId: event.id }, 'Notification orchestration failed (event remains persisted)');
   }
@@ -187,10 +226,24 @@ export async function listMine(ctx: AuthContext, q: { page: number; pageSize: nu
   const where: WhereOptions<Notification> = { userId: ctx.userId, channel: 'IN_APP' };
   if (q.unread) Object.assign(where, { readAt: null });
   const [{ rows, count }, unread] = await Promise.all([
-    Notification.findAndCountAll({ where, order: [['createdAt', 'DESC']], limit: q.pageSize, offset: (q.page - 1) * q.pageSize }),
+    Notification.findAndCountAll({
+      where,
+      include: [
+        {
+          model: DetectionEvent,
+          as: 'event',
+          required: false,
+          attributes: ['id', 'eventType'],
+          include: [{ model: EventEvidence, as: 'evidence', attributes: ['id', 'evidenceType', 'expiresAt'], separate: true }],
+        },
+      ],
+      order: [['createdAt', 'DESC']],
+      limit: q.pageSize,
+      offset: (q.page - 1) * q.pageSize,
+    }),
     Notification.count({ where: { userId: ctx.userId, channel: 'IN_APP', readAt: null } }),
   ]);
-  return { items: rows.map(presentNotification), meta: pageMeta(q.page, q.pageSize, count), unread };
+  return { items: rows.map((n) => presentNotification(n)), meta: pageMeta(q.page, q.pageSize, count), unread };
 }
 
 export async function markRead(ctx: AuthContext, id: string) {
