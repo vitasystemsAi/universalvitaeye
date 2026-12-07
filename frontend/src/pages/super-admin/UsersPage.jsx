@@ -3,7 +3,7 @@ import {
   Box, TextField, MenuItem, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   Typography, Stack, Accordion, AccordionSummary, AccordionDetails, Paper, Table,
   TableHead, TableBody, TableRow, TableCell, IconButton, Tooltip, InputAdornment,
-  Chip, Alert, CircularProgress,
+  Chip, Alert, CircularProgress, Tabs, Tab,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -25,9 +25,11 @@ import { atmosphereFilterSx, atmosphereSelectMenuProps, atmosphereOutlinedBtnSx 
 const UsersPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [groups, setGroups] = useState([]);
+  const [guestUsers, setGuestUsers] = useState([]);
   const [hostelOptions, setHostelOptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [userTab, setUserTab] = useState('all');
   const [hostelFilter, setHostelFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [resetTarget, setResetTarget] = useState(null);
@@ -58,9 +60,11 @@ const UsersPage = () => {
         },
       });
       setGroups(extractData(data) || []);
+      setGuestUsers(data?.guestUsers || []);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
       setGroups([]);
+      setGuestUsers([]);
     } finally {
       setLoading(false);
     }
@@ -143,6 +147,11 @@ const UsersPage = () => {
         </Button>
       </PageHeader>
 
+      <Tabs value={userTab} onChange={(_, v) => setUserTab(v)} sx={{ mb: 2 }}>
+        <Tab value="all" label="All Users" />
+        <Tab value="guests" label={`Guest Users (${guestUsers.length})`} />
+      </Tabs>
+
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
         <SearchBar
           placeholder="Search by ID, name, email, phone..."
@@ -177,15 +186,81 @@ const UsersPage = () => {
           <MenuItem value="supervisor">Supervisor</MenuItem>
           <MenuItem value="tenant">Tenant</MenuItem>
           <MenuItem value="staff">Staff</MenuItem>
+          <MenuItem value="guest">Guest</MenuItem>
         </TextField>
       </Box>
 
-      {groups.length === 0 ? (
+      {groups.length === 0 && guestUsers.length === 0 ? (
         <Paper sx={{ p: 6, textAlign: 'center' }}>
           <Typography color="text.secondary">No hostels / users found</Typography>
         </Paper>
       ) : (
-        groups.map((group) => (
+        <>
+          {userTab === 'guests' && !hostelFilter && (!roleFilter || roleFilter === 'guest') && (
+            <Accordion defaultExpanded sx={{ mb: 1.5 }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Stack direction="row" spacing={2} alignItems="center" sx={{ width: '100%', pr: 2 }} flexWrap="wrap">
+                  <Typography fontWeight={700}>Guest Logins</Typography>
+                  <Chip size="small" label="Main Index" variant="outlined" />
+                  <Chip size="small" color="secondary" label={`${guestUsers.length} users`} sx={{ ml: 'auto !important' }} />
+                </Stack>
+              </AccordionSummary>
+              <AccordionDetails sx={{ pt: 0 }}>
+                {guestUsers.length === 0 ? (
+                  <Typography color="text.secondary" sx={{ py: 2 }}>No guest logins found</Typography>
+                ) : (
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ fontWeight: 700 }}>ID</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Name</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Email / Login</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Role</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Phone</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Password</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700 }}>Reset</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {guestUsers.map((u) => (
+                        <TableRow key={u.id} hover>
+                          <TableCell>{u.id}</TableCell>
+                          <TableCell sx={{ fontWeight: 600 }}>{u.name}</TableCell>
+                          <TableCell>{u.email}</TableCell>
+                          <TableCell><Chip size="small" label="Guest" variant="outlined" /></TableCell>
+                          <TableCell>{u.phone || '—'}</TableCell>
+                          <TableCell>
+                            {revealedPasswords[u.id] ? (
+                              <Chip size="small" color="warning" label={revealedPasswords[u.id]} />
+                            ) : (
+                              <Typography variant="caption" color="text.secondary">—</Typography>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <StatusChip status={u.is_active ? 'active' : 'inactive'} />
+                          </TableCell>
+                          <TableCell align="right">
+                            <Stack direction="row" spacing={1} justifyContent="flex-end">
+                              <Button size="small" variant="contained" onClick={() => openReset(u, { name: 'Guest Logins' })}>
+                                Reset Password
+                              </Button>
+                              <Tooltip title={u.is_active ? 'Lock account' : 'Unlock account'}>
+                                <IconButton size="small" color={u.is_active ? 'warning' : 'success'} onClick={() => setLockTarget(u)}>
+                                  {u.is_active ? <LockIcon fontSize="small" /> : <LockOpenIcon fontSize="small" />}
+                                </IconButton>
+                              </Tooltip>
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </AccordionDetails>
+            </Accordion>
+          )}
+          {userTab === 'all' && groups.map((group) => (
           <Accordion key={group.hostel.id} defaultExpanded sx={{ mb: 1.5 }}>
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Stack direction="row" spacing={2} alignItems="center" sx={{ width: '100%', pr: 2 }} flexWrap="wrap">
@@ -288,7 +363,7 @@ const UsersPage = () => {
               )}
             </AccordionDetails>
           </Accordion>
-        ))
+        ))}</>
       )}
 
       <Dialog
