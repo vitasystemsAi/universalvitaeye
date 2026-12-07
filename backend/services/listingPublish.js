@@ -64,7 +64,6 @@ const publishListing = async ({ hostel, user, req }) => {
   if (!marketplaceOk(hostel)) {
     throw httpError(403, 'Upgrade to Silver to list this PG online');
   }
-  require('./ownerKyc').assertOwnerKycForPublish(hostel);
   const pack = await loadChecklist(hostel);
   await hostel.update({
     listing_published: true,
