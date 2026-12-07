@@ -8,7 +8,8 @@ from pydantic import ValidationError
 
 from app.api.deps import require_internal_token
 from app.config.settings import get_settings
-from app.models.schemas import FrameMeta, FrameResponse, Policy, PolicyUpdate, StreamStart, StreamStop, StreamTest
+from app.models.schemas import FrameMeta, FrameResponse, IdentifyRequest, Policy, PolicyUpdate, StreamStart, StreamStop, StreamTest
+from app.pipelines.classifier import classify, resolve_uncertain
 from app.pipelines.stream_worker import StreamConfig, snapshot_stream, test_stream
 from app.services.face_engine import decode_image
 from app.services.quality import POSE_TARGETS, guide_reading, pose_nudge
@@ -126,6 +127,50 @@ def enroll_pose(request: Request, image: UploadFile = File(...), target: str = F
             return _pose_body(target, len(faces), ["MULTIPLE_FACES"])
     reading = guide_reading(img, faces[0].row, target)
     return _pose_body(target, 1, reading["issues"], reading)
+
+
+@router.post("/identify")
+def identify_face(
+    request: Request,
+    image: UploadFile = File(...),
+    meta: str = Form(...),
+):
+    """Second-pass gallery check for an Uncertain evidence crop. Returns KNOWN or UNKNOWN only."""
+    try:
+        body = IdentifyRequest.model_validate(json.loads(meta))
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid identify metadata") from exc
+    try:
+        img = decode_image(_read_upload(image))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    engine = request.app.state.engine
+    gallery = request.app.state.galleries.get(body.organization_id, body.gallery_version)
+    policy = body.policy
+    with engine.slot():
+        faces = engine.detect(img, policy.min_detection_score)
+        if not faces:
+            return {"eventType": "UNKNOWN", "personId": None, "confidence": None, "quality": 0.0}
+        faces.sort(key=lambda f: f.bbox[2] * f.bbox[3], reverse=True)
+        face = faces[0]
+        aligned, q = engine.analyse(img, face, policy.min_face_size, policy.min_detection_score)
+        ok = q.identifiable(policy.min_face_size, policy.min_detection_score)
+        if not ok:
+            return {"eventType": "UNKNOWN", "personId": None, "confidence": None, "quality": round(q.score, 4)}
+        emb = engine.embed_aligned(aligned, face)
+    person_id, best, second = gallery.match(emb)
+    label = classify(True, best, second, policy, gallery.person_count)
+    if label == "UNCERTAIN":
+        label, person_id, best = resolve_uncertain(person_id, best, second, policy, gallery.person_count)
+    elif label != "KNOWN":
+        label, person_id = "UNKNOWN", None
+    return {
+        "eventType": label,
+        "personId": person_id if label == "KNOWN" else None,
+        "confidence": None if best is None else round(float(best), 4),
+        "quality": round(q.score, 4),
+    }
 
 
 @router.post("/frames/process", response_model=FrameResponse, response_model_by_alias=True)

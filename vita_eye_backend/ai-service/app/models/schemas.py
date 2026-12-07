@@ -109,3 +109,11 @@ class PolicyUpdate(CamelModel):
     organization_id: str
     policy: Policy
     gallery_version: str
+
+
+class IdentifyRequest(CamelModel):
+    """Rematch one evidence face against the enrolled gallery (second-pass Uncertain resolution)."""
+
+    organization_id: str
+    gallery_version: str
+    policy: Policy

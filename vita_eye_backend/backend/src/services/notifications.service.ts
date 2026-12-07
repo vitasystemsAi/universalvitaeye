@@ -315,7 +315,7 @@ export async function sendTest(ctx: AuthContext, ip: string | null) {
   );
   await audit({ organizationId: ctx.organizationId, userId: ctx.userId, action: 'NOTIFICATION_TEST_SENT', entityType: 'notification', ipAddress: ip, metadata: { channels } });
   const rows = await Notification.findAll({ where: { userId: ctx.userId, eventId: null, createdAt: { [Op.gte]: new Date(ts.getTime() - 1000) } }, order: [['createdAt', 'DESC']], limit: channels.length });
-  return { created, notifications: rows.map(presentNotification) };
+  return { created, notifications: rows.map((n) => presentNotification(n)) };
 }
 
 export async function registerDevice(ctx: AuthContext, token: string, userAgent: string | null) {

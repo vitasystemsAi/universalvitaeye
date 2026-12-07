@@ -163,7 +163,16 @@ export async function recordEvents(organizationId: string, camera: Camera, event
           ...(unrecognizedToday != null ? { unrecognizedToday } : {}),
         });
       }
-      void notifyForEvent(full ?? event, camera, unrecognizedToday);
+      if (event.eventType === 'UNCERTAIN') {
+        // Second gallery pass within seconds: clear hit → KNOWN, otherwise → UNKNOWN.
+        void import('./uncertainRematch.service').then(({ rematchUncertainEvent }) =>
+          rematchUncertainEvent(event.id, organizationId).catch((err) =>
+            logger.warn({ err: (err as Error).message, eventId: event.id }, 'Immediate uncertain rematch failed'),
+          ),
+        );
+      } else {
+        void notifyForEvent(full ?? event, camera, unrecognizedToday);
+      }
     } catch (err) {
       if (cooldownKey) await redis.del(cooldownKey).catch(() => undefined);
       await Promise.all(files.map(({ file }) => file.cleanup().catch(() => undefined)));

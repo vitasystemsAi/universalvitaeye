@@ -43,6 +43,8 @@ export async function scheduleMaintenance() {
   await q.upsertJobScheduler('camera-health', { every: 30_000 }, { name: 'camera-health' });
   // Suspend, inactivate and re-allow in Vita Stay reach Vita Eye within a minute.
   await q.upsertJobScheduler('stay-standing', { every: 60_000 }, { name: 'stay-standing' });
+  // Re-check open Uncertain alerts against the gallery so they settle to Known or Unrecognized quickly.
+  await q.upsertJobScheduler('uncertain-rematch', { every: 15_000 }, { name: 'uncertain-rematch' });
   // Minute 15 of every hour (UTC). Each organization uses its own time zone and retention cutoff.
   await q.upsertJobScheduler('retention', { pattern: '15 * * * *' }, { name: 'retention' });
 }

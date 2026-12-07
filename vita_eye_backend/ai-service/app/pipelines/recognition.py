@@ -11,11 +11,11 @@ import cv2
 import numpy as np
 
 from app.models.schemas import Policy
-from app.pipelines.classifier import classify
+from app.pipelines.classifier import classify, resolve_uncertain
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
 from app.pipelines.zones import Zone, crop_window, face_in_zones, shift_row
 from app.services.face_engine import DetectedFace, FaceEngine
-from app.services.gallery import GalleryStore
+from app.services.gallery import Gallery, GalleryStore
 
 
 SCENE_MAX_SIDE = 1920
@@ -130,6 +130,7 @@ class RecognitionPipeline:
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
+                    decision = self._confirm_uncertain(gone, decision, gallery, policy)
                     events.append(self._event(gone, decision, gone.last_seen, policy))
             tracks = tracker.assign(
                 [f.bbox for f, *_ in analysed],
@@ -197,6 +198,7 @@ class RecognitionPipeline:
 
                 decision = tracker.evaluate(track, policy, now)
                 if decision:
+                    decision = self._confirm_uncertain(track, decision, gallery, policy)
                     events.append(self._event(track, decision, now, policy))
 
                 display, disp_person, disp_sim = track.display_label()
@@ -220,6 +222,24 @@ class RecognitionPipeline:
 
         h, w = img.shape[:2]
         return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}
+
+    def _confirm_uncertain(self, track: Track, decision: Decision, gallery: Gallery, policy: Policy) -> Decision:
+        """Re-check Uncertain against the gallery within the same frame budget.
+
+        Clear enrolled hit → KNOWN (drops off Unknown Alerts). Otherwise → UNKNOWN.
+        """
+        if decision.event_type != "UNCERTAIN":
+            return decision
+        embs = [o.embedding for o in track.observations if o.embedding is not None]
+        if not embs:
+            return Decision("UNKNOWN", None, decision.confidence, decision.quality, decision.frames_observed)
+        weights = np.asarray([max(o.quality, 0.05) for o in track.observations if o.embedding is not None], dtype=np.float32)
+        fused = np.average(np.vstack(embs), axis=0, weights=weights)
+        norm = float(np.linalg.norm(fused))
+        probe = (fused / norm).astype(np.float32) if norm > 0 else embs[-1]
+        person_id, best, second = gallery.match(probe)
+        label, pid, conf = resolve_uncertain(person_id, best, second, policy, gallery.person_count)
+        return Decision(label, pid, conf, decision.quality, decision.frames_observed)
 
     def _detect_in_zones(self, img: np.ndarray, policy: Policy, zones: Optional[Sequence[Zone]]) -> list[DetectedFace]:
         window = crop_window(img.shape, zones)

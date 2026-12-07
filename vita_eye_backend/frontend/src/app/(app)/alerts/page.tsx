@@ -30,16 +30,34 @@ function AlertsView() {
     setData((prev) => [e, ...(prev ?? []).filter((x) => x.id !== e.id)].slice(0, 25));
     setHighlight((h) => new Set(h).add(e.id));
   });
-  useSocketEvent<{ id: string; reviewStatus: EventSummary['reviewStatus'] }>('event:updated', (u) => {
-    setData((prev) => (prev ?? []).map((x) => (x.id === u.id ? { ...x, reviewStatus: u.reviewStatus } : x)));
-  });
+  useSocketEvent<{ id: string; eventType?: EventSummary['eventType']; reviewStatus: EventSummary['reviewStatus']; confidenceScore?: number | null; person?: EventSummary['person'] }>(
+    'event:updated',
+    (u) => {
+      setData((prev) => {
+        const rows = prev ?? [];
+        if (u.eventType === 'KNOWN') return rows.filter((x) => x.id !== u.id);
+        if (u.eventType && !tab.split(',').includes(u.eventType)) return rows.filter((x) => x.id !== u.id);
+        return rows.map((x) =>
+          x.id === u.id
+            ? {
+                ...x,
+                reviewStatus: u.reviewStatus,
+                ...(u.eventType ? { eventType: u.eventType } : {}),
+                ...(u.confidenceScore !== undefined ? { confidenceScore: u.confidenceScore } : {}),
+                ...(u.person !== undefined ? { person: u.person } : {}),
+              }
+            : x,
+        );
+      });
+    },
+  );
 
   return (
     <>
       <PageHeader
         title="Unknown Alerts"
         icon={<ShieldAlert className="h-5 w-5" />}
-        description="Unrecognized faces are listed as soon as a clear look is confirmed. Someone who walks through the frame is still recorded. Uncertain matches still need a person to review them."
+        description="Unrecognized faces appear once confirmed. Uncertain matches are re-checked against the enrolled gallery within seconds — a clear hit is named and removed; otherwise they move to Unrecognized."
         actions={
           notifPerm === 'default' && (
             <Button variant="secondary" icon={<BellRing className="h-4 w-4" />} onClick={() => void Notification.requestPermission().then(setNotifPerm)}>

@@ -135,6 +135,25 @@ export async function embedFace(image: Buffer, mimeType: string, policy: Recogni
   return inferenceSlots.run(() => call<EmbedResult>('/v1/enroll/embed', { method: 'POST', body: form }));
 }
 
+export type IdentifyResult = {
+  eventType: 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN';
+  personId: string | null;
+  confidence: number | null;
+  quality: number;
+};
+
+/** Second-pass rematch of an Uncertain evidence crop against the enrolled gallery. */
+export async function identifyFace(
+  image: Buffer,
+  mimeType: string,
+  meta: { organizationId: string; galleryVersion: string; policy: RecognitionPolicy },
+): Promise<IdentifyResult> {
+  const form = new FormData();
+  form.append('image', new Blob([new Uint8Array(image)], { type: mimeType }), 'face.jpg');
+  form.append('meta', JSON.stringify(meta));
+  return inferenceSlots.run(() => call<IdentifyResult>('/v1/identify', { method: 'POST', body: form, timeoutMs: 8000 }));
+}
+
 export async function processFrame(
   frame: Buffer,
   meta: { organizationId: string; cameraId: string; galleryVersion: string; policy: RecognitionPolicy; zones: ZonePolygon[] | null },
