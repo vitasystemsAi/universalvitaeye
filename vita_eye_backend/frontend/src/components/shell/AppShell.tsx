@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AlertSoundToggle } from '@/components/AlertSoundToggle';
 import { Logo } from '@/components/Logo';
+import { RecordingResumeBanner } from '@/components/monitoring/RecordingResumeBanner';
 import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -212,7 +213,10 @@ function Shell({ children }: { children: ReactNode }) {
             <LogOut className="h-5 w-5" />
           </button>
         </header>
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">{redirecting ? <LoadingBlock /> : children}</main>
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {!redirecting && <RecordingResumeBanner />}
+          {redirecting ? <LoadingBlock /> : children}
+        </main>
       </div>
       <RealtimeAlerts />
     </div>

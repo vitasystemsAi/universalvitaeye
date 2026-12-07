@@ -29,6 +29,12 @@ async function main() {
   const workers = [startNotificationWorker(), startMaintenanceWorker()];
   await scheduleMaintenance();
 
+  // After a power cut / process crash, bring network camera streams back immediately instead of waiting
+  // for the first 30s camera-health tick.
+  void import('./services/ingestion.service')
+    .then(({ reconcileCameras }) => reconcileCameras())
+    .catch((err) => logger.warn({ err }, 'Startup camera reconcile failed'));
+
   server.listen(env.BACKEND_PORT, env.BACKEND_HOST, () => logger.info(`VITA EYE API listening on http://${env.BACKEND_HOST}:${env.BACKEND_PORT}`));
   startLocalLanPortDiscover();
 

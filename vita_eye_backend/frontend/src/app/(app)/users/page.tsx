@@ -104,7 +104,11 @@ function UserForm({ user, onDone, onCancel }: { user?: ManagedUser; onDone: () =
             </Select>
           </Field>
         )}
-        <Field label="Site scope" error={errors.siteScope?.message} hint="Comma-separated sites. Leave empty for all sites.">
+        <Field
+          label="Site scope"
+          error={errors.siteScope?.message}
+          hint="Comma-separated sites. Leave empty for all sites. Live Preview accounts always see every camera in the organization."
+        >
           <Input {...register('siteScope')} placeholder="HQ, Warehouse" />
         </Field>
         <Field label={isEdit ? 'Reset password (optional)' : 'Initial password'} error={errors.password?.message} hint="12+ characters with upper-case, lower-case and a digit">

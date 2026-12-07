@@ -1,11 +1,11 @@
-import type { LocalRecordingSettings } from './types';
+import type { DesiredRecording, LocalRecordingSettings } from './types';
 import { LOCAL_RETENTION_DEFAULT } from './types';
 
 const DB_NAME = 'vita-eye-local-recordings';
 const DB_VERSION = 1;
 const STORE = 'meta';
 
-type MetaKey = 'settings' | 'directory';
+type MetaKey = 'settings' | 'directory' | 'desiredRecording';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -64,5 +64,25 @@ export async function clearDirectory(): Promise<void> {
     tx.objectStore(STORE).delete('directory');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('Could not clear the saved folder'));
+  });
+}
+
+export async function loadDesiredRecording(): Promise<DesiredRecording | null> {
+  const saved = await getMeta<DesiredRecording>('desiredRecording');
+  if (!saved?.cameraId || !saved.cameraName) return null;
+  return saved;
+}
+
+export async function saveDesiredRecording(desired: DesiredRecording): Promise<void> {
+  await setMeta('desiredRecording', desired);
+}
+
+export async function clearDesiredRecording(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).delete('desiredRecording');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Could not clear the saved recording intent'));
   });
 }

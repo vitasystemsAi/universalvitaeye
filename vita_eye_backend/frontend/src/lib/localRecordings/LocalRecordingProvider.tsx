@@ -2,9 +2,11 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '@/components/ui/toast';
+import { useMonitor } from '@/lib/monitor';
 import { LocalRecordingEngine } from './engine';
 import {
   ensurePermission,
+  hasPermission,
   listClips,
   openClipFile,
   pickRecordingFolder,
@@ -13,11 +15,21 @@ import {
   saveClipCopy,
   writeFolderSettings,
 } from './folder';
-import { clearDirectory, loadDirectory, loadSettings, saveDirectory, saveSettings } from './idb';
+import {
+  clearDesiredRecording,
+  clearDirectory,
+  loadDesiredRecording,
+  loadDirectory,
+  loadSettings,
+  saveDesiredRecording,
+  saveDirectory,
+  saveSettings,
+} from './idb';
 import {
   clampRetention,
   LOCAL_RETENTION_DEFAULT,
   supportsLocalFolderRecording,
+  type DesiredRecording,
   type LocalClip,
   type LocalRecordingSettings,
   type PaintSource,
@@ -34,12 +46,16 @@ interface LocalRecordingState {
   target: RecordingTarget | null;
   startedAt: string | null;
   lastSegmentAt: string | null;
+  /** Recording was active before a crash/power cut and is waiting on folder permission or the live picture. */
+  resumePending: DesiredRecording | null;
   chooseFolder: () => Promise<boolean>;
   setRetentionDays: (days: number) => Promise<void>;
   reconnectFolder: () => Promise<boolean>;
   forgetFolder: () => Promise<void>;
   startRecording: (target: RecordingTarget) => Promise<void>;
   stopRecording: () => Promise<void>;
+  /** One-click recovery after power loss when the browser needs folder permission again. */
+  resumeRecording: () => Promise<boolean>;
   setPaintSource: (source: PaintSource | null) => void;
   refreshClips: () => Promise<LocalClip[]>;
   playClip: (clip: LocalClip) => Promise<string>;
@@ -50,6 +66,7 @@ const LocalRecordingContext = createContext<LocalRecordingState | null>(null);
 
 export function LocalRecordingProvider({ children }: { children: ReactNode }) {
   const notify = useToast();
+  const monitor = useMonitor();
   const engineRef = useRef(new LocalRecordingEngine());
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<LocalRecordingSettings>({
@@ -62,7 +79,15 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<RecordingTarget | null>(null);
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [lastSegmentAt, setLastSegmentAt] = useState<string | null>(null);
+  const [resumePending, setResumePending] = useState<DesiredRecording | null>(null);
   const supported = supportsLocalFolderRecording();
+  const resumingRef = useRef(false);
+  const phaseRef = useRef(phase);
+  const rootRef = useRef(root);
+  const settingsRef = useRef(settings);
+  phaseRef.current = phase;
+  rootRef.current = root;
+  settingsRef.current = settings;
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -91,6 +116,106 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     void engineRef.current.stop();
   }, []);
 
+  // Keep the recorder fed from the live monitoring stream wherever the operator is in the app.
+  useEffect(() => {
+    if (phase !== 'recording' || !target) {
+      engineRef.current.setSource(null);
+      return;
+    }
+    const local = monitor.session?.cameraId === target.cameraId;
+    engineRef.current.setSource({
+      stream: local ? monitor.stream : null,
+      getCanvas: null,
+      faces: local ? monitor.faces : [],
+      mirror: local ? !monitor.session?.usb : false,
+    });
+  }, [monitor.faces, monitor.session?.cameraId, monitor.session?.usb, monitor.stream, phase, target]);
+
+  const beginRecording = useCallback(async (
+    nextTarget: RecordingTarget,
+    opts?: { silent?: boolean; restoreStartedAt?: string; root?: FileSystemDirectoryHandle | null },
+  ) => {
+    const handle = opts?.root ?? rootRef.current;
+    if (!handle || !(await ensurePermission(handle, 'readwrite'))) {
+      return false;
+    }
+    rootRef.current = handle;
+    setRoot(handle);
+    engineRef.current.configure(handle, settingsRef.current.retentionDays);
+    setPhase('arming');
+    try {
+      await engineRef.current.start(nextTarget);
+      const now = new Date().toISOString();
+      const desired: DesiredRecording = {
+        cameraId: nextTarget.cameraId,
+        cameraName: nextTarget.cameraName,
+        startedAt: opts?.restoreStartedAt ?? now,
+        updatedAt: now,
+      };
+      await saveDesiredRecording(desired);
+      setTarget(nextTarget);
+      setStartedAt(desired.startedAt);
+      setResumePending(null);
+      setPhase('recording');
+      if (!opts?.silent) {
+        notify('success', 'Recording to this PC', `${nextTarget.cameraName} · kept for ${settingsRef.current.retentionDays} days`);
+      } else {
+        notify('success', 'Recording resumed', `${nextTarget.cameraName} · continued after power restoration`);
+      }
+      return true;
+    } catch (err) {
+      setPhase('idle');
+      if (!opts?.silent) notify('error', 'Could not start recording', (err as Error).message);
+      else notify('warning', 'Recording resume delayed', (err as Error).message);
+      return false;
+    }
+  }, [notify]);
+
+  const tryResume = useCallback(async (reason: 'boot' | 'online' | 'gesture' | 'manual') => {
+    if (!supported || resumingRef.current) return false;
+    if (phaseRef.current === 'recording' || phaseRef.current === 'arming' || phaseRef.current === 'stopping') return false;
+
+    const desired = resumePending ?? (await loadDesiredRecording());
+    if (!desired) {
+      setResumePending(null);
+      return false;
+    }
+    setResumePending(desired);
+
+    let handle = rootRef.current ?? (await loadDirectory());
+    if (!handle) {
+      if (reason === 'manual') notify('warning', 'Choose the recordings folder', 'Pick the same folder used before the power cut, then recording continues.');
+      return false;
+    }
+
+    // After a cold boot Chrome often needs a user gesture before re-granting folder write access.
+    if (reason === 'boot' || reason === 'online') {
+      if (!(await hasPermission(handle, 'readwrite'))) {
+        setRoot(handle);
+        return false;
+      }
+    } else if (!(await ensurePermission(handle, 'readwrite'))) {
+      if (reason === 'manual' || reason === 'gesture') {
+        notify('warning', 'Folder permission needed', 'Allow write access so recording can continue on this PC.');
+      }
+      setRoot(handle);
+      return false;
+    }
+
+    rootRef.current = handle;
+    setRoot(handle);
+    engineRef.current.configure(handle, settingsRef.current.retentionDays);
+    resumingRef.current = true;
+    try {
+      return await beginRecording(
+        { cameraId: desired.cameraId, cameraName: desired.cameraName },
+        { silent: true, restoreStartedAt: desired.startedAt, root: handle },
+      );
+    } finally {
+      resumingRef.current = false;
+    }
+  }, [beginRecording, notify, resumePending, supported]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -100,9 +225,11 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       }
       const savedSettings = await loadSettings();
       const handle = await loadDirectory();
+      const desired = await loadDesiredRecording();
       if (cancelled) return;
       setSettings(savedSettings);
-      if (handle && (await ensurePermission(handle, 'readwrite'))) {
+      if (desired) setResumePending(desired);
+      if (handle && (await hasPermission(handle, 'readwrite'))) {
         const folderSettings = await readFolderSettings(handle);
         const retentionDays = clampRetention(folderSettings?.retentionDays ?? savedSettings.retentionDays);
         const next = {
@@ -114,6 +241,8 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
         setSettings(next);
         engineRef.current.configure(handle, retentionDays);
         await saveSettings(next);
+      } else if (handle) {
+        setRoot(handle);
       }
       setReady(true);
     })().catch(() => {
@@ -123,6 +252,46 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [supported]);
+
+  // Auto-resume after power cut / browser restore once IndexedDB + folder permission are ready.
+  useEffect(() => {
+    if (!ready || !supported || !resumePending) return;
+    void tryResume('boot');
+  }, [ready, resumePending, supported, tryResume]);
+
+  // Power returns / tab becomes visible again — keep trying until recording is back.
+  useEffect(() => {
+    if (!ready || !supported) return;
+    const onOnline = () => void tryResume('online');
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void tryResume('online');
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void tryResume('online');
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [ready, supported, tryResume]);
+
+  // First user gesture after a cold boot can re-grant File System Access permission.
+  useEffect(() => {
+    if (!ready || !supported || !resumePending || phase !== 'idle') return;
+    const onGesture = () => {
+      void tryResume('gesture');
+    };
+    window.addEventListener('pointerdown', onGesture, { once: true, capture: true });
+    window.addEventListener('keydown', onGesture, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture, true);
+      window.removeEventListener('keydown', onGesture, true);
+    };
+  }, [phase, ready, resumePending, supported, tryResume]);
 
   const chooseFolder = useCallback(async () => {
     try {
@@ -137,17 +306,19 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       await saveDirectory(handle);
       await saveSettings(next);
       await pruneOlderThan(handle, retentionDays);
+      rootRef.current = handle;
       setRoot(handle);
       setSettings(next);
       engineRef.current.configure(handle, retentionDays);
       notify('success', 'Folder ready', `Recordings will be saved in “${handle.name}” and kept for ${retentionDays} days.`);
+      if (resumePending) void tryResume('manual');
       return true;
     } catch (err) {
       if ((err as Error).name === 'AbortError') return false;
       notify('error', 'Could not open folder', (err as Error).message);
       return false;
     }
-  }, [notify, settings.retentionDays]);
+  }, [notify, resumePending, settings.retentionDays, tryResume]);
 
   const reconnectFolder = useCallback(async () => {
     const handle = root ?? (await loadDirectory());
@@ -158,8 +329,9 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     }
     setRoot(handle);
     engineRef.current.configure(handle, settings.retentionDays);
+    if (resumePending) void tryResume('manual');
     return true;
-  }, [chooseFolder, notify, root, settings.retentionDays]);
+  }, [chooseFolder, notify, resumePending, root, settings.retentionDays, tryResume]);
 
   const setRetentionDays = useCallback(async (days: number) => {
     const retentionDays = clampRetention(days);
@@ -180,10 +352,12 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
   const forgetFolder = useCallback(async () => {
     if (engineRef.current.isRecording()) await engineRef.current.stop();
     await clearDirectory();
+    await clearDesiredRecording();
     setRoot(null);
     setTarget(null);
     setPhase('idle');
     setStartedAt(null);
+    setResumePending(null);
     setSettings((prev) => ({ ...prev, folderName: '', updatedAt: new Date().toISOString() }));
     notify('info', 'Folder disconnected', 'Choose a folder again before recording to this PC.');
   }, [notify]);
@@ -197,34 +371,22 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       notify('error', 'Not supported', 'Use Chrome or Edge on this PC to record into a local folder.');
       return;
     }
-    let handle = root;
+    let handle = rootRef.current ?? root;
     if (!handle || !(await ensurePermission(handle, 'readwrite'))) {
       const picked = await chooseFolder();
       if (!picked) return;
-      handle = (await loadDirectory()) ?? null;
+      handle = rootRef.current ?? (await loadDirectory()) ?? null;
       if (!handle) return;
-      setRoot(handle);
-      engineRef.current.configure(handle, settings.retentionDays);
-    } else {
-      engineRef.current.configure(handle, settings.retentionDays);
     }
-    setPhase('arming');
-    try {
-      await engineRef.current.start(nextTarget);
-      setTarget(nextTarget);
-      setStartedAt(engineRef.current.startedAtIso());
-      setPhase('recording');
-      notify('success', 'Recording to this PC', `${nextTarget.cameraName} · kept for ${settings.retentionDays} days`);
-    } catch (err) {
-      setPhase('idle');
-      notify('error', 'Could not start recording', (err as Error).message);
-    }
-  }, [chooseFolder, notify, root, settings.retentionDays, supported]);
+    await beginRecording(nextTarget, { root: handle });
+  }, [beginRecording, chooseFolder, notify, root, supported]);
 
   const stopRecording = useCallback(async () => {
     setPhase('stopping');
     try {
       await engineRef.current.stop();
+      await clearDesiredRecording();
+      setResumePending(null);
       notify('success', 'Recording stopped', 'The last segment was saved to the local folder.');
     } catch (err) {
       notify('error', 'Stop failed', (err as Error).message);
@@ -234,6 +396,14 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       setStartedAt(null);
     }
   }, [notify]);
+
+  const resumeRecording = useCallback(async () => {
+    if (!resumePending) return false;
+    if (!(root ?? (await loadDirectory()))) {
+      return chooseFolder();
+    }
+    return tryResume('manual');
+  }, [chooseFolder, resumePending, root, tryResume]);
 
   const refreshClips = useCallback(async () => {
     const handle = root ?? (await loadDirectory());
@@ -269,20 +439,22 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     target,
     startedAt,
     lastSegmentAt,
+    resumePending,
     chooseFolder,
     setRetentionDays,
     reconnectFolder,
     forgetFolder,
     startRecording,
     stopRecording,
+    resumeRecording,
     setPaintSource,
     refreshClips,
     playClip,
     saveClip,
   }), [
-    supported, ready, settings, root, phase, target, startedAt, lastSegmentAt,
+    supported, ready, settings, root, phase, target, startedAt, lastSegmentAt, resumePending,
     chooseFolder, setRetentionDays, reconnectFolder, forgetFolder, startRecording, stopRecording,
-    setPaintSource, refreshClips, playClip, saveClip,
+    resumeRecording, setPaintSource, refreshClips, playClip, saveClip,
   ]);
 
   return <LocalRecordingContext.Provider value={value}>{children}</LocalRecordingContext.Provider>;

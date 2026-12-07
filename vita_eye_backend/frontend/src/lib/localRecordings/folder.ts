@@ -6,6 +6,11 @@ export async function ensurePermission(handle: FileSystemDirectoryHandle, mode: 
   return (await handle.requestPermission(opts)) === 'granted';
 }
 
+/** Non-interactive check — after a power cut, requestPermission often needs a user gesture. */
+export async function hasPermission(handle: FileSystemDirectoryHandle, mode: 'read' | 'readwrite' = 'readwrite'): Promise<boolean> {
+  return (await handle.queryPermission({ mode })) === 'granted';
+}
+
 export async function pickRecordingFolder(): Promise<FileSystemDirectoryHandle> {
   if (!window.showDirectoryPicker) throw new Error('This browser cannot choose a local folder. Use Chrome or Edge on this PC.');
   return window.showDirectoryPicker({ id: 'vita-eye-recordings', mode: 'readwrite', startIn: 'videos' });

@@ -95,6 +95,7 @@ export function CameraWall({
   onToggle,
   onCameraChange,
   className,
+  emptyHint,
 }: {
   cameras: Camera[];
   busyId: string | null;
@@ -102,6 +103,8 @@ export function CameraWall({
   onToggle: (camera: Camera) => void;
   onCameraChange: (camera: Camera) => void;
   className?: string;
+  /** Shown when there are no active cameras (e.g. PREVIEW cannot open Camera Management). */
+  emptyHint?: string;
 }) {
   const notify = useToast();
   const monitor = useMonitor();
@@ -331,7 +334,9 @@ export function CameraWall({
               <CameraIcon className="h-8 w-8 text-ink-500" />
               <p className="text-sm text-ink-200">{active.length ? 'No cameras selected' : 'No active cameras'}</p>
               <p className="max-w-sm text-xs text-ink-400">
-                {active.length ? 'Open Cameras and choose which feeds to watch in this window.' : 'Add an active camera in Camera Management.'}
+                {active.length
+                  ? 'Open Cameras and choose which feeds to watch in this window.'
+                  : emptyHint ?? 'Add an active camera in Camera Management.'}
               </p>
             </div>
           ) : (

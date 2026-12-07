@@ -1,6 +1,6 @@
 'use client';
 
-import { Circle, FolderOpen, HardDrive, Square } from 'lucide-react';
+import { Circle, FolderOpen, HardDrive, RotateCcw, Square } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Field, Select } from '@/components/ui/primitives';
@@ -8,13 +8,14 @@ import { useAuth } from '@/lib/auth';
 import { useLocalRecording } from '@/lib/localRecordings/LocalRecordingProvider';
 import { LOCAL_RETENTION_MAX, LOCAL_RETENTION_MIN } from '@/lib/localRecordings/types';
 import { useMonitor } from '@/lib/monitor';
-import { isLocalCamera, type Camera } from '@/lib/types';
+import type { Camera } from '@/lib/types';
 
 export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
   const { can } = useAuth();
   const monitor = useMonitor();
   const rec = useLocalRecording();
   const [days, setDays] = useState(String(rec.settings.retentionDays));
+  const [resuming, setResuming] = useState(false);
   const admin = can('cameras:monitor');
 
   useEffect(() => {
@@ -28,9 +29,10 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
 
   const preferred = useMemo(() => {
     if (rec.target) return candidates.find((c) => c.id === rec.target?.cameraId) ?? null;
+    if (rec.resumePending) return candidates.find((c) => c.id === rec.resumePending?.cameraId) ?? null;
     if (monitor.session) return candidates.find((c) => c.id === monitor.session?.cameraId) ?? null;
     return candidates[0] ?? null;
-  }, [candidates, monitor.session, rec.target]);
+  }, [candidates, monitor.session, rec.resumePending, rec.target]);
 
   const [cameraId, setCameraId] = useState(preferred?.id ?? '');
   useEffect(() => {
@@ -39,20 +41,7 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
 
   const camera = candidates.find((c) => c.id === cameraId) ?? preferred;
   const recording = rec.phase === 'recording' || rec.phase === 'stopping';
-
-  useEffect(() => {
-    if (!recording || !camera || rec.target?.cameraId !== camera.id) {
-      if (!recording) rec.setPaintSource(null);
-      return;
-    }
-    const local = isLocalCamera(camera.cameraType) && monitor.session?.cameraId === camera.id;
-    rec.setPaintSource({
-      stream: local ? monitor.stream : null,
-      getCanvas: null,
-      faces: local ? monitor.faces : [],
-      mirror: camera.cameraType === 'BROWSER',
-    });
-  }, [camera, monitor.faces, monitor.session?.cameraId, monitor.stream, rec, recording]);
+  const needsResume = Boolean(rec.resumePending) && !recording && rec.phase === 'idle';
 
   if (!admin) return null;
 
@@ -73,7 +62,7 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
             Record live view on this PC
           </p>
           <p className="mt-1 text-xs text-ink-400">
-            Saves video with live labels into a folder you choose. Older days are deleted automatically when the retention window rolls forward.
+            Saves video with live labels into a folder you choose. Recording intent survives power cuts and resumes when this PC and browser come back.
           </p>
         </div>
         {recording && (
@@ -83,6 +72,27 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
           </span>
         )}
       </div>
+
+      {needsResume && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-100">
+          <p>
+            Recording of <span className="font-medium text-amber-50">{rec.resumePending?.cameraName}</span> was interrupted
+            {rec.resumePending?.startedAt ? ` (since ${new Date(rec.resumePending.startedAt).toLocaleString()})` : ''}. Allow folder access if prompted — it continues automatically.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<RotateCcw className="h-3.5 w-3.5" />}
+            loading={resuming}
+            onClick={() => {
+              setResuming(true);
+              void rec.resumeRecording().finally(() => setResuming(false));
+            }}
+          >
+            Resume recording
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-[180px] flex-1">
@@ -136,8 +146,8 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
 
       <p className="mt-3 text-xs text-ink-400">
         {rec.folderReady
-          ? `Folder “${rec.settings.folderName}” · keep ${rec.settings.retentionDays} days. Example: with 5 days, when day 6 is written the oldest day is deleted.`
-          : 'Choose a folder once. Chrome/Edge will remember it on this PC and ask for permission again after a reload.'}
+          ? `Folder “${rec.settings.folderName}” · keep ${rec.settings.retentionDays} days. After a power cut, recording resumes when Chrome/Edge reopens this console.`
+          : 'Choose a folder once. Chrome/Edge remembers it on this PC; after a cold boot it may ask for permission once, then recording continues.'}
         {' '}
         Open <Link href="/recordings" className="text-brand-300 hover:text-brand-200">Local recordings</Link> to play or save a copy.
       </p>

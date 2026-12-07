@@ -593,7 +593,7 @@ export function BrowserMonitor({
       </div>
       {!tile && (
         <p className="text-xs text-ink-400">
-          Once started, monitoring keeps running on this device — through sign-out, session expiry, page changes and network drops — until Stop is pressed, and resumes automatically if the page is reloaded. Frames are analysed on the server and are not stored; only confirmed events are recorded with an encrypted face close-up and full photo. Keep this browser open; closing it pauses monitoring until it is reopened.
+          Once started, monitoring keeps running on this device — through sign-out, session expiry, page changes, network drops and power cuts — until Stop is pressed. It resumes automatically when this browser comes back (reload, restored tab, or power restored). Frames are analysed on the server and are not stored; only confirmed events are recorded with an encrypted face close-up and full photo. Keep Chrome/Edge set to reopen this page after restart for unattended sites.
         </p>
       )}
     </div>

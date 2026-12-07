@@ -111,6 +111,7 @@ function MonitoringView() {
             canMonitor={can('cameras:monitor')}
             onToggle={(camera) => void toggle(camera)}
             onCameraChange={replace}
+            emptyHint="Ask an administrator to add an active camera for this organization."
           />
         )}
         {recent.data && recent.data.length > 0 && (

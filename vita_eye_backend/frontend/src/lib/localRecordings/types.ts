@@ -29,6 +29,12 @@ export interface RecordingTarget {
   cameraName: string;
 }
 
+/** Survives browser/OS restarts so recording can resume after a power cut. */
+export interface DesiredRecording extends RecordingTarget {
+  startedAt: string;
+  updatedAt: string;
+}
+
 export interface PaintSource {
   /** Live browser / USB camera stream when available. */
   stream: MediaStream | null;
