@@ -65,10 +65,6 @@ const publishListing = async ({ hostel, user, req }) => {
     throw httpError(403, 'Upgrade to Silver to list this PG online');
   }
   require('./ownerKyc').assertOwnerKycForPublish(hostel);
-  const pack = await loadChecklist(hostel);
-  if (!pack.can_publish) {
-    throw httpError(422, 'Photo pack does not meet publish minima', pack.missing);
-  }
   await hostel.update({
     listing_published: true,
     listing_published_at: new Date(),

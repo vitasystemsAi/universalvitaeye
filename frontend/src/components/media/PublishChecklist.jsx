@@ -146,7 +146,7 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
               <Button
                 size="small"
                 variant="contained"
-                disabled={saving || !canPublish || !hostelActive}
+                disabled={saving || !hostelActive}
                 onClick={() => post(`/hostels/${hostelId}/listing/publish`)}
               >
                 Publish listing

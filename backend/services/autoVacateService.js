@@ -73,7 +73,12 @@ async function runAutoVacate() {
       t = null;
 
       if (tenant.user_id) {
-        await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
+        const otherActive = await Tenant.count({
+          where: { user_id: tenant.user_id, status: 'active' },
+        });
+        if (otherActive === 0) {
+          await User.update({ role: 'seeker', is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
+        }
       }
 
       require('./vitaEyePrivacy').revokeStayForPerson({

@@ -792,28 +792,50 @@ exports.create = async (req, res, next) => {
       return error(res, 'Invalid payment method', 400);
     }
 
+    let existingUser = null;
     if (email) {
-      const existing = await User.findOne({ where: { email } });
-      if (existing) {
-        await t.rollback();
-        return error(res, 'Email already exists', 409);
-      }
+      existingUser = await User.findOne({ where: { email }, transaction: t });
+    }
+    if (!existingUser && phone) {
+      existingUser = await User.findOne({ where: { phone }, transaction: t });
     }
 
-    // Tenant rows require a user record; tenants without login get a disabled, password-less profile user.
-    const credentialFields = createLogin
-      ? await passwordFields(body.password)
-      : { password: await hashPassword(crypto.randomBytes(32).toString('hex')) };
+    let user;
+    if (existingUser) {
+      if (existingUser.role !== 'seeker') {
+        await t.rollback();
+        return error(res, email && existingUser.email === email ? 'Email already exists' : 'Phone already exists', 409);
+      }
 
-    const user = await User.create({
-      email: email || placeholderEmail(),
-      ...credentialFields,
-      first_name: names.first_name,
-      last_name: names.last_name,
-      phone,
-      role: 'tenant',
-      is_active: createLogin,
-    }, { transaction: t });
+      const updateFields = {
+        role: 'tenant',
+        first_name: existingUser.first_name || names.first_name,
+        last_name: existingUser.last_name || names.last_name,
+        phone: existingUser.phone || phone,
+        email: existingUser.email || email,
+        is_active: createLogin ? true : existingUser.is_active,
+      };
+      if (createLogin && body.password) {
+        Object.assign(updateFields, await passwordFields(body.password));
+      }
+      await existingUser.update(updateFields, { transaction: t });
+      user = existingUser;
+    } else {
+      // Tenant rows require a user record; tenants without login get a disabled, password-less profile user.
+      const credentialFields = createLogin
+        ? await passwordFields(body.password)
+        : { password: await hashPassword(crypto.randomBytes(32).toString('hex')) };
+
+      user = await User.create({
+        email: email || placeholderEmail(),
+        ...credentialFields,
+        first_name: names.first_name,
+        last_name: names.last_name,
+        phone,
+        role: 'tenant',
+        is_active: createLogin,
+      }, { transaction: t });
+    }
 
     const ctx = await getModelsForHostel(catalogHostel);
     const db = ctx.models;
@@ -1385,7 +1407,12 @@ exports.deactivate = async (req, res, next) => {
     t = null;
 
     if (tenant.user_id) {
-      await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
+      const otherActive = await db.Tenant.count({
+        where: { user_id: tenant.user_id, status: 'active' },
+      });
+      if (otherActive === 0) {
+        await User.update({ role: 'seeker', is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
+      }
     }
 
     await tenant.update({ bio_id: null });
