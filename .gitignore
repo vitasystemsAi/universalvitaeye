@@ -19,3 +19,9 @@ coverage/
 !.env.example
 
 Skyin_Face_Data/
+
+*.csv
+*.xlsx
+*.bak
+pgms_backup*.json
+frontend/test-results/
