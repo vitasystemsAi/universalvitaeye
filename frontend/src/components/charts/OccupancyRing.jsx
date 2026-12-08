@@ -1,7 +1,7 @@
 import { Box, Typography, alpha, useTheme } from '@mui/material';
 import { brand } from '../../styles/theme';
 
-const OccupancyRing = ({ occupied = 0, vacant = 0, occupiedBeds, vacantBeds, lossLabel, size = 168 }) => {
+const OccupancyRing = ({ occupied = 0, vacant = 0, occupiedBeds, vacantBeds, noun = 'rooms', footnote, lossLabel, size = 168 }) => {
   const theme = useTheme();
   const occ = Number(occupied) || 0;
   const vac = Number(vacant) || 0;
@@ -70,10 +70,10 @@ const OccupancyRing = ({ occupied = 0, vacant = 0, occupiedBeds, vacantBeds, los
           <Typography fontWeight={800} sx={{ fontSize: '1.35rem', lineHeight: 1.1 }}>{vac}</Typography>
         </Box>
         <Typography variant="caption" color="text.secondary">
-          {total} rooms
-          {(Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0) > 0
-            ? ` · ${(Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0)} beds`
-            : ''}
+          {total} {noun}
+          {footnote || ((Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0) > 0
+            ? `${(Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0)} beds`
+            : '')}
         </Typography>
         {lossLabel && (
           <Typography variant="caption" sx={{ color: 'warning.main', fontWeight: 700 }}>

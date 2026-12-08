@@ -153,12 +153,15 @@ const ReportsPage = () => {
             {tab === 0 && (
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.2fr' }, gap: 2, minWidth: 0, alignItems: 'center' }}>
                 <Box sx={{ display: 'grid', gap: 1.5 }}>
-                  <StatCard title="Total Rooms" value={occupancy?.total || 0} color="primary" size="small" />
-                  <StatCard title="Occupancy Rate" value={`${occupancy?.occupancyRate || 0}%`} color="success" size="small" />
+                  <StatCard title="Rooms" value={occupancy?.total || 0} color="primary" size="small" />
+                  <StatCard title="Beds filled" value={`${occupancy?.occupiedBeds || 0} / ${occupancy?.beds || 0}`} color="success" size="small" />
+                  <StatCard title="Staying" value={occupancy?.staying || 0} color="info" size="small" />
                 </Box>
                 <OccupancyRing
-                  occupied={parseInt(occupiedCount || 0, 10)}
-                  vacant={parseInt(vacantCount || 0, 10)}
+                  occupied={occupancy?.occupiedBeds || parseInt(occupiedCount || 0, 10)}
+                  vacant={occupancy?.vacantBeds || parseInt(vacantCount || 0, 10)}
+                  noun={occupancy?.beds ? 'beds' : 'rooms'}
+                  footnote={`${occupancy?.total || 0} rooms · ${occupancy?.staying || 0} staying`}
                   size={180}
                 />
               </Box>

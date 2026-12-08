@@ -92,8 +92,6 @@ const PAYMENT_METHODS = [
 ];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const FULL_NAME_PATTERN = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
-const lettersOnlyName = (value) => String(value || '').replace(/[^A-Za-z ]/g, '').replace(/ {2,}/g, ' ');
 
 const needsExpiry = (type) => type === 'passport' || type === 'driving_license';
 const needsBackImage = (type) => type !== 'pan';
@@ -578,21 +576,9 @@ const TenantFormPage = () => {
                         fullWidth
                         required
                         label="Full Name (as per ID)"
-                        {...(() => {
-                          const field = register('full_name', {
-                            required: 'Required',
-                            validate: (value) => FULL_NAME_PATTERN.test(String(value || '').trim()) || 'Use letters only',
-                          });
-                          return {
-                            ...field,
-                            onChange: (event) => {
-                              event.target.value = lettersOnlyName(event.target.value);
-                              field.onChange(event);
-                            },
-                          };
-                        })()}
+                        {...register('full_name', { required: 'Required' })}
                         error={!!errors.full_name}
-                        helperText={errors.full_name?.message || 'Letters only'}
+                        helperText={errors.full_name?.message || 'Any characters are allowed'}
                       />
                     </Grid>
                     <Grid item xs={12} md={2.5}>

@@ -73,8 +73,8 @@ const getOwnerDashboard = async (ownerId) => {
   const complaints = perHostel.reduce((sum, row) => sum + row.openComplaints, 0);
   const maintenance = perHostel.reduce((sum, row) => sum + row.openMaintenance, 0);
   const visitorsToday = perHostel.reduce((sum, row) => sum + row.visitorsToday, 0);
-  const roomTotal = occupiedRooms + vacantRooms;
-  const occupancyRate = roomTotal > 0 ? Math.round((occupiedRooms / roomTotal) * 100) : 0;
+  const bedTotal = occupiedBeds + vacantBeds;
+  const occupancyRate = bedTotal > 0 ? Math.round((occupiedBeds / bedTotal) * 100) : 0;
   const billedMerged = perHostel.flatMap((row) => row.billedRows || []);
   const monthlyBilledMap = new Map();
   billedMerged.forEach((row) => {
@@ -126,7 +126,7 @@ const getOwnerDashboard = async (ownerId) => {
           total: item.total,
         })))
       ).slice(-24),
-      occupancyRate: [{ occupied: occupiedRooms, vacant: vacantRooms, rate: occupancyRate }],
+      occupancyRate: [{ occupied: occupiedBeds, vacant: vacantBeds, rate: occupancyRate }],
       expensesByMonth: perHostel.flatMap((row) => row.expenseRows || []),
       expenses: mergeExpenseSeries(perHostel.flatMap((row) => row.expenseRows || [])),
     },
@@ -180,7 +180,8 @@ const getSupervisorDashboard = async (supervisorId, hostelId) => {
   const db = ctx.models;
   const today = dayjs().format('YYYY-MM-DD');
 
-  const [checkIns, checkOuts, pendingRent, complaints, maintenance, visitors, attendance, rooms] = await Promise.all([
+  const roomWhere = ctx.isolated ? {} : { hostel_id: hostelId };
+  const [checkIns, checkOuts, pendingRent, complaints, maintenance, visitors, attendance, rooms, staying] = await Promise.all([
     db.Tenant.count({ where: { hostel_id: hostelId, move_in_date: today } }),
     db.Tenant.count({ where: { hostel_id: hostelId, move_out_date: today } }),
     db.RentPayment.count({ where: { hostel_id: hostelId, status: { [Op.in]: ['pending', 'overdue'] } } }),
@@ -195,16 +196,33 @@ const getSupervisorDashboard = async (supervisorId, hostelId) => {
       return 0;
     }),
     db.Room.findAll({
-      where: { hostel_id: hostelId },
-      attributes: ['status', [fn('COUNT', col('id')), 'count']],
-      group: ['status'],
-      raw: true,
+      where: roomWhere,
+      attributes: ['id'],
+      include: [{ model: db.Bed, as: 'beds', attributes: ['status'], required: false }],
     }),
+    db.Tenant.count({ where: { ...roomWhere, status: 'active' } }),
   ]);
 
+  const roomList = rooms.map((row) => (typeof row.toJSON === 'function' ? row.toJSON() : row));
+  const bedList = roomList.flatMap((room) => room.beds || []);
+  const filled = roomList.filter((room) => (room.beds || []).some((bed) => bed.status === 'occupied' || bed.status === 'reserved')).length;
+  const bedsFilled = bedList.filter((bed) => bed.status === 'occupied' || bed.status === 'reserved').length;
+
   return {
-    stats: { checkIns, checkOuts, pendingRent, complaints, maintenance, visitors, attendance },
-    rooms,
+    stats: {
+      checkIns, checkOuts, pendingRent, complaints, maintenance, visitors, attendance,
+      rooms: roomList.length,
+      occupiedRooms: filled,
+      vacantRooms: Math.max(0, roomList.length - filled),
+      beds: bedList.length,
+      occupiedBeds: bedsFilled,
+      vacantBeds: Math.max(0, bedList.length - bedsFilled),
+      staying,
+    },
+    rooms: [
+      { status: 'occupied', count: filled },
+      { status: 'vacant', count: Math.max(0, roomList.length - filled) },
+    ],
   };
 };
 

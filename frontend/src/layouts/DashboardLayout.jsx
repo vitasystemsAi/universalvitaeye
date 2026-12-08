@@ -55,8 +55,9 @@ import {
 
 const pageTheme = createAppTheme('light');
 import BrandLockup from '../components/common/BrandLockup';
+import ReaderActivityBanner from '../components/gate/ReaderActivityBanner';
 
-const DRAWER_COLLAPSED = 56;
+const DRAWER_COLLAPSED = 72;
 const LABEL_CHAR_PX = 7.6;
 const NAV_CHROME_PX = 12 + 20 + 8 + 14;
 const BRAND_SIZE = 40;
@@ -310,8 +311,8 @@ const DashboardLayout = () => {
       )}
       <Divider sx={{ borderColor: '#E6E8EF' }} />
       <Box sx={{ flex: 1, px: 0.5, py: 0.75, overflowY: 'auto' }}>
-        {navSections.map((section) => (
-          <Box key={section.id} sx={{ mb: 0.25 }}>
+        {navSections.map((section, sectionIndex) => (
+          <Box key={section.id} sx={{ mb: 0.5, pt: sidebarCollapsed && sectionIndex ? 0.5 : 0, mt: sidebarCollapsed && sectionIndex ? 0.5 : 0, borderTop: sidebarCollapsed && sectionIndex ? '1px solid #E6E8EF' : 'none' }}>
             {!sidebarCollapsed && (
               <Typography
                 sx={{
@@ -343,10 +344,10 @@ const DashboardLayout = () => {
                     sx={{
                       borderRadius: 2,
                       mb: 0.25,
-                      minHeight: 38,
-                      py: 0.5,
+                      minHeight: 40,
+                      py: 0.75,
                       justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-                      px: sidebarCollapsed ? 0.5 : 1.25,
+                      px: sidebarCollapsed ? 0 : 1.25,
                       color: '#3C4458',
                       '&:hover': {
                         bgcolor: '#EEF0F6',
@@ -594,6 +595,7 @@ const DashboardLayout = () => {
         className="page-container"
       >
         <Outlet />
+        {['super_admin', 'owner', 'supervisor', 'staff'].includes(user?.role) && <ReaderActivityBanner />}
       </Box>
       </ThemeProvider>
     </Box>

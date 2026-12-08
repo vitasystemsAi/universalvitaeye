@@ -52,13 +52,20 @@ exports.occupancyReport = async (req, res, next) => {
 
     let occupied = 0;
     let vacant = 0;
+    let occupiedBeds = 0;
+    let vacantBeds = 0;
+    let staying = 0;
     for (const hostel of hostels) {
       const stats = await loadHostelStats(hostel);
       if (!stats) continue;
       occupied += stats.occupiedRooms;
       vacant += stats.vacantRooms;
+      occupiedBeds += stats.occupiedBeds;
+      vacantBeds += stats.vacantBeds;
+      staying += stats.activeTenants;
     }
     const total = occupied + vacant;
+    const beds = occupiedBeds + vacantBeds;
 
     return success(res, {
       rooms: [
@@ -66,7 +73,11 @@ exports.occupancyReport = async (req, res, next) => {
         { status: 'vacant', count: vacant },
       ],
       total,
-      occupancyRate: total > 0 ? Math.round((occupied / total) * 100) : 0,
+      beds,
+      occupiedBeds,
+      vacantBeds,
+      staying,
+      occupancyRate: beds > 0 ? Math.round((occupiedBeds / beds) * 100) : 0,
     });
   } catch (err) {
     next(err);

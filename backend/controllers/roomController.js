@@ -1,4 +1,4 @@
-const { Op, literal } = require('sequelize');
+const { Op, literal, QueryTypes } = require('sequelize');
 const {
   Room, Bed, Hostel, HostelBlock, User, SupervisorHostel, PropertyMedia,
 } = require('../models');
@@ -149,6 +149,53 @@ const applyRoomFilters = (where, query) => {
 
 const roomOrder = (query) => (query.sortBy ? getSort(query, ['room_number', 'floor', 'created_at']) : ROOM_ORDER);
 
+const occupancyFromRooms = (rooms) => {
+  const totals = { rooms: rooms.length, beds: 0, occupied: 0, vacant: 0, staying: 0 };
+  rooms.forEach((room) => {
+    (room.beds || []).forEach((bed) => {
+      if (bed.deleted_at) return;
+      totals.beds += 1;
+      if (bed.status === 'occupied' || bed.status === 'reserved') totals.occupied += 1;
+      else totals.vacant += 1;
+    });
+  });
+  return totals;
+};
+
+const liveOccupancy = async (ctx, hostelId) => {
+  const roomWhere = ctx.isolated ? 'deleted_at IS NULL' : 'deleted_at IS NULL AND hostel_id = :hostelId';
+  const bedWhere = ctx.isolated
+    ? 'deleted_at IS NULL'
+    : 'deleted_at IS NULL AND room_id IN (SELECT id FROM rooms WHERE deleted_at IS NULL AND hostel_id = :hostelId)';
+  const tenantWhere = ctx.isolated
+    ? "deleted_at IS NULL AND status = 'active'"
+    : "deleted_at IS NULL AND status = 'active' AND hostel_id = :hostelId";
+  const [row] = await ctx.sequelize.query(`
+    SELECT
+      (SELECT COUNT(*) FROM rooms WHERE ${roomWhere}) AS rooms,
+      (SELECT COUNT(*) FROM beds WHERE ${bedWhere}) AS beds,
+      (SELECT COUNT(*) FROM beds WHERE ${bedWhere} AND status IN ('occupied','reserved')) AS occupied,
+      (SELECT COUNT(*) FROM tenants WHERE ${tenantWhere}) AS staying
+  `, { replacements: { hostelId }, type: QueryTypes.SELECT });
+  const beds = Number(row?.beds) || 0;
+  const occupied = Number(row?.occupied) || 0;
+  return {
+    rooms: Number(row?.rooms) || 0,
+    beds,
+    occupied,
+    vacant: Math.max(0, beds - occupied),
+    staying: Number(row?.staying) || 0,
+  };
+};
+
+const addOccupancy = (left, right) => ({
+  rooms: left.rooms + right.rooms,
+  beds: left.beds + right.beds,
+  occupied: left.occupied + right.occupied,
+  vacant: left.vacant + right.vacant,
+  staying: left.staying + right.staying,
+});
+
 exports.getAll = async (req, res, next) => {
   try {
     const { liveHostelsFor, listRooms } = require('../services/liveScope');
@@ -158,7 +205,8 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { page, limit, offset } = getPagination(req.query);
+    const { page, offset } = getPagination(req.query);
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
     if (ownedIds && hostelId && !ownedIds.includes(hostelId)) {
@@ -166,15 +214,47 @@ exports.getAll = async (req, res, next) => {
     }
     if (ownedIds) {
       const targetIds = hostelId ? [hostelId] : ownedIds;
+      const brief = req.query.brief === '1' || req.query.brief === 'true';
+      const bedInclude = { model: null, as: 'beds', attributes: ['id', 'bed_number', 'status'], required: false };
+      if (targetIds.length === 1) {
+        const ctx = await getModelsForHostel(targetIds[0]);
+        if (!ctx.hostel || ctx.hostel.status === 'pending_approval') {
+          return paginated(res, [], { page, limit, total: 0 });
+        }
+        const where = applyRoomFilters(ctx.isolated ? {} : { hostel_id: targetIds[0] }, req.query);
+        const include = brief ? [] : [
+          { ...bedInclude, model: ctx.models.Bed },
+          { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false },
+        ];
+        const { count, rows } = await ctx.models.Room.findAndCountAll({
+          where,
+          attributes: brief ? ['id', 'room_number', 'floor', 'hostel_id'] : undefined,
+          include,
+          order: roomOrder(req.query),
+          distinct: true,
+          limit,
+          offset,
+        });
+        const pageRows = rows.map((row) => {
+          const json = row.toJSON();
+          json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
+          return json;
+        });
+        return paginated(res, await withDeactivatedBy(pageRows), {
+          page, limit, total: count, occupancy: await liveOccupancy(ctx, targetIds[0]),
+        });
+      }
       const merged = [];
+      let occupancy = { rooms: 0, beds: 0, occupied: 0, vacant: 0, staying: 0 };
       for (const id of targetIds) {
         const ctx = await getModelsForHostel(id);
         if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
         const where = applyRoomFilters(ctx.isolated ? {} : { hostel_id: id }, req.query);
         const rows = await ctx.models.Room.findAll({
           where,
-          include: [
-            { model: ctx.models.Bed, as: 'beds', required: false },
+          attributes: brief ? ['id', 'room_number', 'floor', 'hostel_id'] : undefined,
+          include: brief ? [] : [
+            { ...bedInclude, model: ctx.models.Bed },
             { model: ctx.models.HostelBlock, as: 'block', attributes: ['id', 'name'], required: false },
           ],
           order: roomOrder(req.query),
@@ -184,9 +264,12 @@ exports.getAll = async (req, res, next) => {
           json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
           merged.push(json);
         });
+        occupancy = addOccupancy(occupancy, await liveOccupancy(ctx, id));
       }
       const pageRows = merged.slice(offset, offset + limit);
-      return paginated(res, await withDeactivatedBy(pageRows), { page, limit, total: merged.length });
+      return paginated(res, await withDeactivatedBy(pageRows), {
+        page, limit, total: merged.length, occupancy,
+      });
     }
 
     // Branch-isolated read: never mix rooms across branch databases
@@ -221,7 +304,9 @@ exports.getAll = async (req, res, next) => {
         return json;
       });
 
-      return paginated(res, await withDeactivatedBy(withHostel), { page, limit, total: count });
+      return paginated(res, await withDeactivatedBy(withHostel), {
+        page, limit, total: count, occupancy: await liveOccupancy(ctx, hostelId),
+      });
     }
 
     // Fallback: master DB (legacy hostels without dedicated DB)
@@ -240,7 +325,9 @@ exports.getAll = async (req, res, next) => {
       offset,
     });
 
-    return paginated(res, await withDeactivatedBy(rows.map((r) => r.toJSON())), { page, limit, total: count });
+    return paginated(res, await withDeactivatedBy(rows.map((r) => r.toJSON())), {
+      page, limit, total: count, occupancy: occupancyFromRooms(rows.map((row) => row.toJSON())),
+    });
   } catch (err) {
     next(err);
   }

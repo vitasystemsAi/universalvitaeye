@@ -131,7 +131,13 @@ const SupervisorDashboard = () => {
             </Typography>
             {roomCounts.some((n) => n > 0) ? (
               <>
-                <OccupancyRing occupied={occupied} vacant={vacant} size={150} />
+                <OccupancyRing
+                  occupied={stats.occupiedBeds || occupied}
+                  vacant={stats.vacantBeds || vacant}
+                  noun={stats.beds ? 'beds' : 'rooms'}
+                  footnote={stats.beds ? `${stats.rooms || 0} rooms · ${stats.staying || 0} staying` : ''}
+                  size={150}
+                />
                 {otherRooms.length > 0 && (
                   <Box sx={{ mt: 2, height: 140 }}>
                     <DoughnutChart

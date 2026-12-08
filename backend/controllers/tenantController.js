@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const dayjs = require('dayjs');
-const { Op } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const {
   Tenant, User, Room, Bed, Hostel, BedAssignment, RentPayment, TenantDocument,
 } = require('../models');
@@ -115,6 +115,16 @@ const listWhere = async (base, query, models = require('../models')) => {
   return where;
 };
 
+const tenantOrder = (query) => (query.sortBy
+  ? getSort(query, ['created_at', 'move_in_date'])
+  : [
+    [literal('CASE WHEN `room`.`floor` IS NULL THEN 1 ELSE 0 END'), 'ASC'],
+    [literal('`room`.`floor`'), 'ASC'],
+    [literal('CAST(`room`.`room_number` AS UNSIGNED)'), 'ASC'],
+    [literal('`room`.`room_number`'), 'ASC'],
+    [literal('`bed`.`bed_number`'), 'ASC'],
+  ]);
+
 const roomIncludeFor = (RoomModel, query) => {
   const floor = query.floor === undefined || query.floor === '' ? null : Number(query.floor);
   const filtering = Number.isInteger(floor);
@@ -132,15 +142,23 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   if (!ids.length) return rows;
   const held = new Set();
   const open = new Set();
+  const acked = new Set();
+  const readerPin = new Map();
+  const MAIN_GATE_SERIAL = 'QJT3244100595';
+  let hasFace = null;
+  const notePass = (key, pass) => {
+    if (pass.pin) readerPin.set(key, String(pass.pin));
+    if (pass.sync_state === 'acked') acked.add(key);
+    if (pass.access === 'open' && pass.sync_state === 'acked') open.add(key);
+    else if (pass.access && pass.access !== 'open') held.add(key);
+  };
   if (GatePassModel) {
     const passes = await GatePassModel.findAll({
       where: { person_type: 'resident', person_id: { [Op.in]: ids } },
-      attributes: ['person_id', 'hostel_id', 'access'],
+      attributes: ['person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id'],
     });
     passes.forEach((pass) => {
-      const key = `${pass.hostel_id}:${pass.person_id}`;
-      if (pass.access === 'open') open.add(key);
-      else held.add(key);
+      notePass(`${pass.hostel_id}:${pass.person_id}`, pass);
     });
   } else {
     const byHostel = new Map();
@@ -150,34 +168,74 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       if (!byHostel.has(hid)) byHostel.set(hid, []);
       byHostel.get(hid).push(row.id);
     });
-    const hasFace = new Set();
+    hasFace = new Set();
     for (const [hid, hIds] of byHostel.entries()) {
       const ctx = await getModelsForHostel(hid);
       if (!ctx.models?.GatePass) continue;
-      const passes = await ctx.models.GatePass.findAll({
-        where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
-        attributes: ['person_id', 'hostel_id', 'access'],
-      });
+      const devices = ctx.models.GateDevice
+        ? await ctx.models.GateDevice.findAll({
+          where: { serial: MAIN_GATE_SERIAL },
+          attributes: ['id'],
+        })
+        : [];
+      const deviceIds = devices.map((device) => device.id);
+      const passes = deviceIds.length
+        ? await ctx.models.GatePass.findAll({
+          where: {
+            person_type: 'resident',
+            person_id: { [Op.in]: hIds },
+            device_id: { [Op.in]: deviceIds },
+          },
+          attributes: ['person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id'],
+        })
+        : [];
       passes.forEach((pass) => {
-        const key = `${pass.hostel_id}:${pass.person_id}`;
-        if (pass.access === 'open') open.add(key);
-        else held.add(key);
+        notePass(`${hid}:${pass.person_id}`, pass);
       });
       if (ctx.models?.FaceEnrollment) {
         const faces = await ctx.models.FaceEnrollment.findAll({
           where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
           attributes: ['person_id', 'hostel_id'],
         });
-        faces.forEach((f) => hasFace.add(`${f.hostel_id}:${f.person_id}`));
+        faces.forEach((f) => hasFace.add(`${hid}:${f.person_id}`));
       }
     }
   }
-  return rows.map((row) => {
+    const balanceDue = new Set();
+    const rentByHostel = new Map();
+    rows.forEach((row) => {
+      const hid = row.hostel_id || row.hostel?.id;
+      if (!hid || !row.id) return;
+      if (!rentByHostel.has(hid)) rentByHostel.set(hid, []);
+      rentByHostel.get(hid).push(row.id);
+    });
+    for (const [hid, hIds] of rentByHostel.entries()) {
+      const ctx = await getModelsForHostel(hid);
+      if (!ctx.models?.RentPayment) continue;
+      const payments = await ctx.models.RentPayment.findAll({
+        where: {
+          tenant_id: { [Op.in]: hIds },
+          status: { [Op.in]: ['pending', 'partial', 'overdue'] },
+        },
+        attributes: ['tenant_id', 'hostel_id', 'total_amount', 'paid_amount'],
+      });
+      payments.forEach((payment) => {
+        const owing = Number(payment.total_amount || 0) - Number(payment.paid_amount || 0);
+        if (owing > 0.009) balanceDue.add(`${hid}:${payment.tenant_id}`);
+      });
+    }
+    return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
-    if (typeof hasFace !== 'undefined' && !hasFace.has(key)) {
-      row.gate_access = 'not_created';
+    const pin = readerPin.get(key);
+    const onReader = row.bio_id != null && pin != null && String(pin) === String(row.bio_id) && acked.has(key);
+    row.reader_face = onReader;
+    const faceAllow = acked.has(key) && !dayjs().startOf('day').isAfter(dayjs('2026-12-31'));
+    if (open.has(key) || faceAllow) {
+      row.gate_access = 'active';
+    } else if (held.has(key) || balanceDue.has(key)) {
+      row.gate_access = 'restricted';
     } else {
-      row.gate_access = open.has(key) && !held.has(key) ? 'active' : 'restricted';
+      row.gate_access = 'not_created';
     }
     row.grace_days_left = null;
     if (row.gate_access === 'active' && row.next_rent_due_date) {
@@ -276,7 +334,6 @@ const getPendingDues = async (db, tenantId, transaction) => {
 };
 
 const PERSON_NAME = /^[A-Za-z][A-Za-z .'-]{1,99}$/;
-const FULL_NAME = /^[A-Za-z][A-Za-z .'-]*$/;
 const RELATION = /^[A-Za-z][A-Za-z .'-]{1,49}$/;
 
 const validateMobileFields = (body) => {
@@ -489,18 +546,25 @@ exports.getAll = async (req, res, next) => {
     }
     if (ownedIds) {
       const targetIds = hostelId ? [hostelId] : ownedIds;
+      const accessFilterEarly = String(req.query.access || '').trim();
+      const pageInSql = targetIds.length === 1 && !accessFilterEarly;
       const merged = [];
+      let total = 0;
       for (const id of targetIds) {
         const ctx = await getModelsForHostel(id);
         if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
-        const where = await listWhere(ctx.isolated ? {} : { hostel_id: id }, { ...req.query, hostelId: id });
+        const listQuery = { ...req.query, hostelId: id };
+        delete listQuery.access;
+        const where = await listWhere(ctx.isolated ? {} : { hostel_id: id }, listQuery, ctx.models);
+        if (pageInSql) total += await ctx.models.Tenant.count({ where });
         const rows = await ctx.models.Tenant.findAll({
           where,
           include: [
             roomIncludeFor(ctx.models.Room, req.query),
             { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
           ],
-          order: getSort(req.query, ['created_at', 'move_in_date']),
+          order: tenantOrder(req.query),
+          ...(pageInSql ? { limit, offset } : {}),
         });
         const userIds = rows.map((row) => row.user_id).filter(Boolean);
         const users = userIds.length
@@ -516,19 +580,21 @@ exports.getAll = async (req, res, next) => {
           merged.push(json);
         });
       }
-      let stamped = await stampGateAccess(merged);
       const accessFilter = String(req.query.access || '').trim().toLowerCase();
+      let stamped = await stampGateAccess(merged);
       if (accessFilter) {
         stamped = stamped.filter((row) => {
           const g = String(row.gate_access || '').toLowerCase();
           if (accessFilter === 'active') return g === 'active';
           if (accessFilter === 'restricted' || accessFilter === 'hold') return g !== 'active' && g !== 'not_created';
           if (accessFilter === 'not_created') return g === 'not_created';
+          if (accessFilter === 'faces') return row.reader_face === true;
           return true;
         });
+        const pageRows = stamped.slice(offset, offset + limit);
+        return paginated(res, pageRows, { page, limit, total: stamped.length });
       }
-      const pageRows = stamped.slice(offset, offset + limit);
-      return paginated(res, pageRows, { page, limit, total: stamped.length });
+      return paginated(res, stamped, { page, limit, total: pageInSql ? total : stamped.length });
     }
 
     if (hostelId) {
@@ -538,7 +604,7 @@ exports.getAll = async (req, res, next) => {
         return paginated(res, [], { page, limit, total: 0 });
       }
 
-      const where = await listWhere(ctx.isolated ? {} : { hostel_id: hostelId }, { ...req.query, hostelId });
+      const where = await listWhere(ctx.isolated ? {} : { hostel_id: hostelId }, { ...req.query, hostelId }, ctx.models);
 
       const { count, rows } = await ctx.models.Tenant.findAndCountAll({
         where,
@@ -546,7 +612,7 @@ exports.getAll = async (req, res, next) => {
           roomIncludeFor(ctx.models.Room, req.query),
           { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
         ],
-        order: getSort(req.query, ['created_at', 'move_in_date']),
+        order: tenantOrder(req.query),
         limit,
         offset,
       });
@@ -582,7 +648,7 @@ exports.getAll = async (req, res, next) => {
         roomIncludeFor(Room, req.query),
         { model: Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
       ],
-      order: getSort(req.query, ['created_at', 'move_in_date']),
+      order: tenantOrder(req.query),
       limit,
       offset,
     });
@@ -734,9 +800,9 @@ exports.create = async (req, res, next) => {
       await t.rollback();
       return error(res, 'This PG is not yours', 403);
     }
-    if (!FULL_NAME.test(String(fullName).trim())) {
+    if (!String(fullName).trim()) {
       await t.rollback();
-      return error(res, 'Full name must contain letters only', 400);
+      return error(res, 'Full name is required', 400);
     }
 
     const mobileError = validateMobileFields(body);
@@ -1080,9 +1146,9 @@ exports.update = async (req, res, next) => {
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
     const fullName = body.full_name || tenant.full_name;
-    if (body.full_name && !FULL_NAME.test(String(body.full_name).trim())) {
+    if (body.full_name !== undefined && !String(body.full_name).trim()) {
       await rollback();
-      return error(res, 'Full name must contain letters only', 400);
+      return error(res, 'Full name is required', 400);
     }
     const names = splitFullName(fullName, body.first_name, body.last_name);
     const identities = parseMaybeJson(body.identities, []);
@@ -1573,14 +1639,19 @@ exports.getAccessLog = async (req, res, next) => {
     const hostel = await Hostel.findByPk(tenant.hostel_id);
     const ops = hostel ? await opsFor(hostel) : db;
     const decision = await standingFor(ops, tenant.hostel_id, 'resident', tenant.id);
+    if (decision.standing?.state && decision.standing.state !== 'clear') decision.access = 'hold';
     const devices = await GateDevice.findAll({
       where: { hostel_id: tenant.hostel_id },
       order: [['name', 'ASC']],
     });
-    const pass = await GatePass.findOne({
-      where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
+    const pass = await (ops.GatePass || GatePass).findOne({
+      where: { person_type: 'resident', person_id: tenant.id },
       order: [['id', 'DESC']],
     });
+    if (tenant.bio_id != null && pass && String(pass.pin) === String(tenant.bio_id)) {
+      decision.access = 'open';
+      decision.reason = null;
+    }
     const scans = await GateScan.findAll({
       where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
       include: [{ model: GateDevice, as: 'device', attributes: ['name', 'serial'] }],

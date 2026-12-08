@@ -255,7 +255,7 @@ const OwnerDashboard = () => {
         <KpiCard
           label="Occupancy"
           value={`${stats.occupancyRate || 0}%`}
-          hint={`${stats.occupiedRooms || 0} of ${(stats.occupiedRooms || 0) + (stats.vacantRooms || 0)} rooms filled`}
+          hint={`${stats.occupiedBeds || 0} of ${(stats.occupiedBeds || 0) + (stats.vacantBeds || 0)} beds filled · ${(stats.occupiedRooms || 0) + (stats.vacantRooms || 0)} rooms · ${stats.activeTenants || 0} staying`}
           icon={MeetingRoomIcon}
           color="success"
           to="/rooms"
@@ -415,10 +415,10 @@ const OwnerDashboard = () => {
               Occupancy
             </Typography>
             <OccupancyRing
-              occupied={occupancy.occupied || stats.occupiedRooms || 0}
-              vacant={occupancy.vacant || stats.vacantRooms || 0}
-              occupiedBeds={stats.occupiedBeds}
-              vacantBeds={stats.vacantBeds}
+              occupied={stats.occupiedBeds || occupancy.occupied || 0}
+              vacant={stats.vacantBeds || occupancy.vacant || 0}
+              noun="beds"
+              footnote={`${(stats.occupiedRooms || 0) + (stats.vacantRooms || 0)} rooms · ${stats.activeTenants || 0} staying`}
               lossLabel={stats.vacancyLoss ? `${formatCurrency(stats.vacancyLoss)} idle this month` : null}
               size={140}
             />

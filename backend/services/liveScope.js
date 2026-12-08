@@ -184,7 +184,7 @@ const listTenants = async (scope, query) => {
     scope,
     hostels,
     (db) => `SELECT t.id, t.full_name, t.status, t.move_in_date, t.move_out_date, t.user_id, t.photo,
-      t.monthly_rent, t.room_id, t.bed_id, t.next_rent_due_date,
+      t.monthly_rent, t.room_id, t.bed_id, t.next_rent_due_date, t.bio_id,
       r.room_number, r.floor, b.bed_number
       FROM \`${db}\`.tenants t
       LEFT JOIN \`${db}\`.rooms r ON r.id = t.room_id
@@ -201,18 +201,43 @@ const listTenants = async (scope, query) => {
     photo: row.photo,
     monthly_rent: row.monthly_rent,
     next_rent_due_date: row.next_rent_due_date,
+    bio_id: row.bio_id,
     hostel_id: hostel.id,
     room_id: row.room_id,
     bed_id: row.bed_id,
     room: row.room_number ? { id: row.room_id, room_number: row.room_number, floor: row.floor } : null,
     bed: row.bed_number ? { id: row.bed_id, bed_number: row.bed_number } : null,
     hostel: { id: hostel.id, name: hostel.name, database_name: hostel.database_name },
-    gate_access: 'restricted',
+    gate_access: 'not_created',
     move_in_kyc: false,
     source: 'rds',
     read_only: true,
   }));
   await attachPhones(scope, rows);
+  const passesByHostel = new Map();
+  for (const hostel of hostels) {
+    const db = String(hostel.database_name || '');
+    if (!SAFE_DB.test(db)) continue;
+    const passes = await scope.remote.sequelize.query(
+      `SELECT p.person_id, p.pin, p.access, p.sync_state
+       FROM \`${db}\`.gate_passes p
+       JOIN \`${db}\`.gate_devices d ON d.id = p.device_id
+       WHERE p.person_type = 'resident' AND d.serial = 'QJT3244100595'`,
+      { type: QueryTypes.SELECT },
+    ).catch(() => []);
+    const byPerson = new Map();
+    passes.forEach((pass) => byPerson.set(Number(pass.person_id), pass));
+    passesByHostel.set(hostel.id, byPerson);
+  }
+  rows.forEach((row) => {
+    const pass = passesByHostel.get(row.hostel_id)?.get(Number(row.id));
+    const confirmed = pass?.sync_state === 'acked';
+    const pinMatches = confirmed && row.bio_id != null && pass?.pin != null && String(pass.pin) === String(row.bio_id);
+    row.reader_face = pinMatches;
+    const faceAllow = confirmed && new Date().toISOString().slice(0, 10) <= '2026-12-31';
+    if ((confirmed && pass?.access === 'open') || faceAllow) row.gate_access = 'active';
+    else if (pass) row.gate_access = 'restricted';
+  });
 
   const search = String(query.search || '').trim().toLowerCase();
   if (search) {
@@ -232,6 +257,21 @@ const listTenants = async (scope, query) => {
   }
   if (query.payment === 'clear') {
     rows = rows.filter((row) => !row.next_rent_due_date || String(row.next_rent_due_date).slice(0, 10) >= today);
+  }
+  const access = String(query.access || '').trim().toLowerCase();
+  if (access === 'active') rows = rows.filter((row) => row.gate_access === 'active');
+  else if (access === 'restricted' || access === 'hold') rows = rows.filter((row) => row.gate_access === 'restricted');
+  else if (access === 'not_created') rows = rows.filter((row) => row.gate_access === 'not_created');
+  else if (access === 'faces') rows = rows.filter((row) => row.reader_face === true);
+  if (!query.sortBy) {
+    rows.sort((a, b) => {
+      const floorA = a.room?.floor == null ? 9999 : Number(a.room.floor);
+      const floorB = b.room?.floor == null ? 9999 : Number(b.room.floor);
+      if (floorA !== floorB) return floorA - floorB;
+      const roomCmp = String(a.room?.room_number || '').localeCompare(String(b.room?.room_number || ''), undefined, { numeric: true });
+      if (roomCmp) return roomCmp;
+      return String(a.bed?.bed_number || '').localeCompare(String(b.bed?.bed_number || ''), undefined, { numeric: true });
+    });
   }
   return pageOf(rows, query);
 };
@@ -270,12 +310,32 @@ const listRooms = async (scope, query) => {
     source: 'rds',
     read_only: true,
   }));
+  const allRows = rows;
   if (query.floor !== undefined && query.floor !== '') {
     rows = rows.filter((row) => Number(row.floor) === Number(query.floor));
   }
   const search = String(query.search || '').trim().toLowerCase();
   if (search) rows = rows.filter((row) => String(row.room_number || '').toLowerCase().includes(search));
-  return pageOf(rows, query);
+  const page = pageOf(rows, query);
+  const beds = allRows.flatMap((room) => room.beds || []);
+  let staying = 0;
+  for (const hostel of hostels) {
+    const db = String(hostel.database_name || '');
+    if (!SAFE_DB.test(db)) continue;
+    const [countRow] = await scope.remote.sequelize.query(
+      `SELECT SUM(status = 'active') AS staying FROM \`${db}\`.tenants WHERE deleted_at IS NULL`,
+      { type: QueryTypes.SELECT },
+    ).catch(() => [{}]);
+    staying += Number(countRow?.staying) || 0;
+  }
+  page.occupancy = {
+    rooms: allRows.length,
+    beds: beds.length,
+    occupied: beds.filter((bed) => bed.status === 'occupied' || bed.status === 'reserved').length,
+    vacant: beds.filter((bed) => bed.status !== 'occupied' && bed.status !== 'reserved').length,
+    staying,
+  };
+  return page;
 };
 
 const listRent = async (scope, query) => {
@@ -349,8 +409,12 @@ const branchStats = async (scope) => {
         return {};
       }
     };
-    const rooms = await one(`SELECT SUM(status = 'occupied') AS occupiedRooms, SUM(status = 'vacant') AS vacantRooms, SUM(CASE WHEN status = 'vacant' THEN rent ELSE 0 END) AS vacancyLoss FROM \`${db}\`.rooms WHERE deleted_at IS NULL`);
-    const beds = await one(`SELECT SUM(status = 'occupied') AS occupiedBeds, SUM(status = 'vacant') AS vacantBeds FROM \`${db}\`.beds WHERE deleted_at IS NULL`);
+    const rooms = await one(`SELECT
+      SUM(EXISTS(SELECT 1 FROM \`${db}\`.beds b WHERE b.room_id = rooms.id AND b.deleted_at IS NULL AND b.status IN ('occupied','reserved'))) AS occupiedRooms,
+      SUM(NOT EXISTS(SELECT 1 FROM \`${db}\`.beds b WHERE b.room_id = rooms.id AND b.deleted_at IS NULL AND b.status IN ('occupied','reserved'))) AS vacantRooms,
+      SUM(CASE WHEN NOT EXISTS(SELECT 1 FROM \`${db}\`.beds b WHERE b.room_id = rooms.id AND b.deleted_at IS NULL AND b.status IN ('occupied','reserved')) THEN rent ELSE 0 END) AS vacancyLoss
+      FROM \`${db}\`.rooms WHERE deleted_at IS NULL`);
+    const beds = await one(`SELECT SUM(status IN ('occupied','reserved')) AS occupiedBeds, SUM(status NOT IN ('occupied','reserved')) AS vacantBeds FROM \`${db}\`.beds WHERE deleted_at IS NULL`);
     const rent = await one(`SELECT
       SUM(CASE WHEN status IN ('paid','partial') AND month_year = '${month}' THEN paid_amount ELSE 0 END) AS monthlyIncome,
       SUM(CASE WHEN status IN ('pending','partial','overdue') THEN total_amount ELSE 0 END) AS pendingRent,
@@ -394,7 +458,7 @@ const branchStats = async (scope) => {
   const sum = (pick) => perHostel.reduce((total, row) => total + num(pick(row)), 0);
   const occupiedRooms = sum((row) => row.rooms.occupiedRooms);
   const vacantRooms = sum((row) => row.rooms.vacantRooms);
-  const roomTotal = occupiedRooms + vacantRooms;
+  const bedTotal = sum((row) => row.beds.occupiedBeds) + sum((row) => row.beds.vacantBeds);
   const incomeMap = new Map();
   const billedMap = new Map();
   const expenseMonth = new Map();
@@ -454,13 +518,13 @@ const branchStats = async (scope) => {
       complaints: sum((row) => row.complaints.n),
       maintenance: sum((row) => row.maintenance.n),
       visitorsToday: sum((row) => row.visitors.n),
-      occupancyRate: roomTotal > 0 ? Math.round((occupiedRooms / roomTotal) * 100) : 0,
+      occupancyRate: bedTotal > 0 ? Math.round((sum((row) => row.beds.occupiedBeds) / bedTotal) * 100) : 0,
     },
     charts: {
       monthlyIncome: sortMonths(incomeMap),
       monthlyBilled: sortMonths(billedMap, (value) => value),
       monthlyExpenses: sortMonths(expenseMonth),
-      occupancyRate: [{ occupied: occupiedRooms, vacant: vacantRooms, rate: roomTotal > 0 ? Math.round((occupiedRooms / roomTotal) * 100) : 0 }],
+      occupancyRate: [{ occupied: sum((row) => row.beds.occupiedBeds), vacant: sum((row) => row.beds.vacantBeds), rate: bedTotal > 0 ? Math.round((sum((row) => row.beds.occupiedBeds) / bedTotal) * 100) : 0 }],
       expensesByMonth: perHostel.flatMap((row) => row.expenseRows),
       expenses: [...expenseCategory.entries()].map(([category, total]) => ({ category, total })),
     },

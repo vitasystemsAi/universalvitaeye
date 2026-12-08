@@ -27,15 +27,26 @@ const computeHostelStats = async (hostelOrId) => {
     attributes: ['id', 'status'],
   });
   const roomIds = rooms.map((row) => row.id);
-  const occupiedRooms = rooms.filter((row) => row.status === 'occupied').length;
-  const vacantRooms = rooms.filter((row) => row.status === 'vacant').length;
 
   let occupiedBeds = 0;
   let vacantBeds = 0;
+  const filledRooms = new Set();
   if (roomIds.length) {
-    occupiedBeds = await db.Bed.count({ where: { room_id: { [Op.in]: roomIds }, status: 'occupied' } });
-    vacantBeds = await db.Bed.count({ where: { room_id: { [Op.in]: roomIds }, status: 'vacant' } });
+    const bedRows = await db.Bed.findAll({
+      where: { room_id: { [Op.in]: roomIds } },
+      attributes: ['room_id', 'status'],
+    });
+    bedRows.forEach((bed) => {
+      if (bed.status === 'occupied' || bed.status === 'reserved') {
+        occupiedBeds += 1;
+        filledRooms.add(bed.room_id);
+      } else {
+        vacantBeds += 1;
+      }
+    });
   }
+  const occupiedRoomsLive = filledRooms.size;
+  const vacantRoomsLive = Math.max(0, rooms.length - occupiedRoomsLive);
   const bedTotal = occupiedBeds + vacantBeds;
   const occupancyRate = bedTotal > 0 ? Math.round((occupiedBeds / bedTotal) * 100) : 0;
 
@@ -183,8 +194,8 @@ const computeHostelStats = async (hostelOrId) => {
   return {
     hostelId,
     isolated: Boolean(ctx.isolated),
-    occupiedRooms,
-    vacantRooms,
+    occupiedRooms: occupiedRoomsLive,
+    vacantRooms: vacantRoomsLive,
     occupiedBeds,
     vacantBeds,
     occupancyRate,

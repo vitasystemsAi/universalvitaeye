@@ -98,11 +98,13 @@ describe('PKG-004 Silver marketplace SKU', () => {
   });
 
   afterAll(async () => {
-    const { ListingProjection, Hostel, User } = require('../models');
+    const { ListingProjection, Hostel, User, AuditLog } = require('../models');
     const ownerId = live?.owner_id;
     await ListingProjection.destroy({ where: { hostel_id: ids } });
     await Hostel.destroy({ where: { id: ids }, force: true });
     if (ownerId && ownerId !== fx().owner.id) {
+      // Publish writes audit_logs.user_id with ON DELETE NO ACTION.
+      await AuditLog.destroy({ where: { user_id: ownerId }, force: true });
       await User.destroy({ where: { id: ownerId }, force: true });
     }
   });

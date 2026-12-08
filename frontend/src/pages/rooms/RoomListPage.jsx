@@ -126,6 +126,7 @@ const RoomListPage = () => {
   const [deleting, setDeleting] = useState(false);
   const [acFilter, setAcFilter] = useState('');
   const [upcomingVacates, setUpcomingVacates] = useState([]);
+  const [occupancy, setOccupancy] = useState(null);
 
   useEffect(() => {
     if (tab !== 'available') return;
@@ -184,6 +185,7 @@ const RoomListPage = () => {
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
       setTotalCount(pagination.total);
+      setOccupancy(pagination.occupancy || null);
       const otherTotal = other ? extractPaginated(other.data).pagination.total : 0;
       setTabCounts(isInactiveTab
         ? { active: otherTotal, inactive: pagination.total }
@@ -371,7 +373,9 @@ const RoomListPage = () => {
       <PageHeader
         dense
         title="Rooms"
-        subtitle={`${totalCount} rooms · ${rows.reduce((sum, r) => sum + (Number(busyBeds(r)) || 0), 0)} / ${rows.reduce((sum, r) => sum + (r.beds?.length || roomCapacity(r) || 0), 0)} beds occupied`} actionLabel="Add Room" actionTo="/rooms/new" />
+        subtitle={occupancy
+          ? `${occupancy.rooms} rooms · ${occupancy.staying ?? 0} staying · ${occupancy.occupied} beds filled · ${occupancy.vacant} empty · ${occupancy.beds} beds`
+          : `${totalCount} rooms`} actionLabel="Add Room" actionTo="/rooms/new" />
 
       <FilterToolbar
         tabs={(

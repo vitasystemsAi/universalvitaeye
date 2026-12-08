@@ -17,7 +17,8 @@ const paginated = (res, data, pagination, message = 'Success') => {
       page: pagination.page,
       limit: pagination.limit,
       total: pagination.total,
-      totalPages: Math.ceil(pagination.total / pagination.limit),
+      totalPages: Math.ceil((pagination.total || 0) / (pagination.limit || 1)),
+      ...(pagination.occupancy ? { occupancy: pagination.occupancy } : {}),
     },
   });
 };

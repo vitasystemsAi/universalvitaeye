@@ -61,7 +61,8 @@ const stayLabel = (status) => {
 };
 
 const shellField = {
-  minWidth: 140,
+  width: '100%',
+  minWidth: 0,
   '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: '#fff', height: 40 },
 };
 
@@ -71,12 +72,13 @@ const TenantListPage = () => {
   const [rows, setRows] = useState([]);
   const { orderBy, order, handleSort, sortedRows } = useTableSort(rows, {
     tenant: (r) => tenantName(r),
-    room: (r) => `${r.room?.room_number || ''} ${r.bed?.bed_number || ''}`,
+    room: (r) => `${String(r.room?.floor ?? 999).padStart(4, '0')} ${r.room?.room_number || ''} ${r.bed?.bed_number || ''}`,
     type: (r) => (r.stay_type === 'daily' || r.move_out_date ? 'Day Wise' : 'Monthly'),
     timeline: (r) => r.move_in_date || '',
     status: (r) => `${r.status || ''} ${r.gate_access || ''}`,
-  });
+  }, 'room');
   const [hostels, setHostels] = useState([]);
+  const [bedStats, setBedStats] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -105,9 +107,13 @@ const TenantListPage = () => {
   }, []);
 
   useEffect(() => {
-    api.get('/rooms', { params: { limit: 200, hostelId: hostelFilter || undefined } })
-      .then(({ data }) => setRooms(extractPaginated(data).data))
-      .catch(() => setRooms([]));
+    api.get('/rooms', { params: { limit: 500, brief: 1, hostelId: hostelFilter || undefined } })
+      .then(({ data }) => {
+        const parsed = extractPaginated(data);
+        setRooms(parsed.data);
+        setBedStats(parsed.pagination.occupancy || null);
+      })
+      .catch(() => { setRooms([]); setBedStats(null); });
   }, [hostelFilter]);
 
   const fetchTenants = useCallback(async () => {
@@ -128,9 +134,6 @@ const TenantListPage = () => {
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
       setTotalCount(pagination.total);
-      const countParams = { ...params, page: 1, limit: 1, status: 'active' };
-      const countRes = await api.get('/tenants', { params: countParams });
-      setStayingCount(extractPaginated(countRes.data).pagination.total);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -224,16 +227,18 @@ const TenantListPage = () => {
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap' }}>
-        <Box>
-          <Typography sx={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap' }}>
+        <Box sx={{ minWidth: 220 }}>
+          <Typography sx={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.15 }}>
             Tenant Management
           </Typography>
-          <Typography sx={{ mt: 0.5, color: '#64748B', fontWeight: 600 }}>
-            Capacity: {stayingCount ?? '—'} / {capacityLabel || '—'} beds
+          <Typography sx={{ mt: 0.25, color: '#64748B', fontWeight: 600, fontSize: 14 }}>
+            {bedStats
+              ? `${bedStats.rooms} rooms · ${bedStats.staying} staying · ${bedStats.occupied} beds filled · ${bedStats.vacant} empty · ${bedStats.beds} beds`
+              : `${stayingCount ?? '—'} staying · ${capacityLabel || '—'} beds`}
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <Button variant="outlined" startIcon={<SyncIcon />} disabled={syncing} onClick={syncSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
             Selected & Sync
           </Button>
@@ -262,13 +267,21 @@ const TenantListPage = () => {
       </Box>
 
       <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflowX: 'auto' }}>
-        <Box sx={{ display: 'flex', gap: 1, p: 1.5, flexWrap: 'wrap', borderBottom: '1px solid #E6E8EF', bgcolor: '#FAFBFD' }}>
+        <Box sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(200px, 1.5fr) repeat(6, minmax(0, 1fr))' },
+          gap: 1,
+          p: 1.5,
+          alignItems: 'center',
+          borderBottom: '1px solid #E6E8EF',
+          bgcolor: '#FAFBFD',
+        }}>
           <TextField
             size="small"
             placeholder="Search..."
             value={search}
             onChange={(event) => { setSearch(event.target.value); setPage(0); }}
-            sx={{ ...shellField, minWidth: 220, flex: 1 }}
+            sx={{ ...shellField, gridColumn: { lg: 'span 1' } }}
           />
           <TextField select size="small" SelectProps={{ displayEmpty: true }} value={hostelFilter} onChange={(event) => { setHostelFilter(event.target.value); setFloorFilter(''); setRoomFilter(''); setPage(0); }} sx={shellField}>
             <MenuItem value="">All PGs</MenuItem>
@@ -299,19 +312,11 @@ const TenantListPage = () => {
             <MenuItem value="active">Access active</MenuItem>
             <MenuItem value="restricted">Access restricted</MenuItem>
             <MenuItem value="not_created">Access not created (No Face)</MenuItem>
+            <MenuItem value="faces">Access faces</MenuItem>
           </TextField>
         </Box>
 
-        <TablePagination
-          component="div"
-          count={totalCount}
-          page={page}
-          rowsPerPage={rowsPerPage}
-          onPageChange={(_, next) => setPage(next)}
-          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
-          rowsPerPageOptions={[100, 200, 300, 500]}
-        />
-        <Table size="small">
+        <Table size="small" sx={{ minWidth: 960 }}>
           <TableHead>
             <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', borderBottom: '1px solid #E6E8EF', py: 1.25 } }}>
               <TableCell padding="checkbox"><Checkbox size="small" checked={allChecked} onChange={toggleAll} /></TableCell>
@@ -370,16 +375,18 @@ const TenantListPage = () => {
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700, mr: 0.5 }} />
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'nowrap' }}>
+                    <Chip size="small" label={stayLabel(row.status)} sx={{ bgcolor: row.status === 'active' ? '#E8F8EF' : '#F1F5F9', color: row.status === 'active' ? '#15803D' : '#475569', fontWeight: 700 }} />
                     <Chip
                       size="small"
-                      label={row.gate_access === 'not_created' ? 'Access Not Created' : (open ? 'Access Active' : 'Access Restricted')}
+                      label={row.gate_access === 'not_created' ? 'No face' : (open ? 'Active' : 'Restricted')}
                       sx={{
                         bgcolor: row.gate_access === 'not_created' ? '#FEF3C7' : (open ? '#E8F8EF' : '#FDECEC'),
                         color: row.gate_access === 'not_created' ? '#B45309' : (open ? '#15803D' : '#DC2626'),
                         fontWeight: 700,
                       }}
                     />
+                    </Box>
                     {open && row.grace_days_left !== null && row.grace_days_left !== undefined && (
                       <Chip size="small" label={`Grace: ${row.grace_days_left}d left`} sx={{ ml: 0.5, bgcolor: '#FEF3C7', color: '#B45309', fontWeight: 700 }} />
                     )}
@@ -406,7 +413,7 @@ const TenantListPage = () => {
                       </Button>
                     )}
                   </TableCell>
-                  <TableCell align="right" onClick={(event) => event.stopPropagation()}>
+                  <TableCell align="right" onClick={(event) => event.stopPropagation()} sx={{ whiteSpace: 'nowrap' }}>
                     {row.status === 'pending' && (
                       <Tooltip title="Check in">
                         <IconButton size="small" onClick={() => (row.move_in_kyc ? postCheckIn(row) : setMoveInTarget(row))}><LoginIcon fontSize="small" /></IconButton>
@@ -482,6 +489,15 @@ const TenantListPage = () => {
             })}
           </TableBody>
         </Table>
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          onPageChange={(_, next) => setPage(next)}
+          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
+          rowsPerPageOptions={[100, 200, 300, 500]}
+        />
       </Paper>
 
       <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />
