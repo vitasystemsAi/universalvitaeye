@@ -26,8 +26,8 @@ const statusOf = (held, rows) => {
   return 'none';
 };
 
-const list = async (tenant) => {
-  const { DepositLedger } = require('../models');
+const list = async (tenant, Ledger) => {
+  const DepositLedger = Ledger || require('../models').DepositLedger;
   const rows = await DepositLedger.findAll({
     where: { tenant_id: tenant.id },
     order: [['id', 'DESC']],
@@ -49,7 +49,7 @@ const list = async (tenant) => {
   };
 };
 
-const post = async ({ tenant, user, body }) => {
+const post = async ({ tenant, user, body, Ledger }) => {
   const kind = String(body.kind || '').toLowerCase();
   if (!KINDS.has(kind)) httpError(422, 'kind must be collect, deduct, refund, or forfeit');
   const amount = round2(body.amount);
@@ -64,7 +64,7 @@ const post = async ({ tenant, user, body }) => {
     if (!inspected) httpError(422, 'Move-out inspection is required before a deposit refund');
   }
 
-  const { DepositLedger } = require('../models');
+  const DepositLedger = Ledger || require('../models').DepositLedger;
   const row = await DepositLedger.create({
     tenant_id: tenant.id,
     hostel_id: tenant.hostel_id,
@@ -75,7 +75,7 @@ const post = async ({ tenant, user, body }) => {
     created_by: user?.id || null,
   });
   await tenant.update({ deposit_balance: next });
-  const view = await list(tenant);
+  const view = await list(tenant, Ledger);
   view.entry = { id: row.id, kind, amount, method };
   return view;
 };

@@ -22,17 +22,39 @@ exports.getAll = async (req, res, next) => {
     const listed = await listPlain(scope, req.query, 'inventory_items', ['name', 'location']);
     return paginated(res, listed.rows, listed);
   }
-  await require('../helpers/hostelAccess').rememberHostelScope(req);
-  return base.getAll(req, res, next);
+  const { listAcross, pageRows } = require('../helpers/deskDb');
+  const { buildSearchWhere } = require('../utils/pagination');
+  const listed = await listAcross(req, 'InventoryItem', (ctx) => {
+    const where = {};
+    if (req.query.category) where.category = req.query.category;
+    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'location']));
+    return {
+      where,
+      include: [{ model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false }],
+    };
+  });
+  const page = pageRows(listed, req.query);
+  return paginated(res, page.rows, page);
 };
 exports.getById = base.getById;
-exports.create = base.create;
+exports.create = async (req, res, next) => {
+  try {
+    const { created } = require('../utils/response');
+    const hostelId = req.body.hostel_id;
+    const ctx = hostelId ? await require('../helpers/deskDb').modelsForHostel(hostelId) : null;
+    const Model = ctx?.models?.InventoryItem || InventoryItem;
+    return created(res, await Model.create(req.body));
+  } catch (err) {
+    next(err);
+  }
+};
 exports.update = base.update;
 exports.remove = base.remove;
 
 exports.adjustStock = async (req, res, next) => {
   try {
-    const item = await InventoryItem.findByPk(req.params.id);
+    const found = await require('../helpers/deskDb').findOne(req, 'InventoryItem', req.params.id, req.body.hostel_id || req.query.hostelId);
+    const item = found?.row;
     if (!item) return require('../utils/response').error(res, 'Item not found', 404);
 
     const { type, quantity, remarks } = req.body;
@@ -48,7 +70,7 @@ exports.adjustStock = async (req, res, next) => {
     else if (newQty <= item.min_stock) status = 'low_stock';
 
     await item.update({ quantity: Math.max(0, newQty), status });
-    await InventoryTransaction.create({
+    await found.ctx.models.InventoryTransaction.create({
       item_id: item.id,
       type,
       quantity,

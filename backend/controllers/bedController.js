@@ -4,14 +4,20 @@ const { getPagination } = require('../utils/pagination');
 
 exports.getByRoom = async (req, res, next) => {
   try {
-    const beds = await Bed.findAll({
-      where: { room_id: req.params.roomId },
-      include: [
-        { model: Room, as: 'room', attributes: ['id', 'room_number'] },
-        { model: Tenant, as: 'currentTenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }] },
-      ],
-    });
-    return success(res, beds);
+    const { contextsFor } = require('../helpers/deskDb');
+    const contexts = await contextsFor(req);
+    for (const ctx of contexts) {
+      if (!ctx.models.Bed) continue;
+      const beds = await ctx.models.Bed.findAll({
+        where: { room_id: req.params.roomId },
+        include: [
+          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+          { model: ctx.models.Tenant, as: 'currentTenant', attributes: ['id', 'full_name', 'phone'], required: false },
+        ],
+      });
+      if (beds.length) return success(res, beds);
+    }
+    return success(res, []);
   } catch (err) {
     next(err);
   }

@@ -63,7 +63,43 @@ exports.getRevenue = async (req, res, next) => {
     }
 
     where = await require('../helpers/hostelAccess').applyHostelScope(req, where);
-    hostelScope = where.hostel_id || null;
+
+    const { listAcross } = require('../helpers/deskDb');
+    const paid = await listAcross(req, 'RentPayment', (ctx) => ({
+      where,
+      include: [
+        { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+        { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
+        { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+      ],
+      order: getSort(req.query, ['paid_date', 'updated_at', 'created_at']),
+    }));
+    const expenseRows = await listAcross(req, 'Expense', () => ({ where: req.query.hostelId ? { hostel_id: Number(req.query.hostelId) } : {} }));
+    const today = dayjs().format('YYYY-MM-DD');
+    const month = dayjs().format('YYYY-MM');
+    const sum = (rows) => rows.reduce((total, row) => total + (Number(row.paid_amount) || 0), 0);
+    const totalIncome = sum(paid);
+    const thisMonthRevenue = sum(paid.filter((row) => String(row.paid_date || '').slice(0, 7) === month));
+    const todayRevenue = sum(paid.filter((row) => String(row.paid_date || '').slice(0, 10) === today));
+    const totalExpenditure = expenseRows.reduce((total, row) => total + (Number(row.amount) || 0), 0);
+    const offset = (page - 1) * limit;
+    return success(res, {
+      items: paid.slice(offset, offset + limit),
+      pagination: { page, limit, total: paid.length, totalPages: Math.ceil(paid.length / limit) || 0 },
+      summary: {
+        totalIncome,
+        totalExpenditure,
+        netRevenue: totalIncome - totalExpenditure,
+        totalRevenue: totalIncome,
+        thisMonthRevenue,
+        todayRevenue,
+        paidInvoices: paid.filter((row) => row.status === 'paid').length,
+        partialInvoices: paid.filter((row) => row.status === 'partial').length,
+        bookingRefunds: 0,
+      },
+      monthly: [],
+      ledger: [],
+    });
 
     const { count, rows } = await RentPayment.findAndCountAll({
       where,

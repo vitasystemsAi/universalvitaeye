@@ -34,6 +34,30 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
+    const { listAcross, pageRows } = require('../helpers/deskDb');
+    const listed = await listAcross(req, 'Complaint', async (ctx) => {
+      const where = {};
+      if (req.query.status) where.status = req.query.status;
+      if (req.query.priority) where.priority = req.query.priority;
+      if (req.query.tenantId) where.tenant_id = req.query.tenantId;
+      if (req.user.role === 'tenant') {
+        const profile = await getTenantProfile(req.user.id);
+        where.tenant_id = profile?.id || 0;
+      }
+      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description']));
+      return {
+        where,
+        include: [
+          { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+          { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
+        ],
+        order: getSort(req.query, ['created_at']),
+      };
+    });
+    const page = pageRows(listed, req.query);
+    return paginated(res, page.rows, page);
+
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -118,8 +142,9 @@ exports.create = async (req, res, next) => {
       images: req.files?.map((f) => `/uploads/complaints/${f.filename}`) || [],
       due_by: require('../services/complaintSla').dueByFor(req.body.priority || 'medium'),
     };
-    const complaint = await Complaint.create(data);
-    await ComplaintTimeline.create({
+    const desk = await require('../helpers/deskDb').modelsForHostel(hostelId);
+    const complaint = await desk.models.Complaint.create(data);
+    await desk.models.ComplaintTimeline.create({
       complaint_id: complaint.id,
       action: 'created',
       performed_by: req.user.id,

@@ -91,11 +91,11 @@ exports.rentCollectionReport = async (req, res, next) => {
     if (req.query.monthYear) where.month_year = req.query.monthYear;
     await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
-    const payments = await RentPayment.findAll({
+    const payments = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
       where,
-      include: [{ model: Tenant, as: 'tenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }] }],
+      include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false }],
       order: [['paid_date', 'DESC']],
-    });
+    }));
 
     const total = payments.reduce((sum, p) => sum + parseFloat(p.paid_amount), 0);
     const byMonthMap = new Map();
@@ -118,11 +118,14 @@ exports.pendingRentReport = async (req, res, next) => {
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
-    const payments = await RentPayment.findAll({
+    const payments = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
       where,
-      include: [{ model: Tenant, as: 'tenant', include: [{ model: User, as: 'user' }, 'room'] }],
+      include: [
+        { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+        { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+      ],
       order: [['due_date', 'ASC']],
-    });
+    }));
 
     const total = payments.reduce((sum, p) => sum + (parseFloat(p.total_amount) - parseFloat(p.paid_amount)), 0);
     return success(res, { payments, total });
@@ -138,17 +141,16 @@ exports.expenseReport = async (req, res, next) => {
     if (req.query.category) where.category = req.query.category;
     await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
-    const expenses = await Expense.findAll({
+    const expenses = await require('../helpers/deskDb').listAcross(req, 'Expense', () => ({
       where,
       order: [['expense_date', 'DESC']],
-    });
+    }));
 
-    const byCategory = await Expense.findAll({
-      where,
-      attributes: ['category', [fn('SUM', col('amount')), 'total']],
-      group: ['category'],
-      raw: true,
+    const byCategoryMap = new Map();
+    expenses.forEach((row) => {
+      byCategoryMap.set(row.category, (byCategoryMap.get(row.category) || 0) + parseFloat(row.amount || 0));
     });
+    const byCategory = [...byCategoryMap.entries()].map(([category, total]) => ({ category, total }));
 
     const total = expenses.reduce((sum, e) => sum + parseFloat(e.amount), 0);
     const byMonthMap = new Map();
@@ -195,17 +197,18 @@ exports.financeSummary = async (req, res, next) => {
       };
     }
 
-    const [income, expenses, monthlyIncome] = await Promise.all([
-      RentPayment.sum('paid_amount', { where: incomeWhere }),
-      Expense.sum('amount', { where: expenseWhere }),
-      RentPayment.findAll({
-        attributes: ['month_year', [fn('SUM', col('paid_amount')), 'total']],
-        where: incomeWhere,
-        group: ['month_year'],
-        order: [['month_year', 'ASC']],
-        raw: true,
-      }),
+    const [incomeRows, expenseRows] = await Promise.all([
+      require('../helpers/deskDb').listAcross(req, 'RentPayment', () => ({ where: incomeWhere })),
+      require('../helpers/deskDb').listAcross(req, 'Expense', () => ({ where: expenseWhere })),
     ]);
+    const income = incomeRows.reduce((sum, row) => sum + Number(row.paid_amount || 0), 0);
+    const expenses = expenseRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    const monthMap = new Map();
+    incomeRows.forEach((row) => {
+      const key = row.month_year || 'unknown';
+      monthMap.set(key, (monthMap.get(key) || 0) + Number(row.paid_amount || 0));
+    });
+    const monthlyIncome = [...monthMap.entries()].map(([month_year, total]) => ({ month_year, total }));
 
     return success(res, {
       income: income || 0,
@@ -235,17 +238,14 @@ exports.exportExcel = async (req, res, next) => {
         { header: 'Status', key: 'status', width: 12 },
         { header: 'Due Date', key: 'due_date', width: 15 },
       ];
-      const payments = await RentPayment.findAll({
-        where: await require('../helpers/hostelAccess').applyHostelScope(
-          req,
-          req.query.hostelId ? { hostel_id: req.query.hostelId } : {},
-        ),
-        include: [{ model: Tenant, as: 'tenant', include: [{ model: User, as: 'user' }] }],
+      const payments = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
+        where: req.query.hostelId ? { hostel_id: req.query.hostelId } : {},
+        include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name'], required: false }],
         limit: 1000,
-      });
+      }));
       payments.forEach((p) => {
         sheet.addRow({
-          tenant: `${p.tenant?.user?.first_name} ${p.tenant?.user?.last_name}`,
+          tenant: p.tenant?.full_name || '',
           month: p.month_year,
           amount: p.total_amount,
           paid: p.paid_amount,
@@ -269,25 +269,22 @@ exports.globalSearch = async (req, res, next) => {
     const q = req.query.q;
     if (!q || q.length < 2) return success(res, { tenants: [], rooms: [], visitors: [], staff: [], complaints: [] });
 
+    const { listAcross } = require('../helpers/deskDb');
     const like = { [Op.like]: `%${q}%` };
-    const hostelWhere = await require('../helpers/hostelAccess').applyHostelScope(req, {});
     const [tenants, rooms, visitors, staff, complaints] = await Promise.all([
-      Tenant.findAll({
-        where: hostelWhere,
-        limit: 5,
-        include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }, { email: like }] } }],
-      }),
-      Room.findAll({ where: { ...hostelWhere, room_number: like }, limit: 5, include: ['hostel'] }),
-      Visitor.findAll({ where: { ...hostelWhere, [Op.or]: [{ name: like }, { phone: like }] }, limit: 5 }),
-      Staff.findAll({
-        where: hostelWhere,
-        limit: 5,
-        include: [{ model: User, as: 'user', where: { [Op.or]: [{ first_name: like }, { last_name: like }] } }],
-      }),
-      Complaint.findAll({ where: { ...hostelWhere, title: like }, limit: 5 }),
+      listAcross(req, 'Tenant', () => ({ where: { full_name: like }, limit: 5 })),
+      listAcross(req, 'Room', (ctx) => ({ where: { room_number: like }, limit: 5, include: [{ model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false }] })),
+      listAcross(req, 'Visitor', () => ({ where: { [Op.or]: [{ name: like }, { phone: like }] }, limit: 5 })),
+      listAcross(req, 'Staff', () => ({ where: { [Op.or]: [{ first_name: like }, { last_name: like }] }, limit: 5 })),
+      listAcross(req, 'Complaint', () => ({ where: { title: like }, limit: 5 })),
     ]);
-
-    return success(res, { tenants, rooms, visitors, staff, complaints });
+    return success(res, {
+      tenants: tenants.slice(0, 5),
+      rooms: rooms.slice(0, 5),
+      visitors: visitors.slice(0, 5),
+      staff: staff.slice(0, 5),
+      complaints: complaints.slice(0, 5),
+    });
   } catch (err) {
     next(err);
   }

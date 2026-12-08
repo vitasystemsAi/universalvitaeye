@@ -200,6 +200,18 @@ const sendWaitlistNotice = async (entry, hostel, roomType, vacantBeds) => {
     const phone = entry.phone || user.phone;
     if (config.sms?.apiKey && phone) {
       logger.info(`Waitlist WhatsApp/SMS stub to ${phone}: ${label} open at ${hostel.code}`);
+    } else if (user.email) {
+      await sendEmail({
+        to: user.email,
+        subject: `Bed open · ${hostel.name} (${label})`,
+        html: wrapHtml('A bed opened', `
+          <p>Hi ${esc(user.first_name) || 'there'},</p>
+          <p><strong>${esc(label)}</strong> at <strong>${esc(hostel.name)}</strong> now has
+          <strong>${esc(vacantBeds)}</strong> bed${vacantBeds === 1 ? '' : 's'} available.</p>
+          <p><a href="${esc(listingUrl)}">Open listing and book</a></p>
+          <p style="color:#6B7C8F;font-size:12px;">WhatsApp is not connected, so this alert was sent by email.</p>
+        `),
+      });
     } else {
       logger.info(`Waitlist WhatsApp skipped (no SMS_API_KEY or phone): user ${user.id} ${hostel.code}/${roomType}`);
     }

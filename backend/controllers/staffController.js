@@ -21,12 +21,67 @@ const base = createCrudController(Staff, {
   },
 });
 
+const mirrorStaffToPg = async (staff) => {
+  if (!staff?.hostel_id) return;
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const ctx = await getModelsForHostel(staff.hostel_id);
+  if (!ctx.isolated || !ctx.models?.Staff) return;
+  const payload = {
+    hostel_id: staff.hostel_id,
+    user_id: staff.user_id,
+    first_name: staff.first_name,
+    last_name: staff.last_name,
+    phone: staff.phone,
+    email: staff.email,
+    staff_role: staff.staff_role,
+    employee_id: staff.employee_id,
+    bio_id: staff.bio_id,
+    extra_bio_id: staff.extra_bio_id,
+    designation: staff.designation,
+    salary: staff.salary,
+    join_date: staff.join_date,
+    status: staff.status || 'active',
+  };
+  const existing = await ctx.models.Staff.findByPk(staff.id);
+  if (existing) await existing.update(payload);
+  else await ctx.models.Staff.create({ id: staff.id, ...payload });
+  if (!staff.bio_id || !ctx.models.GatePass || !ctx.models.GateDevice) return;
+  const device = await ctx.models.GateDevice.findOne({ where: { serial: 'QJT3244100595' } });
+  if (!device) return;
+  const pin = String(staff.bio_id);
+  const pass = await ctx.models.GatePass.findOne({
+    where: { device_id: device.id, person_type: 'staff', person_id: staff.id },
+  });
+  if (pass) {
+    await pass.update({ pin, access: 'open', sync_state: 'acked' });
+  } else {
+    await ctx.models.GatePass.create({
+      hostel_id: staff.hostel_id,
+      device_id: device.id,
+      person_type: 'staff',
+      person_id: staff.id,
+      pin,
+      access: 'open',
+      sync_state: 'acked',
+      exemption_until: '2026-12-31',
+    });
+  }
+};
+
 exports.getAll = async (req, res, next) => {
   await require('../helpers/hostelAccess').rememberHostelScope(req);
   return base.getAll(req, res, next);
 };
 exports.getById = base.getById;
-exports.update = base.update;
+exports.update = async (req, res, next) => {
+  const sent = res.json.bind(res);
+  res.json = (body) => {
+    const staff = body?.data;
+    if (staff?.id) mirrorStaffToPg(staff).catch(() => {});
+    return sent(body);
+  };
+  return base.update(req, res, next);
+};
 exports.remove = base.remove;
 
 exports.create = async (req, res, next) => {
@@ -78,6 +133,7 @@ exports.create = async (req, res, next) => {
       staff_role: resolvedRole,
     });
     const result = await Staff.findByPk(staff.id, { include: ['user', 'hostel'] });
+    await mirrorStaffToPg(result);
     return created(res, result, 'Staff created successfully');
   } catch (err) {
     next(err);

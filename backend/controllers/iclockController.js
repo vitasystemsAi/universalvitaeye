@@ -78,23 +78,36 @@ const staffForPin = async (device, pin) => {
   return { staff, user, admin };
 };
 
-const keepStaffPass = async (device, pin, staff) => {
-  const existing = await GatePass.findOne({
-    where: { device_id: device.id, person_type: 'staff', person_id: staff.id },
-  });
-  if (existing) {
-    await existing.update({ pin: String(pin), access: 'open', hold_reason: null, sync_state: 'acked' });
-    return existing;
+const linkPin = async (device, pin) => {
+  const { issuePass } = require('../services/gateSync');
+  const known = await staffForPin(device, pin);
+  if (known) {
+    await issuePass({
+      hostelId: device.hostel_id,
+      deviceId: device.id,
+      personType: 'staff',
+      personId: known.staff.id,
+    });
+    return GatePass.findOne({ where: { device_id: device.id, person_type: 'staff', person_id: known.staff.id } });
   }
-  return GatePass.create({
-    hostel_id: device.hostel_id,
-    device_id: device.id,
-    person_type: 'staff',
-    person_id: staff.id,
-    pin: String(pin),
-    access: 'open',
-    sync_state: 'acked',
+  const bioId = Number(pin);
+  if (!Number.isInteger(bioId) || bioId < 1) return null;
+  const ctx = await getModelsForHostel(device.hostel_id);
+  const tenant = await ctx.models.Tenant.findOne({
+    where: {
+      ...(ctx.isolated ? {} : { hostel_id: device.hostel_id }),
+      bio_id: bioId,
+      status: 'active',
+    },
   });
+  if (!tenant) return null;
+  await issuePass({
+    hostelId: device.hostel_id,
+    deviceId: device.id,
+    personType: 'resident',
+    personId: tenant.id,
+  });
+  return GatePass.findOne({ where: { device_id: device.id, person_type: 'resident', person_id: tenant.id } });
 };
 
 exports.cdata = async (req, res) => {
@@ -104,10 +117,7 @@ exports.cdata = async (req, res) => {
   if (table === 'ATTLOG') {
     for (const row of parseAttlog(req.body)) {
       let pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
-      if (!pass) {
-        const known = await staffForPin(device, row.pin);
-        if (known) pass = await keepStaffPass(device, row.pin, known.staff);
-      }
+      if (!pass) pass = await linkPin(device, row.pin);
       let result = 'unknown';
       let note = 'Face ID is not issued by Vita Stay. Removal was queued.';
       if (pass?.access === 'open') {
@@ -147,26 +157,10 @@ exports.cdata = async (req, res) => {
           where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
         });
         if (!tenant || tenant.status === 'moved_out') {
-          const known = await staffForPin(device, pin);
-          if (known) await keepStaffPass(device, pin, known.staff);
+          await linkPin(device, pin);
           continue;
         }
-        const existing = await GatePass.findOne({
-          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
-        });
-        if (existing) {
-          await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
-        } else {
-          await GatePass.create({
-            hostel_id: device.hostel_id,
-            device_id: device.id,
-            person_type: 'resident',
-            person_id: tenant.id,
-            pin: String(pin),
-            access: 'open',
-            sync_state: 'acked',
-          });
-        }
+        await linkPin(device, pin);
       }
     }
   }
@@ -212,26 +206,10 @@ exports.devicecmd = async (req, res) => {
           where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
         });
         if (!tenant || tenant.status === 'moved_out') {
-          const known = await staffForPin(device, pin);
-          if (known) await keepStaffPass(device, pin, known.staff);
+          await linkPin(device, pin);
           continue;
         }
-        const existing = await GatePass.findOne({
-          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
-        });
-        if (existing) {
-          await existing.update({ pin: String(pin), access: 'open', sync_state: 'acked' });
-        } else {
-          await GatePass.create({
-            hostel_id: device.hostel_id,
-            device_id: device.id,
-            person_type: 'resident',
-            person_id: tenant.id,
-            pin: String(pin),
-            access: 'open',
-            sync_state: 'acked',
-          });
-        }
+        await linkPin(device, pin);
       }
     }
   }

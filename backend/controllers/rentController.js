@@ -59,7 +59,13 @@ const rentFilters = (query, isolated, hostelId) => {
   const where = {};
   if (!isolated) where.hostel_id = hostelId;
   if (query.tenantId) where.tenant_id = query.tenantId;
-  if (query.status) where.status = query.status;
+  if (query.status === 'paid') {
+    where[Op.or] = [
+      { status: 'paid' },
+      { status: '', paid_amount: { [Op.gt]: 0 } },
+      { status: null, paid_amount: { [Op.gt]: 0 } },
+    ];
+  } else if (query.status) where.status = query.status;
   if (query.monthYear) where.month_year = query.monthYear;
   const dateField = DATE_FILTER_FIELDS.includes(query.dateField) ? query.dateField : 'due_date';
   const range = {};

@@ -30,8 +30,20 @@ exports.getAll = async (req, res, next) => {
     const listed = await listPlain(scope, req.query, 'expenses', ['description', 'vendor']);
     return paginated(res, listed.rows, listed);
   }
-  await require('../helpers/hostelAccess').rememberHostelScope(req);
-  return base.getAll(req, res, next);
+  const { listAcross, pageRows } = require('../helpers/deskDb');
+  const { buildSearchWhere } = require('../utils/pagination');
+  const listed = await listAcross(req, 'Expense', (ctx) => {
+    const where = {};
+    if (req.query.category) where.category = req.query.category;
+    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['description', 'vendor']));
+    return {
+      where,
+      include: [{ model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false }],
+      order: [['expense_date', 'DESC']],
+    };
+  });
+  const page = pageRows(listed, req.query);
+  return paginated(res, page.rows, page);
 };
 exports.getById = base.getById;
 exports.remove = base.remove;
@@ -43,8 +55,9 @@ exports.create = async (req, res, next) => {
       created_by: req.user.id,
       bill_path: req.file ? `/uploads/expenses/${req.file.filename}` : null,
     };
-    const expense = await Expense.create(data);
-    await FinanceTransaction.create({
+    const desk = await require('../helpers/deskDb').modelsForHostel(data.hostel_id);
+    const expense = await desk.models.Expense.create(data);
+    await desk.models.FinanceTransaction.create({
       hostel_id: expense.hostel_id,
       type: 'expense',
       category: expense.category,
@@ -107,7 +120,7 @@ exports.budgetStatus = async (req, res, next) => {
     const caps = await ExpenseBudget.findAll({ where: { hostel_id: hostelId, month_year: month } });
     const start = `${month}-01`;
     const end = require('dayjs')(`${month}-01`).endOf('month').format('YYYY-MM-DD');
-    const spentRows = await Expense.findAll({
+    const spentRows = await (await require('../helpers/deskDb').modelsForHostel(hostelId)).models.Expense.findAll({
       where: {
         hostel_id: hostelId,
         expense_date: { [Op.between]: [start, end] },

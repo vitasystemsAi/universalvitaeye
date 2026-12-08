@@ -149,7 +149,6 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   const open = new Set();
   const acked = new Set();
   const readerPin = new Map();
-  const MAIN_GATE_SERIAL = 'QJT3244100595';
   let hasFace = null;
   const notePass = (key, pass) => {
     if (pass.pin) readerPin.set(key, String(pass.pin));
@@ -175,17 +174,14 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     });
     hasFace = new Set();
     for (const [hid, hIds] of byHostel.entries()) {
-      const ctx = await getModelsForHostel(hid);
-      if (!ctx.models?.GatePass) continue;
-      const devices = ctx.models.GateDevice
-        ? await ctx.models.GateDevice.findAll({
-          where: { serial: MAIN_GATE_SERIAL },
-          attributes: ['id'],
-        })
-        : [];
+      const master = require('../models');
+      const devices = await master.GateDevice.findAll({
+        where: { hostel_id: hid },
+        attributes: ['id'],
+      });
       const deviceIds = devices.map((device) => device.id);
       const passes = deviceIds.length
-        ? await ctx.models.GatePass.findAll({
+        ? await master.GatePass.findAll({
           where: {
             person_type: 'resident',
             person_id: { [Op.in]: hIds },
@@ -197,6 +193,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       passes.forEach((pass) => {
         notePass(`${hid}:${pass.person_id}`, pass);
       });
+      const ctx = await getModelsForHostel(hid);
       if (ctx.models?.FaceEnrollment) {
         const faces = await ctx.models.FaceEnrollment.findAll({
           where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
@@ -234,8 +231,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     const pin = readerPin.get(key);
     const onReader = row.bio_id != null && pin != null && String(pin) === String(row.bio_id) && acked.has(key);
     row.reader_face = onReader;
-    const faceAllow = acked.has(key) && !dayjs().startOf('day').isAfter(dayjs('2026-12-31'));
-    if (open.has(key) || faceAllow) {
+    if (open.has(key)) {
       row.gate_access = 'active';
     } else if (held.has(key) || balanceDue.has(key)) {
       row.gate_access = 'restricted';

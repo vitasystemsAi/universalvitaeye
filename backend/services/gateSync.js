@@ -121,7 +121,39 @@ const syncPerson = async (hostelId, personType, personId) => {
 };
 
 const syncHostel = async (hostelId) => {
-  const { GatePass } = master();
+  const { GateDevice, GatePass, Hostel } = master();
+  const hostel = await Hostel.findByPk(hostelId);
+  if (hostel) {
+    const ops = await opsFor(hostel);
+    const devices = await GateDevice.findAll({ where: { hostel_id: hostelId } });
+    const tenantWhere = { status: 'active', bio_id: { [Op.ne]: null } };
+    const tenants = await ops.Tenant.findAll({ where: tenantWhere, attributes: ['id'] });
+    const staff = ops.Staff
+      ? await ops.Staff.findAll({ where: { status: 'active', bio_id: { [Op.ne]: null } }, attributes: ['id'] })
+      : [];
+    for (const device of devices) {
+      for (const tenant of tenants) {
+        const existing = await GatePass.findOne({
+          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
+        });
+        if (!existing) {
+          await issuePass({ hostelId, deviceId: device.id, personType: 'resident', personId: tenant.id }).catch((err) => {
+            logger.warn(`Gate pass for tenant ${tenant.id} on ${device.serial} skipped: ${err.message}`);
+          });
+        }
+      }
+      for (const member of staff) {
+        const existing = await GatePass.findOne({
+          where: { device_id: device.id, person_type: 'staff', person_id: member.id },
+        });
+        if (!existing) {
+          await issuePass({ hostelId, deviceId: device.id, personType: 'staff', personId: member.id }).catch((err) => {
+            logger.warn(`Gate pass for staff ${member.id} on ${device.serial} skipped: ${err.message}`);
+          });
+        }
+      }
+    }
+  }
   const passes = await GatePass.findAll({ where: { hostel_id: hostelId } });
   const seen = new Set();
   for (const pass of passes) {
@@ -175,6 +207,9 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
     if (personType === 'resident') {
       const tenantRow = await ops.Tenant.findByPk(personId, { attributes: ['bio_id'] });
       if (tenantRow?.bio_id) pinValue = String(tenantRow.bio_id);
+    } else if (personType === 'staff' && ops.Staff) {
+      const staffRow = await ops.Staff.findByPk(personId, { attributes: ['bio_id'] });
+      if (staffRow?.bio_id) pinValue = String(staffRow.bio_id);
     }
     if (!pinValue) {
       const pins = await GatePass.findAll({ where: { device_id: device.id }, attributes: ['pin'] });

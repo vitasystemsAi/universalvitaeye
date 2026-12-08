@@ -37,6 +37,29 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
+    const { listAcross, pageRows } = require('../helpers/deskDb');
+    const listed = await listAcross(req, 'Visitor', async (ctx) => {
+      const where = {};
+      if (req.query.status) where.status = req.query.status;
+      if (req.query.tenantId) where.tenant_id = req.query.tenantId;
+      if (req.user.role === 'tenant') {
+        const profile = await getTenantProfile(req.user.id);
+        where.tenant_id = profile?.id || 0;
+      }
+      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'phone', 'purpose']));
+      return {
+        where,
+        include: [
+          { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+          { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
+        ],
+        order: getSort(req.query, ['created_at']),
+      };
+    });
+    const page = pageRows(listed, req.query);
+    return paginated(res, page.rows, page);
+
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -130,7 +153,9 @@ exports.create = async (req, res, next) => {
     delete body.otp_hash;
     delete body.gate_entry;
     delete body.debug_otp;
-    const record = await Visitor.create({
+    const desk = await require('../helpers/deskDb').modelsForHostel(hostelId);
+    const VisitorModel = desk.models.Visitor || Visitor;
+    const record = await VisitorModel.create({
       ...body,
       hostel_id: hostelId,
       room_id: roomId,

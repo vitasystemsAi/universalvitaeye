@@ -26,6 +26,8 @@ const OPERATIONAL_MODELS = [
   'ComplaintTimeline',
   'Maintenance',
   'Notice',
+  'LeaveRequest',
+  'DepositLedger',
   'InventoryItem',
   'InventoryTransaction',
   'Document',

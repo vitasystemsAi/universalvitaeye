@@ -361,3 +361,61 @@ exports.setAccess = async (req, res, next) => {
     return next(err);
   }
 };
+
+exports.readerActivity = async (req, res, next) => {
+  try {
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { hostelIdsFor } = require('../helpers/hostelAccess');
+    const owned = await hostelIdsFor(req);
+    const hostelIds = owned || [];
+    const logs = [];
+    for (const hostelId of hostelIds) {
+      const ctx = await getModelsForHostel(hostelId);
+      if (!ctx.models?.GateScan) continue;
+      const scans = await ctx.models.GateScan.findAll({
+        order: [['id', 'DESC']],
+        limit: 30,
+      });
+      const pins = [...new Set(scans.map((scan) => String(scan.pin)))];
+      const tenants = pins.length && ctx.models.Tenant
+        ? await ctx.models.Tenant.findAll({
+          where: { bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
+          include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
+        })
+        : [];
+      const byBio = new Map(tenants.map((tenant) => [String(tenant.bio_id), tenant]));
+      const staff = pins.length && ctx.models.Staff
+        ? await ctx.models.Staff.findAll({
+          where: {
+            [Op.or]: [
+              { bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
+              { extra_bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
+            ],
+          },
+        })
+        : [];
+      staff.forEach((member) => {
+        const label = { full_name: [member.first_name, member.last_name].filter(Boolean).join(' '), room: { room_number: member.designation || 'Staff' } };
+        if (member.bio_id) byBio.set(String(member.bio_id), label);
+        if (member.extra_bio_id) byBio.set(String(member.extra_bio_id), label);
+      });
+      scans.forEach((scan) => {
+        const tenant = byBio.get(String(scan.pin));
+        const restricted = scan.result === 'held' || scan.result === 'blocked' || scan.result === 'unknown';
+        logs.push({
+          id: scan.id,
+          name: tenant?.full_name || `Face ${scan.pin}`,
+          room_or_designation: tenant?.room?.room_number ? `Room ${tenant.room.room_number}` : '—',
+          restricted,
+          allowed: scan.result === 'opened',
+          label: scan.result,
+          created_at: scan.scanned_at,
+        });
+      });
+    }
+    logs.sort((a, b) => b.id - a.id);
+    return success(res, { logs: logs.slice(0, 30) });
+  } catch (err) {
+    return next(err);
+  }
+};

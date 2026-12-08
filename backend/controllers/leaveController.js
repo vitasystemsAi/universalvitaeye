@@ -17,52 +17,35 @@ const base = createCrudController(LeaveRequest, {
 
 exports.getAll = async (req, res, next) => {
   try {
-    const { page, limit, offset } = getPagination(req.query);
-    const where = {};
-    if (req.query.status) where.status = req.query.status;
-    const tenantInclude = {
-      model: Tenant,
-      as: 'tenant',
-      required: true,
-      include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
-    };
-    if (req.user.role === 'tenant') {
-      const scoped = await applyTenantScope(req, res, where);
-      if (scoped.forbidden) return scoped.response;
-      Object.assign(where, scoped.where);
-    } else {
-      const scoped = await enforceHostel(req, res);
-      if (!scoped) return undefined;
-      tenantInclude.where = { hostel_id: scoped.where.hostel_id };
-    }
-    const { count, rows } = await LeaveRequest.findAndCountAll({
-      where,
-      include: [tenantInclude],
-      order: getSort(req.query, ['created_at']),
-      limit,
-      offset,
+    const { listAcross, pageRows } = require('../helpers/deskDb');
+    const listed = await listAcross(req, 'LeaveRequest', (ctx) => {
+      const where = {};
+      if (req.query.status) where.status = req.query.status;
+      if (req.query.tenantId) where.tenant_id = req.query.tenantId;
+      return {
+        where,
+        include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone', 'hostel_id'], required: false }],
+        order: getSort(req.query, ['created_at']),
+      };
     });
-    return paginated(res, rows, { page, limit, total: count });
+    const page = pageRows(listed, req.query);
+    return paginated(res, page.rows, page);
   } catch (err) {
     next(err);
   }
 };
 const ownedLeave = async (req, res) => {
-  const leave = await LeaveRequest.findByPk(req.params.id, { include: ['tenant'] });
+  const { findOne } = require('../helpers/deskDb');
+  const found = await findOne(req, 'LeaveRequest', req.params.id, req.query.hostelId);
+  const leave = found?.row;
+  if (!leave) {
+    error(res, 'Leave request not found', 404);
+    return null;
+  }
   if (req.user.role === 'tenant') {
-    if (!leave) {
-      error(res, 'Leave request not found', 404);
-      return null;
-    }
     const { assertTenantOwnsRecord } = require('../helpers/tenantScope');
     const ownership = await assertTenantOwnsRecord(req, res, leave.tenant_id);
     if (ownership.forbidden) return null;
-    return leave;
-  }
-  const guard = await guardHostelRecord(req, leave?.tenant, 'Leave request');
-  if (!guard.ok) {
-    error(res, guard.message, guard.status);
-    return null;
   }
   return leave;
 };
@@ -77,12 +60,30 @@ exports.getById = async (req, res, next) => {
   }
 };
 exports.create = async (req, res, next) => {
-  if (req.user.role !== 'tenant') {
-    const tenant = await Tenant.findByPk(req.body.tenant_id);
-    const guard = await guardHostelRecord(req, tenant, 'Tenant');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+  try {
+    const { created } = require('../utils/response');
+    let tenant = await Tenant.findByPk(req.body.tenant_id);
+    if (req.user.role === 'tenant') {
+      const { getTenantProfile } = require('../helpers/tenantScope');
+      tenant = await getTenantProfile(req.user.id);
+    }
+    const hostelId = tenant?.hostel_id || req.body.hostel_id;
+    if (!hostelId) return error(res, 'Tenant not found', 404);
+    const ctx = await require('../helpers/deskDb').modelsForHostel(hostelId);
+    const branchTenant = await ctx.models.Tenant.findByPk(req.body.tenant_id || tenant?.id);
+    if (!branchTenant && !tenant) return error(res, 'Tenant not found', 404);
+    const personId = branchTenant?.id || tenant?.id;
+    const row = await ctx.models.LeaveRequest.create({
+      tenant_id: personId,
+      start_date: req.body.start_date,
+      end_date: req.body.end_date,
+      reason: req.body.reason,
+      status: 'pending',
+    });
+    return created(res, row);
+  } catch (err) {
+    next(err);
   }
-  return base.create(req, res, next);
 };
 exports.remove = async (req, res, next) => {
   try {
@@ -97,7 +98,9 @@ exports.remove = async (req, res, next) => {
 
 exports.approve = async (req, res, next) => {
   try {
-    const leave = await LeaveRequest.findByPk(req.params.id, { include: ['tenant'] });
+    const { findOne } = require('../helpers/deskDb');
+    const found = await findOne(req, 'LeaveRequest', req.params.id, req.query.hostelId);
+    const leave = found?.row;
     const guard = await guardHostelRecord(req, leave?.tenant, 'Leave request');
     if (!guard.ok) return error(res, guard.message, guard.status);
     await leave.update({

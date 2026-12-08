@@ -35,6 +35,25 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
+    const { listAcross, pageRows } = require('../helpers/deskDb');
+    const listed = await listAcross(req, 'Maintenance', (ctx) => {
+      const where = {};
+      if (req.query.status) where.status = req.query.status;
+      if (req.query.type) where.type = req.query.type;
+      if (req.query.scheduledDate) where.scheduled_date = req.query.scheduledDate;
+      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description', 'vendor']));
+      return {
+        where,
+        include: [
+          { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
+          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
+        ],
+        order: getSort(req.query, ['scheduled_date', 'created_at']),
+      };
+    });
+    const page = pageRows(listed, req.query);
+    return paginated(res, page.rows, page);
+
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -76,7 +95,22 @@ exports.getById = async (req, res, next) => {
   }
 };
 
-exports.create = base.create;
+exports.create = async (req, res, next) => {
+  try {
+    const { created } = require('../utils/response');
+    const hostelId = req.body.hostel_id;
+    const ctx = hostelId ? await require('../helpers/deskDb').modelsForHostel(hostelId) : null;
+    const Model = ctx?.models?.Maintenance || Maintenance;
+    const record = await Model.create({
+      ...req.body,
+      created_by: req.user.id,
+      images: req.files?.map((f) => `/uploads/maintenance/${f.filename}`) || [],
+    });
+    return created(res, record);
+  } catch (err) {
+    next(err);
+  }
+};
 exports.update = base.update;
 exports.remove = base.remove;
 

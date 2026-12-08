@@ -18,7 +18,7 @@ const ReaderActivityBanner = () => {
     let cancelled = false;
     const tick = async () => {
       try {
-        const { data } = await api.get('/gate/face-logs');
+        const { data } = await api.get('/gate/reader-activity');
         const logs = extractData(data)?.logs || [];
         if (cancelled || !logs.length) return;
         const source = logs.filter((log) => log.allowed || log.label === 'opened' || log.restricted);
