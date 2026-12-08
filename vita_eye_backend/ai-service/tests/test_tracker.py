@@ -79,18 +79,14 @@ def test_known_leaving_before_quota_is_still_reported():
     assert tr.finalize(gone[0], P) is None
 
 
-def test_unknown_requires_two_nonoverlapping_quotas():
+def test_unknown_confirmed_in_frame_after_one_quota():
     tr = CameraTracker()
     e = unit(1)
     _, d1 = feed(tr, "UNKNOWN", 0.0, sim=0.05, emb=e)
     _, d2 = feed(tr, "UNKNOWN", 1.0, sim=0.05, emb=e)
     assert d1 is None and d2 is None
-    for t in (2, 3, 4):
-        track, pending = feed(tr, "UNKNOWN", t, sim=0.05, emb=e)
-        assert pending is None
-        assert tr.evaluate(track, P, t) is None
-    _, decision = feed(tr, "UNKNOWN", 5, sim=0.05, emb=e)
-    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 6
+    _, decision = feed(tr, "UNKNOWN", 2.0, sim=0.05, emb=e)
+    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
 
 
 def test_unknown_leaving_after_one_look_is_not_recorded():
@@ -104,16 +100,17 @@ def test_unknown_leaving_after_one_look_is_not_recorded():
     assert decision is None and not tr.unknown_memory
 
 
-def test_second_pass_can_identify_a_registered_face():
+def test_unknown_finalize_records_when_quota_already_met():
     tr = CameraTracker()
+    e = unit(8)
+    (track,) = tr.assign([BOX], 0.0, P)
     for i in range(3):
-        _, d = feed(tr, "UNKNOWN", i, sim=0.05)
-        assert d is None
-    for i in (3, 4, 5):
-        _, d = feed(tr, "KNOWN", i, person="p1", sim=MULTI)
-        if i < 5:
-            assert d is None
-    assert d is not None and d.event_type == "KNOWN" and d.person_id == "p1"
+        track.observations.append(Observation(float(i), "UNKNOWN", None, 0.05, 0.8, e))
+        track.last_seen = float(i)
+    gone = tr.expire(20.0, P)
+    assert [t.id for t in gone] == [track.id]
+    decision = tr.finalize(gone[0], P)
+    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
 
 
 def test_registered_match_wins_before_the_unknown_quota():
@@ -188,7 +185,7 @@ def test_disagreement_becomes_uncertain():
 
 def _confirm_unknown(tr, t0, emb, box=BOX):
     decision = None
-    for i in range(6):
+    for i in range(3):
         _, d = feed(tr, "UNKNOWN", t0 + i, sim=0.05, emb=emb, box=box)
         decision = decision or d
     return decision

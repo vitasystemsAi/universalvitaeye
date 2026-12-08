@@ -19,7 +19,8 @@ export function RecordingResumeBanner() {
         <div className="min-w-0">
           <p className="font-medium text-amber-50">Local recording will resume</p>
           <p className="mt-0.5 text-xs text-amber-100/85">
-            {pending.cameraName} was recording before the last shutdown
+            {pending.cameraName}
+            {pending.recordingMode === 'motion' ? ' (motion)' : ' (24/7)'} was recording before the last shutdown
             {pending.startedAt ? ` · since ${new Date(pending.startedAt).toLocaleString()}` : ''}. Allow folder access if the browser asks.
           </p>
         </div>

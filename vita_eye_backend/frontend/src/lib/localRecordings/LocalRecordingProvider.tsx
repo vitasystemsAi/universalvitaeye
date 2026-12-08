@@ -28,12 +28,14 @@ import {
 import {
   clampRetention,
   LOCAL_RETENTION_DEFAULT,
+  normalizeRecordingMode,
   supportsLocalFolderRecording,
   type DesiredRecording,
   type LocalClip,
   type LocalRecordingSettings,
   type PaintSource,
   type RecorderPhase,
+  type RecordingMode,
   type RecordingTarget,
 } from './types';
 
@@ -43,6 +45,8 @@ interface LocalRecordingState {
   settings: LocalRecordingSettings;
   folderReady: boolean;
   phase: RecorderPhase;
+  /** True while motion mode is actively writing a clip (false while armed and waiting). */
+  capturing: boolean;
   target: RecordingTarget | null;
   startedAt: string | null;
   lastSegmentAt: string | null;
@@ -50,6 +54,7 @@ interface LocalRecordingState {
   resumePending: DesiredRecording | null;
   chooseFolder: () => Promise<boolean>;
   setRetentionDays: (days: number) => Promise<void>;
+  setRecordingMode: (mode: RecordingMode) => Promise<void>;
   reconnectFolder: () => Promise<boolean>;
   forgetFolder: () => Promise<void>;
   startRecording: (target: RecordingTarget) => Promise<void>;
@@ -71,11 +76,13 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<LocalRecordingSettings>({
     retentionDays: LOCAL_RETENTION_DEFAULT,
+    recordingMode: 'continuous',
     folderName: '',
     updatedAt: new Date().toISOString(),
   });
   const [root, setRoot] = useState<FileSystemDirectoryHandle | null>(null);
   const [phase, setPhase] = useState<RecorderPhase>('idle');
+  const [capturing, setCapturing] = useState(false);
   const [target, setTarget] = useState<RecordingTarget | null>(null);
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [lastSegmentAt, setLastSegmentAt] = useState<string | null>(null);
@@ -95,10 +102,12 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       onError: (message) => notify('error', 'Local recording', message),
       onSegment: ({ pruned }) => {
         setLastSegmentAt(new Date().toISOString());
+        setCapturing(engine.isCapturing());
         if (pruned > 0) {
           notify('info', 'Retention applied', `Removed ${pruned} day folder(s) older than ${settings.retentionDays} days.`);
         }
       },
+      onMotionState: (active) => setCapturing(active),
     });
   }, [notify, settings.retentionDays]);
 
@@ -141,24 +150,28 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     }
     rootRef.current = handle;
     setRoot(handle);
-    engineRef.current.configure(handle, settingsRef.current.retentionDays);
+    const mode = normalizeRecordingMode(settingsRef.current.recordingMode);
+    engineRef.current.configure(handle, settingsRef.current.retentionDays, mode);
     setPhase('arming');
     try {
-      await engineRef.current.start(nextTarget);
+      await engineRef.current.start(nextTarget, mode);
       const now = new Date().toISOString();
       const desired: DesiredRecording = {
         cameraId: nextTarget.cameraId,
         cameraName: nextTarget.cameraName,
         startedAt: opts?.restoreStartedAt ?? now,
         updatedAt: now,
+        recordingMode: mode,
       };
       await saveDesiredRecording(desired);
       setTarget(nextTarget);
       setStartedAt(desired.startedAt);
       setResumePending(null);
+      setCapturing(mode === 'continuous' || engineRef.current.isCapturing());
       setPhase('recording');
       if (!opts?.silent) {
-        notify('success', 'Recording to this PC', `${nextTarget.cameraName} · kept for ${settingsRef.current.retentionDays} days`);
+        const modeLabel = mode === 'motion' ? 'motion clips' : '24/7';
+        notify('success', 'Recording to this PC', `${nextTarget.cameraName} · ${modeLabel} · kept for ${settingsRef.current.retentionDays} days`);
       } else {
         notify('success', 'Recording resumed', `${nextTarget.cameraName} · continued after power restoration`);
       }
@@ -204,7 +217,14 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
 
     rootRef.current = handle;
     setRoot(handle);
-    engineRef.current.configure(handle, settingsRef.current.retentionDays);
+    const mode = normalizeRecordingMode(desired.recordingMode ?? settingsRef.current.recordingMode);
+    if (settingsRef.current.recordingMode !== mode) {
+      const next = { ...settingsRef.current, recordingMode: mode, updatedAt: new Date().toISOString() };
+      settingsRef.current = next;
+      setSettings(next);
+      void saveSettings(next);
+    }
+    engineRef.current.configure(handle, settingsRef.current.retentionDays, mode);
     resumingRef.current = true;
     try {
       return await beginRecording(
@@ -232,14 +252,16 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       if (handle && (await hasPermission(handle, 'readwrite'))) {
         const folderSettings = await readFolderSettings(handle);
         const retentionDays = clampRetention(folderSettings?.retentionDays ?? savedSettings.retentionDays);
+        const recordingMode = normalizeRecordingMode(folderSettings?.recordingMode ?? savedSettings.recordingMode);
         const next = {
           retentionDays,
+          recordingMode,
           folderName: handle.name,
           updatedAt: new Date().toISOString(),
         };
         setRoot(handle);
         setSettings(next);
-        engineRef.current.configure(handle, retentionDays);
+        engineRef.current.configure(handle, retentionDays, recordingMode);
         await saveSettings(next);
       } else if (handle) {
         setRoot(handle);
@@ -301,7 +323,8 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
         return false;
       }
       const retentionDays = clampRetention(settings.retentionDays || LOCAL_RETENTION_DEFAULT);
-      const next = { retentionDays, folderName: handle.name, updatedAt: new Date().toISOString() };
+      const recordingMode = normalizeRecordingMode(settings.recordingMode);
+      const next = { retentionDays, recordingMode, folderName: handle.name, updatedAt: new Date().toISOString() };
       await writeFolderSettings(handle, next);
       await saveDirectory(handle);
       await saveSettings(next);
@@ -309,7 +332,7 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       rootRef.current = handle;
       setRoot(handle);
       setSettings(next);
-      engineRef.current.configure(handle, retentionDays);
+      engineRef.current.configure(handle, retentionDays, recordingMode);
       notify('success', 'Folder ready', `Recordings will be saved in “${handle.name}” and kept for ${retentionDays} days.`);
       if (resumePending) void tryResume('manual');
       return true;
@@ -318,7 +341,7 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       notify('error', 'Could not open folder', (err as Error).message);
       return false;
     }
-  }, [notify, resumePending, settings.retentionDays, tryResume]);
+  }, [notify, resumePending, settings.recordingMode, settings.retentionDays, tryResume]);
 
   const reconnectFolder = useCallback(async () => {
     const handle = root ?? (await loadDirectory());
@@ -328,10 +351,10 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       return false;
     }
     setRoot(handle);
-    engineRef.current.configure(handle, settings.retentionDays);
+    engineRef.current.configure(handle, settings.retentionDays, settings.recordingMode);
     if (resumePending) void tryResume('manual');
     return true;
-  }, [chooseFolder, notify, resumePending, root, settings.retentionDays, tryResume]);
+  }, [chooseFolder, notify, resumePending, root, settings.recordingMode, settings.retentionDays, tryResume]);
 
   const setRetentionDays = useCallback(async (days: number) => {
     const retentionDays = clampRetention(days);
@@ -341,12 +364,31 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     if (root && (await ensurePermission(root, 'readwrite'))) {
       await writeFolderSettings(root, next);
       const pruned = await pruneOlderThan(root, retentionDays);
-      engineRef.current.configure(root, retentionDays);
+      engineRef.current.configure(root, retentionDays, next.recordingMode);
       if (pruned > 0) notify('info', 'Retention updated', `Removed ${pruned} older day folder(s).`);
       else notify('success', 'Retention updated', `Offline recordings will be kept for ${retentionDays} days.`);
     } else {
       notify('success', 'Retention saved', `Will keep ${retentionDays} days once a folder is chosen.`);
     }
+  }, [notify, root, settings]);
+
+  const setRecordingMode = useCallback(async (mode: RecordingMode) => {
+    const recordingMode = normalizeRecordingMode(mode);
+    const next = { ...settings, recordingMode, updatedAt: new Date().toISOString() };
+    setSettings(next);
+    settingsRef.current = next;
+    engineRef.current.setMode(recordingMode);
+    await saveSettings(next);
+    if (root && (await ensurePermission(root, 'readwrite'))) {
+      await writeFolderSettings(root, next);
+    }
+    notify(
+      'success',
+      'Recording mode updated',
+      recordingMode === 'motion'
+        ? 'Only motion / person activity will be saved as clips on this PC.'
+        : 'Continuous 24/7 recording will save everything to this PC.',
+    );
   }, [notify, root, settings]);
 
   const forgetFolder = useCallback(async () => {
@@ -356,6 +398,7 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     setRoot(null);
     setTarget(null);
     setPhase('idle');
+    setCapturing(false);
     setStartedAt(null);
     setResumePending(null);
     setSettings((prev) => ({ ...prev, folderName: '', updatedAt: new Date().toISOString() }));
@@ -392,6 +435,7 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
       notify('error', 'Stop failed', (err as Error).message);
     } finally {
       setPhase('idle');
+      setCapturing(false);
       setTarget(null);
       setStartedAt(null);
     }
@@ -436,12 +480,14 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     settings,
     folderReady: Boolean(root),
     phase,
+    capturing,
     target,
     startedAt,
     lastSegmentAt,
     resumePending,
     chooseFolder,
     setRetentionDays,
+    setRecordingMode,
     reconnectFolder,
     forgetFolder,
     startRecording,
@@ -452,8 +498,8 @@ export function LocalRecordingProvider({ children }: { children: ReactNode }) {
     playClip,
     saveClip,
   }), [
-    supported, ready, settings, root, phase, target, startedAt, lastSegmentAt, resumePending,
-    chooseFolder, setRetentionDays, reconnectFolder, forgetFolder, startRecording, stopRecording,
+    supported, ready, settings, root, phase, capturing, target, startedAt, lastSegmentAt, resumePending,
+    chooseFolder, setRetentionDays, setRecordingMode, reconnectFolder, forgetFolder, startRecording, stopRecording,
     resumeRecording, setPaintSource, refreshClips, playClip, saveClip,
   ]);
 

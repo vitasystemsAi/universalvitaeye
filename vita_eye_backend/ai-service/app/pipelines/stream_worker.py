@@ -34,6 +34,8 @@ GALLERY_POLL_SEC = 60
 PREVIEW_MAX_EDGE = 720
 PREVIEW_INTERVAL_SEC = 0.08
 PREVIEW_PROBE_SEC = 1.0
+# Drop stale face overlays so a finished recognition does not label empty later video.
+MARKS_STALE_SEC = 0.75
 
 
 def redact(url: str) -> str:
@@ -139,6 +141,7 @@ class StreamWorker(threading.Thread):
         self._last_preview = 0.0
         self._preview_busy = threading.Lock()
         self._marks: list[dict] = []
+        self._marks_at = 0.0
         self._marks_lock = threading.Lock()
 
     def stop(self) -> None:
@@ -281,6 +284,7 @@ class StreamWorker(threading.Thread):
         self.last_frame_at = now
         with self._marks_lock:
             self._marks = list(result.get("faces") or [])
+            self._marks_at = now
         if result["events"]:
             try:
                 self.backend.post_detections(
@@ -308,7 +312,8 @@ class StreamWorker(threading.Thread):
             return
         self._last_preview = now
         with self._marks_lock:
-            marks = [dict(face) for face in self._marks]
+            fresh = (now - self._marks_at) <= MARKS_STALE_SEC
+            marks = [dict(face) for face in self._marks] if fresh else []
 
         def send(img=frame, overlay=marks) -> None:
             try:

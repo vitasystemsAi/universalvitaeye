@@ -1,5 +1,5 @@
 import type { DesiredRecording, LocalRecordingSettings } from './types';
-import { LOCAL_RETENTION_DEFAULT } from './types';
+import { LOCAL_RETENTION_DEFAULT, normalizeRecordingMode } from './types';
 
 const DB_NAME = 'vita-eye-local-recordings';
 const DB_VERSION = 1;
@@ -41,8 +41,20 @@ async function setMeta(key: MetaKey, value: unknown): Promise<void> {
 
 export async function loadSettings(): Promise<LocalRecordingSettings> {
   const saved = await getMeta<LocalRecordingSettings>('settings');
-  if (saved?.retentionDays && saved.folderName) return saved;
-  return { retentionDays: LOCAL_RETENTION_DEFAULT, folderName: '', updatedAt: new Date().toISOString() };
+  if (saved?.retentionDays != null) {
+    return {
+      retentionDays: saved.retentionDays,
+      recordingMode: normalizeRecordingMode(saved.recordingMode),
+      folderName: saved.folderName ?? '',
+      updatedAt: saved.updatedAt ?? new Date().toISOString(),
+    };
+  }
+  return {
+    retentionDays: LOCAL_RETENTION_DEFAULT,
+    recordingMode: 'continuous',
+    folderName: '',
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function saveSettings(settings: LocalRecordingSettings): Promise<void> {
@@ -70,7 +82,10 @@ export async function clearDirectory(): Promise<void> {
 export async function loadDesiredRecording(): Promise<DesiredRecording | null> {
   const saved = await getMeta<DesiredRecording>('desiredRecording');
   if (!saved?.cameraId || !saved.cameraName) return null;
-  return saved;
+  return {
+    ...saved,
+    recordingMode: normalizeRecordingMode(saved.recordingMode),
+  };
 }
 
 export async function saveDesiredRecording(desired: DesiredRecording): Promise<void> {

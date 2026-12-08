@@ -107,6 +107,29 @@ def test_rejected_candidates_do_not_hide_distant_face(monkeypatch):
     assert len(found) == 1 and found[0].row is row
 
 
+def test_distance_pass_still_runs_when_a_close_face_is_present(monkeypatch):
+    """A near face must not suppress far companions in the same frame."""
+    engine = object.__new__(FaceEngine)
+    close = np.array([20, 40, 140, 160, 55, 85, 125, 85, 90, 120, 70, 160, 115, 162, 0.96], np.float32)
+    far = np.array([420, 80, 48, 56, 432, 96, 452, 96, 442, 110, 434, 124, 450, 125, 0.91], np.float32)
+    monkeypatch.setattr(engine, "_detect_scaled", lambda _, scale, side: (
+        [DetectedFace(close)] if scale == 1 else [DetectedFace(close), DetectedFace(far)]
+    ))
+    monkeypatch.setattr(engine, "_verify", lambda *_: True)
+    found = engine.detect(np.full((720, 1280, 3), 128, np.uint8), 0.80)
+    assert len(found) == 2
+    widths = sorted(face.bbox[2] for face in found)
+    assert widths == [48, 140]
+
+
+def test_similar_sized_neighbours_are_not_pruned():
+    left = np.array([40, 80, 90, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.93], np.float32)
+    right = left.copy()
+    right[0] = 79  # ~0.40 IoU — old 0.35 prune would drop one; similar-size bar keeps both
+    pruned = _prune_faces([DetectedFace(left), DetectedFace(right)])
+    assert len(pruned) == 2
+
+
 def test_weak_face_shaped_candidates_never_get_a_box(monkeypatch):
     engine = object.__new__(FaceEngine)
     row = np.array([0, 0, 120, 130, 35, 40, 85, 40, 60, 65, 40, 93, 80, 93, 0.68], np.float32)

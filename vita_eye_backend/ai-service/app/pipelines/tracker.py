@@ -9,10 +9,11 @@ escaping unrecorded:
 * a registered match that leaves the frame before reaching the frame quota is finalised from
   whatever usable observations it collected (the event carries ``frames_observed``).
 
-Each track emits at most one event. An unknown alert needs two independent agreeing
-passes so a brief false detection cannot create an alert on departure.
-Unknown faces are de-duplicated against a short-term memory of recently
-reported unknown embeddings on the same camera.
+Each track emits at most one event. Unrecognized faces confirm in-frame after one agreeing
+quota (at least two usable frames) so identity is reported while the person is still visible,
+not only after they leave. A single-frame flash still cannot alert. Unknown faces are
+de-duplicated against a short-term memory of recently reported unknown embeddings on the
+same camera.
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ IOU_MATCH = 0.25
 # A person walking through a doorway can shift by nearly two face-widths between samples.
 CENTRE_MATCH_FACTOR = 1.8
 INSTANT_KNOWN_BOOST = 0.08  # similarity above known_threshold that confirms a match from one frame
+# Floor for unrecognized confirmation: blocks one-frame ghosts even when temporal_min_frames is 1.
+UNKNOWN_MIN_FRAMES = 2
 # A name already on a track is not replaced until the new person wins this many frames in a row.
 NAME_SWITCH_FRAMES = 3
 # Appearance repair: only move a box off its track when the faces clearly crossed.
@@ -73,8 +76,6 @@ class Track:
     evidence_frame: Optional[np.ndarray] = None
     evidence_bbox: Optional[tuple[int, int, int, int]] = None
     shown_person_id: Optional[str] = None
-    unknown_first_pass_end: Optional[float] = None
-    unknown_first_pass_count: int = 0
 
     def appearance(self) -> Optional[np.ndarray]:
         """Unit mean of the recent embeddings on this track, used to keep a name on the right face."""
@@ -203,6 +204,11 @@ def _strong_known(usable: list[Observation], policy: Policy) -> bool:
     )
 
 
+def _unknown_frame_quota(policy: Policy) -> int:
+    """Unrecognized needs a slightly firmer floor than a registered instant match."""
+    return max(policy.temporal_min_frames, UNKNOWN_MIN_FRAMES)
+
+
 def centre_close(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
     acx, acy = a[0] + a[2] / 2, a[1] + a[3] / 2
     bcx, bcy = b[0] + b[2] / 2, b[1] + b[3] / 2
@@ -296,33 +302,34 @@ class CameraTracker:
             known = [o for o in usable if o.label == "KNOWN" and o.person_id == last.person_id]
             return self._decide(track, known, policy, now, final=True, observed=len(usable))
 
-        if track.unknown_first_pass_end is not None:
-            usable = [o for o in usable if o.t > track.unknown_first_pass_end]
-        if len(usable) < policy.temporal_min_frames:
-            return None
         label, _, agreement = _majority(usable)
+        need = _unknown_frame_quota(policy) if label == "UNKNOWN" else policy.temporal_min_frames
+        if len(usable) < need:
+            return None
+        # Unrecognized confirms in-frame on the first agreeing quota so Live detections and the
+        # overlay update while the person is still under the camera.
         if label == "UNKNOWN" and agreement >= policy.temporal_agreement:
-            if track.unknown_first_pass_end is None:
-                track.unknown_first_pass_end = usable[-1].t
-                track.unknown_first_pass_count = len(usable)
-                return None
-            return self._decide(track, usable, policy, now, final=True,
-                                observed=track.unknown_first_pass_count + len(usable))
+            return self._decide(track, usable, policy, now, final=True)
         return self._decide(track, usable, policy, now, final=True)
 
     def finalize(self, track: Track, policy: Policy) -> Optional[Decision]:
-        """Record a face that left the frame before the frame quota was filled.
+        """Record a face that left the frame before the live quota finished evaluating.
 
-        Someone walking through an entry is often visible for a single sample. That sample
-        may still confirm a registered person, but cannot bypass unknown verification.
+        Someone walking through an entry is often visible for only a couple of samples. A
+        registered match is finalised from whatever usable observations it collected. An
+        unrecognized face is finalised only when it already met the unknown frame floor, so a
+        one-frame flash still cannot create an alert on departure.
         """
         if track.emitted:
             return None
         usable = _usable(track, track.last_seen, policy)
-        if track.unknown_first_pass_end is not None:
-            usable = [o for o in usable if o.t > track.unknown_first_pass_end]
-        if not usable or _majority(usable)[0] == "UNKNOWN":
+        if not usable:
             return None
+        label, _, agreement = _majority(usable)
+        if label == "UNKNOWN":
+            if len(usable) < _unknown_frame_quota(policy) or agreement < policy.temporal_agreement:
+                return None
+            return self._decide(track, usable, policy, track.last_seen, final=True)
         return self._decide(track, usable, policy, track.last_seen, final=True)
 
     def _decide(

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Field, Select } from '@/components/ui/primitives';
 import { useAuth } from '@/lib/auth';
 import { useLocalRecording } from '@/lib/localRecordings/LocalRecordingProvider';
-import { LOCAL_RETENTION_MAX, LOCAL_RETENTION_MIN } from '@/lib/localRecordings/types';
+import { LOCAL_RETENTION_MAX, LOCAL_RETENTION_MIN, type RecordingMode } from '@/lib/localRecordings/types';
 import { useMonitor } from '@/lib/monitor';
 import type { Camera } from '@/lib/types';
 
@@ -15,12 +15,17 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
   const monitor = useMonitor();
   const rec = useLocalRecording();
   const [days, setDays] = useState(String(rec.settings.retentionDays));
+  const [mode, setMode] = useState<RecordingMode>(rec.settings.recordingMode ?? 'continuous');
   const [resuming, setResuming] = useState(false);
   const admin = can('cameras:monitor');
 
   useEffect(() => {
     setDays(String(rec.settings.retentionDays));
   }, [rec.settings.retentionDays]);
+
+  useEffect(() => {
+    setMode(rec.settings.recordingMode ?? 'continuous');
+  }, [rec.settings.recordingMode]);
 
   const candidates = useMemo(
     () => cameras.filter((c) => c.isActive && c.monitoringEnabled).sort((a, b) => a.cameraName.localeCompare(b.cameraName)),
@@ -67,7 +72,8 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
         </div>
         {recording && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-1 text-xs font-semibold text-white">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> REC
+            <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+            {mode === 'motion' ? (rec.capturing ? 'REC · motion' : 'ARMED · waiting') : 'REC · 24/7'}
             {rec.startedAt ? ` · since ${new Date(rec.startedAt).toLocaleTimeString()}` : ''}
           </span>
         )}
@@ -104,6 +110,22 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
                   {c.cameraName} — {c.location}
                 </option>
               ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="min-w-[200px] flex-1">
+          <Field label="Recording mode">
+            <Select
+              value={mode}
+              disabled={recording}
+              onChange={(e) => {
+                const next = e.target.value as RecordingMode;
+                setMode(next);
+                void rec.setRecordingMode(next);
+              }}
+            >
+              <option value="motion">Motion recording — save only when activity is detected</option>
+              <option value="continuous">24/7 recording — keep writing every second to this PC</option>
             </Select>
           </Field>
         </div>
@@ -151,8 +173,12 @@ export function LocalRecordControls({ cameras }: { cameras: Camera[] }) {
 
       <p className="mt-3 text-xs text-ink-400">
         {rec.folderReady
-          ? `Folder “${rec.settings.folderName}” · keep ${rec.settings.retentionDays} days. After a power cut, recording resumes when Chrome/Edge reopens this console.`
+          ? `Folder “${rec.settings.folderName}” · ${mode === 'motion' ? 'motion clips' : '24/7'} · keep ${rec.settings.retentionDays} days. After a power cut, recording resumes when Chrome/Edge reopens this console.`
           : 'Choose a folder once. Chrome/Edge remembers it on this PC; after a cold boot it may ask for permission once, then recording continues.'}
+        {' '}
+        {mode === 'motion'
+          ? 'Motion mode watches the live picture and only writes a clip when movement or a person is detected (plus a short tail after activity stops).'
+          : '24/7 mode keeps encoding continuously into timed files on this PC (leave Chrome/Edge open; it resumes after a power cut).'}
         {' '}
         The camera must be monitoring in <Link href="/monitoring" className="text-brand-300 hover:text-brand-200">Live Monitoring</Link>. Clips appear in the list below so you can play or save a copy.
       </p>

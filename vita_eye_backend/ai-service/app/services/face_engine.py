@@ -107,9 +107,10 @@ class FaceEngine:
 
         # Reject objects before they can suppress the distance pass or a valid overlapping face.
         found = candidates(1.0, MAX_DETECT_SIDE)
-        largest = max((min(face.bbox[2], face.bbox[3]) for face in found), default=0)
         long_side = max(img.shape[:2])
-        if largest < DISTANCE_FACE_PX and long_side < DISTANCE_DETECT_SIDE:
+        # Always upscale when the frame has headroom. A close face used to skip this pass and
+        # hide companions farther back in the same doorway / corridor.
+        if long_side < DISTANCE_DETECT_SIDE:
             scale = min(1.6, DISTANCE_DETECT_SIDE / float(long_side))
             if scale > 1.08:
                 found = _merge_faces(found, candidates(scale, DISTANCE_DETECT_SIDE))
@@ -341,15 +342,30 @@ def _looks_like_face(row: np.ndarray) -> bool:
 
 
 def _prune_faces(faces: list[DetectedFace]) -> list[DetectedFace]:
-    """Keep the largest/highest-scoring face when boxes overlap or nest."""
+    """Keep the largest/highest-scoring face when boxes overlap or nest.
+
+    Same-sized people standing close need a higher IoU before one is dropped, otherwise two
+    residents walking through a gate collapse into a single track.
+    """
     if len(faces) < 2:
         return faces
     ordered = sorted(faces, key=lambda face: (_box_area(face), face.score), reverse=True)
     kept: list[DetectedFace] = []
     for face in ordered:
-        if any(_iou(face, other) >= 0.35 or _nested_in(face, other) for other in kept):
-            continue
-        kept.append(face)
+        drop = False
+        face_area = _box_area(face)
+        for other in kept:
+            if _nested_in(face, other):
+                drop = True
+                break
+            size_ratio = face_area / max(_box_area(other), 1.0)
+            # Similar-sized faces: require substantial overlap. Tiny nested crops keep the old bar.
+            iou_limit = 0.55 if size_ratio >= 0.45 else 0.35
+            if _iou(face, other) >= iou_limit:
+                drop = True
+                break
+        if not drop:
+            kept.append(face)
     return kept
 
 

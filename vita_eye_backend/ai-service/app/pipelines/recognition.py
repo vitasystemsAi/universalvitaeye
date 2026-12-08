@@ -202,9 +202,8 @@ class RecognitionPipeline:
                     events.append(self._event(track, decision, now, policy))
 
                 display, disp_person, disp_sim = track.display_label()
-                # The live box stays on "Verifying" only until this track is confirmed.
-                if display == "UNKNOWN" and not track.emitted:
-                    display = "PENDING"
+                # Show Unrecognized on the live box as soon as the track majority says so.
+                # Event emit still waits for the unknown frame floor inside the tracker.
                 if display != "KNOWN":
                     disp_person = None
                 face_results.append(

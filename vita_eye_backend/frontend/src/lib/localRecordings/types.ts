@@ -6,10 +6,16 @@ export const LOCAL_RETENTION_DEFAULT = 5;
 /** One file per segment keeps long days playable and easy to prune. */
 export const SEGMENT_MS = 5 * 60 * 1000;
 export const RECORD_FPS = 12;
+/** Keep writing for this long after the last motion / person detection. */
+export const MOTION_TAIL_MS = 8_000;
 export const SETTINGS_FILE = '.vita-eye-local.json';
+
+/** Motion = clips only while activity is seen; continuous = 24/7 local recording. */
+export type RecordingMode = 'motion' | 'continuous';
 
 export interface LocalRecordingSettings {
   retentionDays: number;
+  recordingMode: RecordingMode;
   folderName: string;
   updatedAt: string;
 }
@@ -33,6 +39,7 @@ export interface RecordingTarget {
 export interface DesiredRecording extends RecordingTarget {
   startedAt: string;
   updatedAt: string;
+  recordingMode?: RecordingMode;
 }
 
 export interface PaintSource {
@@ -72,4 +79,8 @@ export function supportsLocalFolderRecording(): boolean {
 export function clampRetention(days: number): number {
   if (!Number.isFinite(days)) return LOCAL_RETENTION_DEFAULT;
   return Math.min(LOCAL_RETENTION_MAX, Math.max(LOCAL_RETENTION_MIN, Math.round(days)));
+}
+
+export function normalizeRecordingMode(value: unknown): RecordingMode {
+  return value === 'motion' ? 'motion' : 'continuous';
 }

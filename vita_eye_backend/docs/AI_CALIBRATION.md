@@ -44,13 +44,14 @@ simply someone without a matching registration, not an intruder.
    `temporalWindowSec`, and only if at least `temporalAgreement` of them agree. A track that keeps
    disagreeing is emitted once as `UNCERTAIN` for human review. Each track emits at most one event.
    Two fast paths keep a registered person from escaping: a single observation whose similarity is
-   at least `knownThreshold + 0.12` confirms a `KNOWN` match immediately, and a registered match
+   at least `knownThreshold + 0.08` confirms a `KNOWN` match immediately, and a registered match
    that leaves the view before reaching `temporalMinFrames` is finalised from the usable
    observations it has (`framesObserved` on the event shows how many). An unrecognized face is
-   recorded only after a second agreeing pass of `temporalMinFrames` new frames. That second
-   pass can still recognise a registered person. A face that leaves before both passes finish is
-   not counted and does not notify. The notification includes how many unrecognized faces were
-   confirmed today. Tracks expire after max(1.5 s, 2.5 frame intervals).
+   confirmed **in-frame** after one agreeing quota of at least `max(temporalMinFrames, 2)` usable
+   frames so the live overlay and Live detections update while the person is still visible. A
+   one-frame flash is not counted. If they leave after meeting that floor, the track is finalised
+   on expiry. The notification includes how many unrecognized faces were confirmed today. Tracks
+   expire after max(1.5 s, 2.5 frame intervals).
 7. **Duplicate suppression** – a registered person is not re-reported on the same camera within
    `knownCooldownSec`; an unrecognized face that matches one reported within `unknownCooldownSec`
    counts as the same event. Alerts per camera are additionally limited by `alertCooldownSec`.
