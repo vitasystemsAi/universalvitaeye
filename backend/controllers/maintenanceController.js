@@ -53,27 +53,6 @@ exports.getAll = async (req, res, next) => {
     });
     const page = pageRows(listed, req.query);
     return paginated(res, page.rows, page);
-
-    const { page, limit, offset } = getPagination(req.query);
-    let where = {};
-    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
-    if (req.query.status) where.status = req.query.status;
-    if (req.query.type) where.type = req.query.type;
-    if (req.query.scheduledDate) where.scheduled_date = req.query.scheduledDate;
-    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description', 'vendor']));
-
-    const staffScoped = await applyStaffJobScope(req, res, where);
-    if (staffScoped.forbidden) return staffScoped.response;
-    where = await require('../helpers/hostelAccess').applyHostelScope(req, staffScoped.where);
-
-    const { count, rows } = await Maintenance.findAndCountAll({
-      where,
-      include: includes,
-      order: getSort(req.query, ['scheduled_date', 'created_at']),
-      limit,
-      offset,
-    });
-    return paginated(res, rows, { page, limit, total: count });
   } catch (err) {
     next(err);
   }
