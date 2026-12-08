@@ -201,7 +201,10 @@ const StaffListPage = () => {
     {
       field: 'name',
       headerName: 'Name',
-      renderCell: ({ row }) => `${row.first_name || row.user?.first_name || ''} ${row.last_name || row.user?.last_name || ''}`.trim() || '—',
+      renderCell: ({ row }) => {
+        const name = `${row.first_name || row.user?.first_name || ''} ${row.last_name || row.user?.last_name || ''}`.trim() || '—';
+        return row.bio_id ? `${name} · Face #${row.bio_id}` : name;
+      },
     },
     {
       field: 'email',
@@ -210,7 +213,7 @@ const StaffListPage = () => {
         ? row.user.email
         : <Chip label="No Login" size="small" variant="outlined" />,
     },
-    { field: 'designation', headerName: 'Designation', renderCell: ({ value, row }) => (value || row.staff_role || '—').replace(/_/g, ' ') },
+    { field: 'designation', headerName: 'Designation', renderCell: ({ value, row }) => value || row.designation || (row.staff_role || '—').replace(/_/g, ' ') },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value || 'active'} /> },
     {

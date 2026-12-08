@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { GateDevice, GateCommand, GatePass, GateScan } = require('../models');
+const { GateDevice, GateCommand, GatePass, GateScan, User } = require('../models');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { parseAttlog } = require('../services/gateRules');
 const { queuePurge, scannedAt } = require('../services/gateSync');
@@ -59,13 +59,55 @@ const parseReaderPins = (body) => {
   return [...pins];
 };
 
+const ADMIN_ROLES = ['super_admin', 'owner', 'supervisor'];
+
+const staffForPin = async (device, pin) => {
+  const bioId = Number(pin);
+  if (!Number.isInteger(bioId) || bioId < 1) return null;
+  const ctx = await getModelsForHostel(device.hostel_id);
+  if (!ctx.models?.Staff) return null;
+  const where = { bio_id: bioId, status: 'active' };
+  if (!ctx.isolated) where.hostel_id = device.hostel_id;
+  const staff = await ctx.models.Staff.findOne({ where });
+  if (!staff) return null;
+  const user = staff.user_id
+    ? await User.findByPk(staff.user_id, { attributes: ['id', 'role', 'first_name', 'last_name'] })
+    : null;
+  const admin = Boolean(user && ADMIN_ROLES.includes(user.role))
+    || /admin|owner|supervisor|manager/i.test(String(staff.designation || ''));
+  return { staff, user, admin };
+};
+
+const keepStaffPass = async (device, pin, staff) => {
+  const existing = await GatePass.findOne({
+    where: { device_id: device.id, person_type: 'staff', person_id: staff.id },
+  });
+  if (existing) {
+    await existing.update({ pin: String(pin), access: 'open', hold_reason: null, sync_state: 'acked' });
+    return existing;
+  }
+  return GatePass.create({
+    hostel_id: device.hostel_id,
+    device_id: device.id,
+    person_type: 'staff',
+    person_id: staff.id,
+    pin: String(pin),
+    access: 'open',
+    sync_state: 'acked',
+  });
+};
+
 exports.cdata = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
   const table = String(req.query.table || '').toUpperCase();
   if (table === 'ATTLOG') {
     for (const row of parseAttlog(req.body)) {
-      const pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
+      let pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
+      if (!pass) {
+        const known = await staffForPin(device, row.pin);
+        if (known) pass = await keepStaffPass(device, row.pin, known.staff);
+      }
       let result = 'unknown';
       let note = 'Face ID is not issued by Vita Stay. Removal was queued.';
       if (pass?.access === 'open') {
@@ -102,9 +144,13 @@ exports.cdata = async (req, res) => {
         const bioId = Number(pin);
         if (!Number.isInteger(bioId) || bioId < 1) continue;
         const tenant = await BranchTenant.findOne({
-          where: { hostel_id: device.hostel_id, bio_id: bioId },
+          where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
         });
-        if (!tenant || tenant.status === 'moved_out') continue;
+        if (!tenant || tenant.status === 'moved_out') {
+          const known = await staffForPin(device, pin);
+          if (known) await keepStaffPass(device, pin, known.staff);
+          continue;
+        }
         const existing = await GatePass.findOne({
           where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
         });
@@ -163,9 +209,13 @@ exports.devicecmd = async (req, res) => {
         const bioId = Number(pin);
         if (!Number.isInteger(bioId) || bioId < 1) continue;
         const tenant = await BranchTenant.findOne({
-          where: { hostel_id: device.hostel_id, bio_id: bioId },
+          where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
         });
-        if (!tenant || tenant.status === 'moved_out') continue;
+        if (!tenant || tenant.status === 'moved_out') {
+          const known = await staffForPin(device, pin);
+          if (known) await keepStaffPass(device, pin, known.staff);
+          continue;
+        }
         const existing = await GatePass.findOne({
           where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
         });

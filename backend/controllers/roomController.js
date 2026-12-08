@@ -138,6 +138,8 @@ const applyRoomFilters = (where, query) => {
   if (query.status) where.status = query.status;
   if (query.floor) where.floor = Number(query.floor);
   if (query.roomType) where.room_type = query.roomType;
+  if (query.ac === 'ac') where.is_ac = true;
+  if (query.ac === 'non_ac') where.is_ac = false;
   if (query.search) Object.assign(where, buildSearchWhere(query.search, ['room_number']));
   if (query.availability === 'available') {
     where.id = { [Op.in]: literal("(SELECT room_id FROM beds WHERE status = 'vacant')") };

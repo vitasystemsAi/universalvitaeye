@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, IconButton, Typography } from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
 import api, { extractData } from '../../services/api';
 
 const roomOf = (label) => String(label || '').replace(/^Room\s+/i, '').trim() || '—';
@@ -20,21 +21,23 @@ const ReaderActivityBanner = () => {
         const { data } = await api.get('/gate/face-logs');
         const logs = extractData(data)?.logs || [];
         if (cancelled || !logs.length) return;
-        const latest = logs[0];
+        const source = logs.filter((log) => log.allowed || log.label === 'opened' || log.restricted);
+        if (!source.length) return;
+        const latest = source[0];
         if (lastId.current === null) {
           lastId.current = latest.id;
           return;
         }
         if (latest.id <= lastId.current) return;
-        const fresh = logs.filter((log) => log.id > lastId.current).reverse();
+        const fresh = source.filter((log) => log.id > lastId.current).reverse();
         lastId.current = latest.id;
         const stamped = fresh.map((log) => ({
           id: log.id,
           restricted: Boolean(log.restricted),
           line: lineFor(log),
-          expires: Date.now() + 8000,
+          expires: Date.now() + 12000,
         }));
-        setItems((prev) => [...stamped, ...prev].slice(0, 4));
+        setItems((prev) => [...stamped, ...prev].slice(0, 8));
       } catch {
         // polling continues on the next tick
       }
@@ -55,11 +58,33 @@ const ReaderActivityBanner = () => {
 
   return (
     <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 1400, display: 'flex', flexDirection: 'column', gap: 1, width: 280 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <Box
+          component="button"
+          type="button"
+          onClick={() => setItems([])}
+          sx={{
+            border: 0,
+            cursor: 'pointer',
+            bgcolor: '#0B1D3A',
+            color: '#fff',
+            borderRadius: 999,
+            px: 1.25,
+            py: 0.35,
+            fontSize: 12,
+            fontWeight: 700,
+          }}
+        >
+          Clear
+        </Box>
+      </Box>
       {items.map((item) => (
         <Box
           key={item.id}
           sx={{
-            px: 1.5,
+            position: 'relative',
+            pl: 1.5,
+            pr: 4,
             py: 1.1,
             borderRadius: 2,
             bgcolor: item.restricted ? '#9B1C1C' : '#0B1D3A',
@@ -67,6 +92,14 @@ const ReaderActivityBanner = () => {
             boxShadow: '0 8px 24px rgba(11,29,58,0.28)',
           }}
         >
+          <IconButton
+            size="small"
+            aria-label="Close activity"
+            onClick={() => setItems((prev) => prev.filter((row) => row.id !== item.id))}
+            sx={{ position: 'absolute', top: 4, right: 4, color: '#fff', p: 0.25 }}
+          >
+            <CloseIcon sx={{ fontSize: 16 }} />
+          </IconButton>
           <Typography sx={{ fontSize: 13, fontWeight: 800, lineHeight: 1.2 }}>
             {item.restricted ? 'Restricted Activity' : 'Reader Activity'}
           </Typography>

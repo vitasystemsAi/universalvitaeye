@@ -128,12 +128,17 @@ const tenantOrder = (query) => (query.sortBy
 const roomIncludeFor = (RoomModel, query) => {
   const floor = query.floor === undefined || query.floor === '' ? null : Number(query.floor);
   const filtering = Number.isInteger(floor);
+  const acWhere = query.ac === 'ac' ? { is_ac: true } : query.ac === 'non_ac' ? { is_ac: false } : null;
+  const where = {
+    ...(filtering ? { floor } : {}),
+    ...(acWhere || {}),
+  };
   return {
     model: RoomModel,
     as: 'room',
-    attributes: ['id', 'room_number', 'floor', 'rent'],
-    required: filtering,
-    ...(filtering ? { where: { floor } } : {}),
+    attributes: ['id', 'room_number', 'floor', 'rent', 'is_ac'],
+    required: filtering || Boolean(acWhere),
+    ...(Object.keys(where).length ? { where } : {}),
   };
 };
 
@@ -1500,11 +1505,10 @@ exports.deactivate = async (req, res, next) => {
         where: { user_id: tenant.user_id, status: 'active' },
       });
       if (otherActive === 0) {
-        await User.update({ role: 'seeker', is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
+        await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
       }
     }
 
-    await tenant.update({ bio_id: null });
     require('../services/vitaEyePrivacy').revokeStayForPerson({
       hostelId: tenant.hostel_id,
       personType: 'resident',
@@ -1533,21 +1537,49 @@ exports.rejoin = async (req, res, next) => {
 
     const maxBio = await db.Tenant.max('bio_id', { where: { hostel_id: tenant.hostel_id } });
     const nextBioId = (Number(maxBio) || 0) + 1;
+    const lastAssignment = await db.BedAssignment.findOne({
+      where: { tenant_id: tenant.id, status: 'vacated' },
+      order: [['vacated_at', 'DESC']],
+    });
+    let restoredBed = null;
+    if (lastAssignment) {
+      const bed = await db.Bed.findByPk(lastAssignment.bed_id);
+      const taken = bed
+        ? await db.Tenant.findOne({ where: { bed_id: bed.id, status: { [Op.notIn]: INACTIVE_STATUSES } } })
+        : null;
+      if (bed && bed.status === 'vacant' && !taken) {
+        await bed.update({ status: 'occupied' });
+        if (bed.room_id) await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id } });
+        await db.BedAssignment.create({
+          bed_id: bed.id,
+          tenant_id: tenant.id,
+          status: 'active',
+          assigned_at: new Date(),
+        });
+        restoredBed = { id: bed.id, room_id: bed.room_id, bed_number: bed.bed_number };
+      }
+    }
 
     await tenant.update({
       status: 'active',
       bio_id: tenant.bio_id || nextBioId,
       move_out_date: null,
       move_in_date: req.body?.move_in_date || dayjs().format('YYYY-MM-DD'),
+      ...(restoredBed ? { bed_id: restoredBed.id, room_id: restoredBed.room_id } : {}),
     });
 
     if (tenant.user_id) {
-      await User.update({ is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
+      await User.update(
+        { is_active: true, role: 'tenant' },
+        { where: { id: tenant.user_id, role: { [Op.in]: ['tenant', 'seeker'] } } },
+      );
     }
 
     require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
 
-    return success(res, { id: tenant.id, status: tenant.status }, 'Tenant rejoined and marked active');
+    return success(res, { id: tenant.id, status: tenant.status, bed_id: restoredBed?.id || null }, restoredBed
+      ? `Tenant rejoined on bed ${restoredBed.bed_number}`
+      : 'Tenant rejoined. The previous bed is taken, so assign a bed.');
   } catch (err) {
     next(err);
   }

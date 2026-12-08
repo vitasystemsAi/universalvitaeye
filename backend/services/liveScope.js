@@ -185,7 +185,7 @@ const listTenants = async (scope, query) => {
     hostels,
     (db) => `SELECT t.id, t.full_name, t.status, t.move_in_date, t.move_out_date, t.user_id, t.photo,
       t.monthly_rent, t.room_id, t.bed_id, t.next_rent_due_date, t.bio_id,
-      r.room_number, r.floor, b.bed_number
+      r.room_number, r.floor, r.is_ac, b.bed_number
       FROM \`${db}\`.tenants t
       LEFT JOIN \`${db}\`.rooms r ON r.id = t.room_id
       LEFT JOIN \`${db}\`.beds b ON b.id = t.bed_id
@@ -205,7 +205,7 @@ const listTenants = async (scope, query) => {
     hostel_id: hostel.id,
     room_id: row.room_id,
     bed_id: row.bed_id,
-    room: row.room_number ? { id: row.room_id, room_number: row.room_number, floor: row.floor } : null,
+    room: row.room_number ? { id: row.room_id, room_number: row.room_number, floor: row.floor, is_ac: Boolean(row.is_ac) } : null,
     bed: row.bed_number ? { id: row.bed_id, bed_number: row.bed_number } : null,
     hostel: { id: hostel.id, name: hostel.name, database_name: hostel.database_name },
     gate_access: 'not_created',
@@ -251,6 +251,8 @@ const listTenants = async (scope, query) => {
   if (query.floor !== undefined && query.floor !== '') {
     rows = rows.filter((row) => Number(row.room?.floor) === Number(query.floor));
   }
+  if (query.ac === 'ac') rows = rows.filter((row) => row.room?.is_ac);
+  if (query.ac === 'non_ac') rows = rows.filter((row) => row.room && !row.room.is_ac);
   const today = new Date().toISOString().slice(0, 10);
   if (query.payment === 'due') {
     rows = rows.filter((row) => row.next_rent_due_date && String(row.next_rent_due_date).slice(0, 10) < today);
@@ -281,7 +283,7 @@ const listRooms = async (scope, query) => {
   const roomPairs = await queryBranches(
     scope,
     hostels,
-    (db) => `SELECT id, room_number, floor, rent, status, room_type, hostel_id
+    (db) => `SELECT id, room_number, floor, rent, status, room_type, is_ac, hostel_id
       FROM \`${db}\`.rooms WHERE deleted_at IS NULL`,
   );
   const bedPairs = await queryBranches(
@@ -299,6 +301,7 @@ const listRooms = async (scope, query) => {
     id: row.id,
     room_number: row.room_number,
     floor: row.floor,
+    is_ac: Boolean(row.is_ac),
     rent: row.rent,
     status: row.status,
     room_type: row.room_type,
@@ -314,6 +317,8 @@ const listRooms = async (scope, query) => {
   if (query.floor !== undefined && query.floor !== '') {
     rows = rows.filter((row) => Number(row.floor) === Number(query.floor));
   }
+  if (query.ac === 'ac') rows = rows.filter((row) => row.is_ac);
+  if (query.ac === 'non_ac') rows = rows.filter((row) => !row.is_ac);
   const search = String(query.search || '').trim().toLowerCase();
   if (search) rows = rows.filter((row) => String(row.room_number || '').toLowerCase().includes(search));
   const page = pageOf(rows, query);

@@ -44,8 +44,9 @@ const nextCycleAfter = (date, day) => {
 };
 
 const billingDayOf = (tenant) => {
+  if (tenant.move_in_date) return dayjs(tenant.move_in_date).date();
   if (tenant.rent_due_day) return Number(tenant.rent_due_day);
-  return tenant.move_in_date ? dayjs(tenant.move_in_date).date() : null;
+  return null;
 };
 
 const isUniqueViolation = (err) => err?.name === 'SequelizeUniqueConstraintError';

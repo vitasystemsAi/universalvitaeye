@@ -233,43 +233,29 @@ const GatePage = () => {
       {gateTab === 1 && (
         <Box>
           {(() => {
-            const alerts = scans.filter((s) => ['held', 'blocked', 'unknown'].includes(s.result)).slice(0, 5);
+            const alerts = (desk?.scans || []).filter((scan) => ['held', 'blocked', 'unknown'].includes(scan.result)).slice(0, 5);
             if (!alerts.length) return null;
             return (
               <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
                 <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 0.5 }}>
                   Live Gate Alerts ({alerts.length} recent restricted/unknown scans)
                 </Typography>
-                {alerts.map((a) => (
-                  <Box key={a.id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.25 }}>
+                {alerts.map((scan) => (
+                  <Box key={scan.id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.25 }}>
                     <Typography variant="caption">
-                      <b>Face #{a.pin}</b> · {a.result} · {new Date(a.scanned_at).toLocaleTimeString()}
+                      <b>Face #{scan.pin}</b> · {scan.result} · {new Date(scan.scanned_at).toLocaleTimeString()}
                     </Typography>
-                    {a.result === 'held' && a.pass_id && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="success"
-                        sx={{ textTransform: 'none', py: 0, fontSize: 11 }}
-                        onClick={async () => {
-                          try {
-                            await api.post(`/gate/passes/${a.pass_id}/access`, { access: 'open' });
-                            toast.success(`Allowed Face #${a.pin}`);
-                            load();
-                          } catch {
-                            toast.error('Could not allow access');
-                          }
-                        }}
-                      >
-                        Allow
-                      </Button>
-                    )}
                   </Box>
                 ))}
               </Alert>
             );
           })()}
           <Typography variant="h6" sx={{ mt: 1 }}>Recent scans</Typography>
+          {(desk?.scans || []).length === 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              No face scans yet. Each allowed scan from a reader will appear here.
+            </Typography>
+          )}
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -282,7 +268,7 @@ const GatePage = () => {
         <TableBody>
           {(desk?.scans || []).map((scan) => (
             <TableRow key={scan.id}>
-              <TableCell>{new Date(scan.scanned_at).toLocaleString()}</TableCell>
+              <TableCell>{scan.scanned_at ? new Date(scan.scanned_at).toLocaleString() : '—'}</TableCell>
               <TableCell>{scan.pin}</TableCell>
               <TableCell>{scan.result}</TableCell>
               <TableCell>{scan.note || ''}</TableCell>

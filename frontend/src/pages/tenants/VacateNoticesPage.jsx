@@ -87,7 +87,7 @@ const VacateNoticesPage = () => {
     <Box>
       <PageHeader
         title="Vacate Intimations"
-        subtitle="Track tenants who have intimated an upcoming vacate date. Beds appear in Available Beds automatically."
+        subtitle="On the vacate date the tenant is moved out, the bed is freed, the login is turned off, and the reader face is removed. Use Vacate Now to do that before the date."
         action={(
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpenAdd(true)}>
             Add Intimation

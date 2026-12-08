@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
+import { rentDueLabel } from '../../utils/rentDue';
 import {
   Avatar, Box, Button, Chip, CircularProgress, IconButton, Menu, MenuItem, Paper, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography,
@@ -179,7 +180,7 @@ const TenantDeskPage = () => {
             <Box>
               <Typography sx={{ fontSize: 22, fontWeight: 800 }}>
                 {name} <Box component="span" sx={{ color: '#94A3B8', fontSize: 16 }}>#{tenant.id}</Box>{tenant.bio_id ? <Chip size="small" label={`Bio ID #${tenant.bio_id}`} sx={{ ml: 1, fontWeight: 700, bgcolor: '#CCFBF1', color: '#0F766E' }} /> : null}
-                {tenant.rent_due_day ? <Box component="span" sx={{ ml: 1, fontSize: 13, fontWeight: 700, color: '#B45309' }}>Rent due day {tenant.rent_due_day}</Box> : null}
+                {rentDueLabel(tenant) ? <Box component="span" sx={{ ml: 1, fontSize: 13, fontWeight: 800, color: rentDueLabel(tenant).due ? '#DC2626' : '#B45309', bgcolor: rentDueLabel(tenant).due ? '#FDECEC' : '#FEF3C7', px: 0.75, py: 0.2, borderRadius: 1 }}>Next due {rentDueLabel(tenant).text}</Box> : null}
               </Typography>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.75, alignItems: 'center' }}>
                 {phone && <Typography sx={{ fontSize: 13, color: '#334155' }}>{phone}</Typography>}
@@ -251,7 +252,7 @@ const TenantDeskPage = () => {
           <Field label="Standard bed rent" value={formatCurrency(tenant.room?.rent)} />
           <Field label="Custom agreed rent" value={formatCurrency(tenant.monthly_rent)} />
           <Field label="Custom advance paid" value={formatCurrency(tenant.advance_amount)} />
-          <Field label="Monthly rent due day" value={tenant.rent_due_day ? `Day ${tenant.rent_due_day}` : 'Not set'} />
+          <Field label="Next rent due date" value={rentDueLabel(tenant)?.text || 'Not set'} warn={Boolean(rentDueLabel(tenant)?.due)} />
         </Paper>
       </Box>
 
@@ -293,7 +294,7 @@ const TenantDeskPage = () => {
       <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5, display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
         <Box>
           <Typography sx={{ fontWeight: 800 }}>Change monthly rent due date</Typography>
-          <Typography sx={{ fontSize: 13, color: '#64748B' }}>Current: {tenant.rent_due_day ? `day ${tenant.rent_due_day}` : 'not set'}</Typography>
+          <Typography sx={{ fontSize: 13, fontWeight: 800, color: rentDueLabel(tenant)?.due ? '#DC2626' : '#B45309' }}>Next due: {rentDueLabel(tenant)?.text || 'not set'}</Typography>
         </Box>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           <TextField

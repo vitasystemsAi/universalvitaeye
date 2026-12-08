@@ -203,7 +203,6 @@ exports.remove = async (req, res, next) => {
 
 exports.faceLogs = async (req, res, next) => {
   try {
-    const { FaceEvent, FaceEnrollment, Room } = require('../models');
     const allowed = await allowedHostelIds(req.user);
     const where = {};
     if (req.query.hostelId) {
@@ -212,76 +211,79 @@ exports.faceLogs = async (req, res, next) => {
       where.hostel_id = { [Op.in]: allowed.length ? allowed : [0] };
     }
 
-    const events = await FaceEvent.findAll({
+    const scans = await GateScan.findAll({
       where,
+      include: [{ model: GateDevice, as: 'device', attributes: ['id', 'name'], required: false }],
       order: [['id', 'DESC']],
-      limit: 50,
+      limit: 40,
     });
 
-    const enrollIds = [...new Set(events.map((e) => e.match_enrollment_id).filter(Boolean))];
-    const enrollments = enrollIds.length
-      ? await FaceEnrollment.findAll({ where: { id: { [Op.in]: enrollIds } } })
-      : [];
-    const enrollMap = new Map(enrollments.map((en) => [en.id, en]));
+    const byHostel = new Map();
+    scans.forEach((scan) => {
+      if (!byHostel.has(scan.hostel_id)) byHostel.set(scan.hostel_id, []);
+      byHostel.get(scan.hostel_id).push(scan);
+    });
 
-    const residentIds = enrollments.filter((e) => e.person_type === 'resident').map((e) => e.person_id);
-    const staffIds = enrollments.filter((e) => e.person_type === 'staff').map((e) => e.person_id);
+    const people = new Map();
+    for (const [hostelId, rows] of byHostel.entries()) {
+      const hostel = await Hostel.findByPk(hostelId);
+      if (!hostel) continue;
+      const ops = await opsFor(hostel);
+      const residentIds = rows.filter((row) => row.person_type === 'resident' && row.person_id).map((row) => row.person_id);
+      const staffIds = rows.filter((row) => row.person_type === 'staff' && row.person_id).map((row) => row.person_id);
+      const tenants = residentIds.length
+        ? await ops.Tenant.findAll({
+          where: { id: { [Op.in]: residentIds } },
+          include: [{ model: ops.Room, as: 'room', attributes: ['room_number'], required: false }],
+        })
+        : [];
+      const staffRows = staffIds.length
+        ? await ops.Staff.findAll({ where: { id: { [Op.in]: staffIds } }, attributes: ['id', 'user_id', 'staff_role', 'designation', 'first_name', 'last_name'] })
+        : [];
+      const userIds = staffRows.map((row) => row.user_id).filter(Boolean);
+      const users = userIds.length
+        ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'role', 'first_name', 'last_name'] })
+        : [];
+      const userById = new Map(users.map((user) => [user.id, user]));
+      tenants.forEach((tenant) => people.set(`${hostelId}:resident:${tenant.id}`, tenant));
+      staffRows.forEach((member) => {
+        const user = userById.get(member.user_id);
+        const name = user
+          ? `${user.first_name || ''} ${user.last_name || ''}`.trim()
+          : `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        people.set(`${hostelId}:staff:${member.id}`, {
+          member,
+          name,
+          admin: Boolean(user && ['super_admin', 'owner', 'supervisor'].includes(user.role)),
+        });
+      });
+    }
 
-    const [tenants, staffRows, passes] = await Promise.all([
-      residentIds.length
-        ? Tenant.findAll({
-            where: { id: { [Op.in]: residentIds } },
-            include: [{ model: Room, as: 'room', attributes: ['room_number'] }],
-          })
-        : [],
-      staffIds.length
-        ? Staff.findAll({
-            where: { id: { [Op.in]: staffIds } },
-            include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }],
-          })
-        : [],
-      residentIds.length
-        ? GatePass.findAll({
-            where: { person_type: 'resident', person_id: { [Op.in]: residentIds } },
-            attributes: ['person_id', 'access'],
-          })
-        : [],
-    ]);
-
-    const tenantMap = new Map(tenants.map((t) => [t.id, t]));
-    const staffMap = new Map(staffRows.map((s) => [s.id, s]));
-    const passMap = new Map(passes.map((p) => [p.person_id, p.access]));
-
-    const logs = events.map((ev) => {
-      const en = ev.match_enrollment_id ? enrollMap.get(ev.match_enrollment_id) : null;
-      let name = 'Unknown Person';
-      let roomOrDesignation = '—';
-      let personType = 'unknown';
-      let restricted = ev.label === 'blocked' || ev.label === 'unknown';
-
-      if (en?.person_type === 'resident') {
-        personType = 'resident';
-        const t = tenantMap.get(en.person_id);
-        name = t?.full_name || `Resident #${en.person_id}`;
-        roomOrDesignation = t?.room?.room_number ? `Room ${t.room.room_number}` : 'No Room';
-        if (passMap.get(en.person_id) !== 'open') restricted = true;
-      } else if (en?.person_type === 'staff') {
-        personType = 'staff';
-        const s = staffMap.get(en.person_id);
-        name = `${s?.first_name || s?.user?.first_name || ''} ${s?.last_name || s?.user?.last_name || ''}`.trim() || `Staff #${en.person_id}`;
-        roomOrDesignation = (s?.staff_role || 'Staff').replace(/_/g, ' ');
+    const logs = scans.map((scan) => {
+      const key = `${scan.hostel_id}:${scan.person_type}:${scan.person_id}`;
+      const match = people.get(key);
+      let name = `Face ${scan.pin}`;
+      let roomOrDesignation = scan.device?.name || 'Reader';
+      if (scan.person_type === 'resident' && match) {
+        name = match.full_name || name;
+        roomOrDesignation = match.room?.room_number ? `Room ${match.room.room_number}` : roomOrDesignation;
+      } else if (scan.person_type === 'staff' && match) {
+        name = match.name || `${match.member?.first_name || ''} ${match.member?.last_name || ''}`.trim() || name;
+        const role = String(match.member?.staff_role || match.member?.designation || '');
+        const admin = /admin|owner|supervisor|manager/i.test(role) || match.admin;
+        roomOrDesignation = admin ? 'Admin' : 'Staff';
       }
-
       return {
-        id: ev.id,
+        id: scan.id,
         name,
-        person_type: personType,
+        person_type: scan.person_type || 'unknown',
         room_or_designation: roomOrDesignation,
-        label: ev.label,
-        restricted,
-        gate: ev.gate || 'Main Gate',
-        confidence: ev.confidence,
-        created_at: ev.created_at,
+        label: scan.result,
+        restricted: scan.result !== 'opened',
+        allowed: scan.result === 'opened',
+        gate: scan.device?.name || 'Reader',
+        pin: scan.pin,
+        created_at: scan.scanned_at,
       };
     });
 

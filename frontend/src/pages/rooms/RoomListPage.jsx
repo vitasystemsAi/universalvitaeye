@@ -167,6 +167,7 @@ const RoomListPage = () => {
       hostelId: hostelFilter || undefined,
       floor: floorFilter || undefined,
       roomType: typeFilter || undefined,
+      ac: acFilter || undefined,
     };
     const tabOnly = isInactiveTab ? {} : {
       status: statusFilter || undefined,
@@ -195,7 +196,7 @@ const RoomListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, search, hostelFilter, floorFilter, typeFilter, statusFilter, availability, isInactiveTab, enqueueSnackbar]);
+  }, [page, rowsPerPage, search, hostelFilter, floorFilter, typeFilter, acFilter, statusFilter, availability, isInactiveTab, enqueueSnackbar]);
 
   useEffect(() => { fetchRooms(); }, [fetchRooms]);
 
@@ -210,7 +211,7 @@ const RoomListPage = () => {
   };
 
   const activeFilters = [
-    search, hostelFilter, floorFilter, typeFilter,
+    search, hostelFilter, floorFilter, typeFilter, acFilter,
     ...(isInactiveTab ? [] : [statusFilter, availability]),
   ].filter(Boolean).length;
 
@@ -220,6 +221,7 @@ const RoomListPage = () => {
     setHostelFilter('');
     setFloorFilter('');
     setTypeFilter('');
+    setAcFilter('');
     setStatusFilter('');
     setAvailability('');
     setPage(0);
@@ -419,8 +421,8 @@ const RoomListPage = () => {
               gridTemplateColumns: {
                 xs: '1fr 1fr',
                 md: isInactiveTab
-                  ? 'minmax(180px, 1.6fr) 1.3fr 0.7fr 0.9fr auto'
-                  : 'minmax(180px, 1.6fr) 1.3fr 0.7fr 0.9fr 0.9fr auto',
+                  ? 'minmax(160px, 1.4fr) 1.1fr 0.6fr 0.8fr auto auto'
+                  : 'minmax(160px, 1.4fr) 1.1fr 0.6fr 0.8fr 0.8fr auto auto',
               },
               '& > :first-of-type': { gridColumn: { xs: '1 / -1', md: 'auto' } },
             }}
@@ -454,6 +456,27 @@ const RoomListPage = () => {
               <MenuItem value="">All types</MenuItem>
               {ROOM_TYPES.map((t) => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
             </TextField>
+            <Box sx={{ display: 'flex', border: '1px solid #E6E8EF', borderRadius: 2, overflow: 'hidden', height: 40, bgcolor: '#fff' }}>
+              {[['ac', 'AC'], ['non_ac', 'Non-AC']].map(([value, label]) => (
+                <Button
+                  key={value}
+                  size="small"
+                  onClick={() => { setAcFilter((prev) => (prev === value ? '' : value)); setPage(0); }}
+                  sx={{
+                    borderRadius: 0,
+                    minWidth: 72,
+                    px: 1.25,
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    color: acFilter === value ? '#fff' : brand.navy,
+                    bgcolor: acFilter === value ? brand.navy : 'transparent',
+                    '&:hover': { bgcolor: acFilter === value ? brand.navy : 'rgba(11,29,58,0.06)' },
+                  }}
+                >
+                  {label}
+                </Button>
+              ))}
+            </Box>
             {!isInactiveTab && (
               <TextField select size="small" label="Status" value={statusFilter} onChange={withReset(setStatusFilter)} sx={selectSx}>
                 <MenuItem value="">All</MenuItem>

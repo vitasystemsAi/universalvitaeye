@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
+import { rentDueLabel } from '../../utils/rentDue';
 import {
   Avatar, Box, Button, Checkbox, Chip, IconButton, MenuItem, Paper, Table, TableBody, TableCell,
   TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
@@ -92,6 +93,7 @@ const TenantListPage = () => {
   const [statusFilter, setStatusFilter] = useState('active,pending');
   const [paymentFilter, setPaymentFilter] = useState('');
   const [accessFilter, setAccessFilter] = useState('');
+  const [acFilter, setAcFilter] = useState('');
   const [selected, setSelected] = useState([]);
   const [inactivateTarget, setInactivateTarget] = useState(null);
   const [bedTarget, setBedTarget] = useState(null);
@@ -129,6 +131,7 @@ const TenantListPage = () => {
         status: statusFilter || undefined,
         payment: paymentFilter || undefined,
         access: accessFilter || undefined,
+        ac: acFilter || undefined,
       };
       const { data } = await api.get('/tenants', { params });
       const { data: list, pagination } = extractPaginated(data);
@@ -139,7 +142,7 @@ const TenantListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, search, hostelFilter, floorFilter, roomFilter, statusFilter, paymentFilter, accessFilter, enqueueSnackbar]);
+  }, [page, rowsPerPage, search, hostelFilter, floorFilter, roomFilter, statusFilter, paymentFilter, accessFilter, acFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchTenants(); }, [fetchTenants]);
 
@@ -269,7 +272,7 @@ const TenantListPage = () => {
       <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflowX: 'auto' }}>
         <Box sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(200px, 1.5fr) repeat(6, minmax(0, 1fr))' },
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(180px, 1.4fr) repeat(6, minmax(110px, 1fr)) auto' },
           gap: 1,
           p: 1.5,
           alignItems: 'center',
@@ -307,6 +310,27 @@ const TenantListPage = () => {
             <MenuItem value="due">Rent due</MenuItem>
             <MenuItem value="clear">Rent clear</MenuItem>
           </TextField>
+          <Box sx={{ display: 'flex', border: '1px solid #E6E8EF', borderRadius: 2, overflow: 'hidden', height: 40, bgcolor: '#fff' }}>
+            {[['ac', 'AC'], ['non_ac', 'Non-AC']].map(([value, label]) => (
+              <Button
+                key={value}
+                size="small"
+                onClick={() => { setAcFilter((prev) => (prev === value ? '' : value)); setPage(0); }}
+                sx={{
+                  borderRadius: 0,
+                  minWidth: 68,
+                  px: 1,
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  color: acFilter === value ? '#fff' : '#0B1D3A',
+                  bgcolor: acFilter === value ? '#0B1D3A' : 'transparent',
+                  '&:hover': { bgcolor: acFilter === value ? '#0B1D3A' : 'rgba(11,29,58,0.06)' },
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </Box>
           <TextField select size="small" SelectProps={{ displayEmpty: true }} value={accessFilter} onChange={(event) => { setAccessFilter(event.target.value); setPage(0); }} sx={shellField}>
             <MenuItem value="">All access</MenuItem>
             <MenuItem value="active">Access active</MenuItem>
@@ -370,6 +394,11 @@ const TenantListPage = () => {
                   </TableCell>
                   <TableCell>
                     <Typography sx={{ fontSize: 13 }}>Joined {row.move_in_date ? dayjs(row.move_in_date).format('DD/MM/YYYY') : '—'}</Typography>
+                    {rentDueLabel(row) && (
+                      <Typography sx={{ fontSize: 12, fontWeight: 800, color: rentDueLabel(row).due ? '#DC2626' : '#B45309' }}>
+                        Due {rentDueLabel(row).text}
+                      </Typography>
+                    )}
                     <Typography sx={{ fontSize: 12, color: row.move_out_date && dayjs(row.move_out_date).isBefore(dayjs(), 'day') ? '#DC2626' : '#64748B' }}>
                       {row.move_out_date ? `Expires ${dayjs(row.move_out_date).format('DD/MM/YYYY')}` : 'Open stay'}
                     </Typography>

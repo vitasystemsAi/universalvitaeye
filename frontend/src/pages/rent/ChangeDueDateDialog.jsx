@@ -10,6 +10,7 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { extensionQuote, plural } from './rentUtils';
 import DateField from '../../components/common/DateField';
+import { rentDueLabel } from '../../utils/rentDue';
 
 const QUICK_DAYS = [3, 5, 7, 10, 15];
 const fmt = (d) => (d ? dayjs(d).format('DD/MM/YYYY') : '—');
@@ -137,8 +138,8 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
               {info.due_date !== info.actual_due_date && (
                 <InfoRow label="Currently extended to" value={fmt(info.due_date)} color="warning.main" />
               )}
-              {info.tenant?.rent_due_day && (
-                <InfoRow label="Billing cycle" value={`${ordinal(info.tenant.rent_due_day)} of every month`} />
+              {rentDueLabel(info.tenant) && (
+                <InfoRow label="Next due date" value={rentDueLabel(info.tenant).text} strong />
               )}
               {info.paid_amount > 0 && <InfoRow label="Paid so far" value={formatCurrency(info.paid_amount)} />}
             </Box>
@@ -233,7 +234,7 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
                 {info.is_latest
                   ? (applyFuture && futureNext
                     ? `Next rent will be due on ${fmt(futureNext)}, then the ${ordinal(futureDay)} of every month.`
-                    : `Otherwise future rent stays due on the ${ordinal(info.tenant?.rent_due_day || dayjs(info.actual_due_date).date())} (joining-date cycle).`)
+                    : `Otherwise the next rent stays due on ${rentDueLabel(info.tenant)?.text || fmt(info.actual_due_date)}, the same day each month as the joining date.`)
                   : 'Only available on the tenant\'s latest invoice.'}
               </Typography>
             </Box>

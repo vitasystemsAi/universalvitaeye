@@ -10,6 +10,8 @@ module.exports = (sequelize, DataTypes) => {
     allowed_pages: { type: DataTypes.JSON, allowNull: true },
     staff_role: { type: DataTypes.ENUM('reception', 'cleaner', 'security', 'cook', 'maintenance', 'other'), allowNull: false },
     employee_id: DataTypes.STRING(50),
+    bio_id: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    designation: { type: DataTypes.STRING(80), allowNull: true },
     salary: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
     join_date: DataTypes.DATEONLY,
     address: DataTypes.TEXT,

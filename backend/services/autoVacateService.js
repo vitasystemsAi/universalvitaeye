@@ -4,102 +4,103 @@ const logger = require('../config/logger');
 
 let timer = null;
 
-/**
- * Automatically moves active tenants with approved vacate notices whose last_day
- * has arrived (or passed) to inactive/archive status and revokes their face data.
- */
-async function runAutoVacate() {
-  const models = require('../models');
-  const {
-    NoticeRequest, Tenant, Bed, BedAssignment, Room, User, sequelize,
-  } = models;
-  if (!NoticeRequest || !Tenant) return 0;
-
-  const today = dayjs().format('YYYY-MM-DD');
-  const dueNotices = await NoticeRequest.findAll({
-    where: {
-      status: 'approved',
-      last_day: { [Op.lte]: today },
-    },
-  });
-
-  const expiredDailyTenants = await Tenant.findAll({
-    where: {
-      status: 'active',
-      move_out_date: { [Op.lte]: today },
-    },
-  });
-
-  const targets = [
-    ...dueNotices.map((n) => ({ tenantId: n.tenant_id, moveOutDate: n.last_day || today, reason: 'notice_vacated' })),
-    ...expiredDailyTenants.map((t) => ({ tenantId: t.id, moveOutDate: t.move_out_date || today, reason: 'daily_stay_expired' })),
-  ];
-
-  let vacatedCount = 0;
-  for (const item of targets) {
-    const tenant = await Tenant.findByPk(item.tenantId);
-    if (!tenant || tenant.status !== 'active') continue;
-
-    let t = null;
-    try {
-      t = await sequelize.transaction();
-      const bedId = tenant.bed_id;
-      const roomId = tenant.room_id;
-
-      if (bedId) {
-        await Bed.update({ status: 'vacant' }, { where: { id: bedId }, transaction: t });
-        await BedAssignment.update(
+const vacateOne = async (db, tenant, moveOutDate) => {
+  const { User } = require('../models');
+  let t = null;
+  try {
+    t = await db.sequelize.transaction();
+    const locked = await db.Tenant.findByPk(tenant.id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!locked || locked.status !== 'active') {
+      await t.rollback();
+      return false;
+    }
+    const bedId = locked.bed_id;
+    const roomId = locked.room_id;
+    if (bedId) {
+      await db.Bed.update({ status: 'vacant' }, { where: { id: bedId }, transaction: t });
+      if (db.BedAssignment) {
+        await db.BedAssignment.update(
           { status: 'vacated', vacated_at: new Date() },
-          { where: { tenant_id: tenant.id, status: 'active' }, transaction: t },
+          { where: { tenant_id: locked.id, status: 'active' }, transaction: t },
         );
       }
-
-      await tenant.update({
-        status: 'inactive',
-        move_out_date: item.moveOutDate,
-        bed_id: null,
-        room_id: null,
-      }, { transaction: t });
-
-      if (roomId) {
-        const totalBeds = await Bed.count({ where: { room_id: roomId }, transaction: t });
-        const vacantBeds = await Bed.count({ where: { room_id: roomId, status: 'vacant' }, transaction: t });
-        if (totalBeds > 0 && vacantBeds === totalBeds) {
-          await Room.update({ status: 'vacant' }, { where: { id: roomId }, transaction: t });
-        }
+    }
+    await locked.update({
+      status: 'inactive',
+      move_out_date: moveOutDate,
+      bed_id: null,
+      room_id: null,
+    }, { transaction: t });
+    if (roomId) {
+      const totalBeds = await db.Bed.count({ where: { room_id: roomId }, transaction: t });
+      const vacantBeds = await db.Bed.count({ where: { room_id: roomId, status: 'vacant' }, transaction: t });
+      if (totalBeds > 0 && vacantBeds === totalBeds) {
+        await db.Room.update({ status: 'vacant' }, { where: { id: roomId }, transaction: t });
       }
+    }
+    await t.commit();
+    t = null;
 
-      await t.commit();
-      t = null;
-
-      if (tenant.user_id) {
-        const otherActive = await Tenant.count({
-          where: { user_id: tenant.user_id, status: 'active' },
-        });
-        if (otherActive === 0) {
-          await User.update({ role: 'seeker', is_active: true }, { where: { id: tenant.user_id, role: 'tenant' } });
-        }
+    if (locked.user_id) {
+      const otherActive = await db.Tenant.count({
+        where: { user_id: locked.user_id, status: 'active' },
+      });
+      if (otherActive === 0) {
+        await User.update({ is_active: false }, { where: { id: locked.user_id, role: 'tenant' } });
       }
+    }
+    require('./vitaEyePrivacy').revokeStayForPerson({
+      hostelId: locked.hostel_id,
+      personType: 'resident',
+      personId: locked.id,
+      reason: 'notice_vacated',
+    }).catch(() => {});
+    require('./gateSync').syncPerson(locked.hostel_id, 'resident', locked.id).catch(() => {});
+    return true;
+  } catch (err) {
+    if (t) {
+      try { await t.rollback(); } catch { /* ignore */ }
+    }
+    logger.warn(`[autoVacate] Failed for tenant ${tenant.id}: ${err.message}`);
+    return false;
+  }
+};
 
-      require('./vitaEyePrivacy').revokeStayForPerson({
-        hostelId: tenant.hostel_id,
-        personType: 'resident',
-        personId: tenant.id,
-        reason: item.reason,
-      }).catch(() => {});
-      require('./gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
+/**
+ * On the vacate date, move the tenant out of every PG database, free the bed,
+ * turn off the tenant login, and remove the face from the reader.
+ */
+async function runAutoVacate() {
+  const { Hostel } = require('../models');
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const today = dayjs().format('YYYY-MM-DD');
+  const hostels = await Hostel.findAll({ attributes: ['id', 'name', 'database_name', 'status'] });
+  let vacatedCount = 0;
 
-      vacatedCount += 1;
+  for (const hostel of hostels) {
+    if (hostel.status === 'pending_approval') continue;
+    let ctx;
+    try {
+      ctx = await getModelsForHostel(hostel);
     } catch (err) {
-      if (t) {
-        try { await t.rollback(); } catch { /* ignore */ }
-      }
-      logger.warn(`[autoVacate] Failed for tenant ${item.tenantId}: ${err.message}`);
+      logger.warn(`[autoVacate] ${hostel.name} skipped: ${err.message}`);
+      continue;
+    }
+    if (!ctx.models?.Tenant) continue;
+    const where = {
+      status: 'active',
+      move_out_date: { [Op.ne]: null, [Op.lte]: today },
+    };
+    if (!ctx.isolated) where.hostel_id = hostel.id;
+    const due = await ctx.models.Tenant.findAll({ where });
+    for (const tenant of due) {
+      const done = await vacateOne(ctx.models, tenant, tenant.move_out_date || today);
+      if (done) vacatedCount += 1;
     }
   }
 
   if (vacatedCount > 0) {
-    logger.info(`[autoVacate] Moved ${vacatedCount} tenant(s) to archive based on vacate notice date`);
+    logger.info(`[autoVacate] Moved ${vacatedCount} tenant(s) out on their vacate date`);
   }
   return vacatedCount;
 }
