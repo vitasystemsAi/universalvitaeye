@@ -300,6 +300,7 @@ const TenantFormPage = () => {
     setSelectedBed({ room, bed });
     setValue('room_id', room.id);
     setValue('bed_id', bed.id);
+    if (room.room_type) setValue('room_type', room.room_type);
     if (!isEdit) setValue('monthly_rent', Number(room.rent) || 0);
     clearErrors('bed_id');
     setBlueprintOpen(false);
@@ -1189,15 +1190,17 @@ const TenantFormPage = () => {
                         fullWidth
                         variant={selectedBed ? 'outlined' : 'contained'}
                         startIcon={<MeetingRoomIcon />}
-                        disabled={!roomType}
-                        onClick={() => setBlueprintOpen(true)}
+                        onClick={() => {
+                          if (!hostelId && hostels[0]) setValue('hostel_id', hostels[0].id);
+                          setBlueprintOpen(true);
+                        }}
                         sx={{ height: 56 }}
                       >
                         {selectedBed ? 'Change Bed' : 'View Available Rooms'}
                       </Button>
                       <input type="hidden" {...register('bed_id', { required: 'Pick a bed' })} />
                       <FormHelperText error={!!errors.bed_id} sx={{ mx: 1.75 }}>
-                        {errors.bed_id ? 'Bed selection is required' : (!roomType ? 'Select a room type first' : ' ')}
+                        {errors.bed_id ? 'Bed selection is required' : 'Open this any time to see which beds are free.'}
                       </FormHelperText>
                     </Grid>
                     {selectedBed && (
@@ -1507,8 +1510,8 @@ const TenantFormPage = () => {
       <RoomBlueprintDialog
         open={blueprintOpen}
         onClose={() => setBlueprintOpen(false)}
-        rooms={isEdit ? rooms : roomsOfType}
-        roomTypeLabel={isEdit ? 'this PG' : (ROOM_TYPES.find((t) => t.value === roomType)?.label || '')}
+        rooms={isEdit || !roomType ? rooms : roomsOfType}
+        roomTypeLabel={isEdit || !roomType ? 'this PG' : (ROOM_TYPES.find((t) => t.value === roomType)?.label || '')}
         hostelName={selectedHostel?.name}
         selectedBedId={selectedBed?.bed.id}
         allowBedId={isEdit ? getValues('bed_id') : undefined}
