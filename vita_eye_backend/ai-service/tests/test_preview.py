@@ -13,3 +13,22 @@ def test_preview_jpeg_fits_the_monitoring_wall():
     assert max(size) <= 960
     assert scaled[0]["bbox"][0] < 100
     assert scaled[0]["bbox"][2] < 300
+    assert scaled[0]["caption"] == "Unrecognized"
+
+
+def test_preview_jpeg_burns_suspended_caption():
+    frame = np.full((480, 640, 3), 40, dtype=np.uint8)
+    faces = [{
+        "trackId": "t2",
+        "bbox": [80, 90, 120, 140],
+        "label": "KNOWN",
+        "personId": "p1",
+        "personName": "Ravi",
+        "personStatus": "SUSPENDED",
+        "similarity": 0.7,
+        "quality": 0.9,
+    }]
+    encoded = preview_jpeg(frame, faces)
+    assert encoded is not None
+    _jpeg, _size, scaled = encoded
+    assert scaled[0]["caption"] == "Ravi · Suspended"

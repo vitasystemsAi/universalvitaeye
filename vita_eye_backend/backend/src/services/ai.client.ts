@@ -33,6 +33,7 @@ export interface FrameFace {
   personId: string | null;
   personName?: string | null;
   personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null;
+  caption?: string | null;
   similarity: number | null;
   quality: number;
 }

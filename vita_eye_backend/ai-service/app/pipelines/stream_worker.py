@@ -45,23 +45,101 @@ def redact(url: str) -> str:
     return f"{scheme}://***@{rest.split('@', 1)[1]}"
 
 
+_LABEL_BGR = {
+    "KNOWN": (52, 211, 153),
+    "UNKNOWN": (113, 113, 248),
+    "UNCERTAIN": (36, 191, 251),
+    "LOW_QUALITY": (182, 152, 139),
+    "PENDING": (250, 165, 96),
+}
+_STATUS_BGR = {
+    "SUSPENDED": (36, 191, 251),
+    "INACTIVE": (182, 152, 139),
+}
+
+
+def _preview_caption(face: dict) -> str:
+    caption = face.get("caption")
+    if isinstance(caption, str) and caption.strip():
+        return caption.strip()
+    label = str(face.get("label") or "PENDING")
+    name = face.get("personName")
+    status = face.get("personStatus")
+    if label == "KNOWN" and name:
+        if status == "SUSPENDED":
+            return f"{name} · Suspended"
+        if status == "INACTIVE":
+            return f"{name} · Inactive"
+        return str(name)
+    return {
+        "KNOWN": "Registered",
+        "UNKNOWN": "Unrecognized",
+        "UNCERTAIN": "Uncertain",
+        "LOW_QUALITY": "Low quality",
+        "PENDING": "Verifying…",
+    }.get(label, label)
+
+
+def _draw_live_labels(image, faces: list[dict]) -> None:
+    """Burn Registered / Suspended / Unrecognized onto the JPEG so the wall always shows status."""
+    if not faces:
+        return
+    height, width = image.shape[:2]
+    thickness = max(2, round(width / 320))
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = max(0.45, width / 900)
+    for face in faces:
+        bbox = face.get("bbox") or []
+        if len(bbox) != 4:
+            continue
+        x, y, w, h = (int(round(float(v))) for v in bbox)
+        x = max(0, min(x, width - 1))
+        y = max(0, min(y, height - 1))
+        w = max(1, min(w, width - x))
+        h = max(1, min(h, height - y))
+        label = str(face.get("label") or "PENDING")
+        status = face.get("personStatus")
+        color = _STATUS_BGR.get(status) if label == "KNOWN" and status in _STATUS_BGR else _LABEL_BGR.get(label, (250, 165, 96))
+        cv2.rectangle(image, (x, y), (x + w, y + h), color, thickness, cv2.LINE_AA)
+        text = _preview_caption(face)
+        (tw, th), baseline = cv2.getTextSize(text, font, font_scale, max(1, thickness - 1))
+        pad = max(3, thickness)
+        top = max(0, y - th - baseline - pad * 2)
+        cv2.rectangle(image, (x, top), (min(width - 1, x + tw + pad * 2), y), color, -1, cv2.LINE_AA)
+        cv2.putText(
+            image,
+            text,
+            (x + pad, y - pad - baseline),
+            font,
+            font_scale,
+            (5, 8, 15),
+            max(1, thickness - 1),
+            cv2.LINE_AA,
+        )
+
+
 def preview_jpeg(frame, faces: list[dict]) -> Optional[tuple[bytes, list[int], list[dict]]]:
-    """Downscale a frame for the monitoring wall and scale face boxes to match."""
+    """Downscale a frame for the monitoring wall, burn in status labels, and scale face boxes."""
     height, width = frame.shape[:2]
     scale = min(1.0, PREVIEW_MAX_EDGE / max(height, width))
     image = frame
     if scale < 1:
         image = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 46])
-    if not ok:
-        return None
+    else:
+        image = frame.copy()
     scaled: list[dict] = []
     for face in faces:
         scaled.append({
             **face,
             "bbox": [round(float(v) * scale, 1) for v in face["bbox"]],
             "personName": face.get("personName"),
+            "personStatus": face.get("personStatus"),
+            "caption": face.get("caption") or _preview_caption(face),
         })
+    _draw_live_labels(image, scaled)
+    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 46])
+    if not ok:
+        return None
     return buf.tobytes(), [int(image.shape[1]), int(image.shape[0])], scaled
 
 

@@ -56,14 +56,16 @@ function FaceOverlay({
         const restricted = f.label === 'KNOWN' && (f.personStatus === 'SUSPENDED' || f.personStatus === 'INACTIVE');
         const color = restricted ? (f.personStatus === 'SUSPENDED' ? '#fbbf24' : '#94a3b8') : FACE_COLORS[f.label];
         const standing = f.personStatus === 'SUSPENDED' ? ' · Suspended' : f.personStatus === 'INACTIVE' ? ' · Inactive' : '';
-        const label = f.label === 'KNOWN' && f.personName ? `${f.personName}${standing}` : FACE_LABELS[f.label];
-        const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' ? ` ${f.similarity.toFixed(2)}` : '';
-        const fs = Math.max(12, frameSize[0] / 55);
+        const label =
+          f.caption?.trim() ||
+          (f.label === 'KNOWN' && f.personName ? `${f.personName}${standing}` : FACE_LABELS[f.label]);
+        const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' && !f.caption ? ` ${f.similarity.toFixed(2)}` : '';
+        const fs = Math.max(14, frameSize[0] / 48);
         return (
           <g key={f.trackId}>
-            <rect x={x} y={y} width={w} height={h} fill="none" stroke={color} strokeWidth={Math.max(2, frameSize[0] / 320)} rx="4" />
-            <rect x={x} y={Math.max(0, y - fs * 1.6)} width={Math.max(w, (label.length + sim.length) * fs * 0.62)} height={fs * 1.5} fill={color} opacity="0.9" rx="3" />
-            <text x={x + fs * 0.3} y={Math.max(fs * 1.1, y - fs * 0.45)} fontSize={fs} fill="#05080f" fontWeight="600" fontFamily="system-ui, sans-serif">
+            <rect x={x} y={y} width={w} height={h} fill="none" stroke={color} strokeWidth={Math.max(3, frameSize[0] / 280)} rx="4" />
+            <rect x={x} y={Math.max(0, y - fs * 1.7)} width={Math.max(w, (label.length + sim.length) * fs * 0.58)} height={fs * 1.55} fill={color} opacity="0.95" rx="3" />
+            <text x={x + fs * 0.3} y={Math.max(fs * 1.15, y - fs * 0.4)} fontSize={fs} fill="#05080f" fontWeight="700" fontFamily="system-ui, sans-serif">
               {label}
               {sim}
             </text>

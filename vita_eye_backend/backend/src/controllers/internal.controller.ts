@@ -86,6 +86,8 @@ const previewFace = z.object({
   label: z.enum(['KNOWN', 'UNKNOWN', 'UNCERTAIN', 'LOW_QUALITY', 'PENDING']),
   personId: z.string().uuid().nullable().optional(),
   personName: z.string().max(160).nullable().optional(),
+  personStatus: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE']).nullable().optional(),
+  caption: z.string().max(200).nullable().optional(),
   similarity: z.number().min(-1).max(1).nullable().optional(),
   quality: z.number().min(0).max(1).optional(),
 });
@@ -116,6 +118,8 @@ export async function cameraPreview(req: Request, res: Response) {
     ...f,
     personId: f.label === 'KNOWN' ? (f.personId ?? null) : null,
     personName: f.label === 'KNOWN' ? (f.personName ?? null) : null,
+    personStatus: f.label === 'KNOWN' ? (f.personStatus ?? null) : null,
+    caption: f.caption ?? null,
     similarity: f.similarity ?? null,
   }));
   const payload = { cameraId: id, image: jpeg, faces, frameSize: body.frameSize };

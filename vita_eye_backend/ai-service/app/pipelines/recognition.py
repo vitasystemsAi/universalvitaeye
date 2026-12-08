@@ -14,8 +14,17 @@ from app.models.schemas import Policy
 from app.pipelines.classifier import classify, resolve_uncertain
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
 from app.pipelines.zones import Zone, crop_window, face_in_zones, shift_row
-from app.services.face_engine import DetectedFace, FaceEngine
+from app.services.face_engine import DetectedFace, FaceEngine, _merge_faces
 from app.services.gallery import Gallery, GalleryStore
+
+# Live wall labels for a one-frame glance (no track yet / outside the alert zone).
+_LIVE_LABELS = {
+    "KNOWN": "Registered",
+    "UNKNOWN": "Unrecognized",
+    "UNCERTAIN": "Uncertain",
+    "LOW_QUALITY": "Low quality",
+    "PENDING": "Verifying…",
+}
 
 
 SCENE_MAX_SIDE = 1920
@@ -116,7 +125,9 @@ class RecognitionPipeline:
         tracker, lock = self._camera(camera_id)
 
         with self.engine.slot():
-            faces = self._detect_in_zones(img, policy, zones)
+            # Full-frame detect so the live wall can label every visible person. Zones only gate
+            # which faces create alerts — a tight doorway zone must not hide lobby faces.
+            faces = self._detect_faces(img, policy, zones)
             analysed = []
             for f in faces:
                 aligned, q = self.engine.analyse(img, f, policy.min_face_size, policy.min_detection_score)
@@ -126,20 +137,25 @@ class RecognitionPipeline:
 
         face_results = []
         events = []
+        shape = img.shape
         with lock:
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
                     decision = self._confirm_uncertain(gone, decision, gallery, policy)
                     events.append(self._event(gone, decision, gone.last_seen, policy))
+
+            in_zone = [row for row in analysed if face_in_zones(zones, row[0].bbox, shape)]
+            out_zone = [row for row in analysed if not face_in_zones(zones, row[0].bbox, shape)]
+
             tracks = tracker.assign(
-                [f.bbox for f, *_ in analysed],
+                [f.bbox for f, *_ in in_zone],
                 now,
                 policy,
-                [emb if ok else None for (_, _, ok, emb) in analysed],
+                [emb if ok else None for (_, _, ok, emb) in in_zone],
             )
             matched = []
-            for (f, q, ok, emb), track in zip(analysed, tracks):
+            for (f, q, ok, emb), track in zip(in_zone, tracks):
                 probe = track_probe(track, emb, q.score, now, policy) if emb is not None else None
                 person_id, best, second = gallery.match(probe) if probe is not None else (None, None, None)
                 label = classify(ok, best, second, policy, gallery.person_count)
@@ -207,20 +223,70 @@ class RecognitionPipeline:
                 if display != "KNOWN":
                     disp_person = None
                 face_results.append(
-                    {
-                        "trackId": track.id,
-                        "bbox": list(f.bbox),
-                        "label": display,
-                        "personId": disp_person,
-                        "personName": gallery.name_for(disp_person) if display == "KNOWN" else None,
-                        "personStatus": gallery.status_for(disp_person) if display == "KNOWN" else None,
-                        "similarity": None if disp_sim is None else round(disp_sim, 4),
-                        "quality": round(q.score, 4),
-                    }
+                    self._face_payload(
+                        track.id,
+                        f.bbox,
+                        display,
+                        disp_person,
+                        gallery,
+                        disp_sim,
+                        q.score,
+                    )
+                )
+
+            # People outside the alert zone still get a live label (Registered / Suspended /
+            # Unrecognized) so the wall always indicates who is on camera.
+            for f, q, ok, emb in out_zone:
+                person_id, best, second = gallery.match(emb) if emb is not None else (None, None, None)
+                label = classify(ok, best, second, policy, gallery.person_count)
+                pid = person_id if label == "KNOWN" else None
+                face_results.append(
+                    self._face_payload(
+                        f"viz-{int(f.bbox[0])}-{int(f.bbox[1])}-{int(f.bbox[2])}-{int(f.bbox[3])}",
+                        f.bbox,
+                        label,
+                        pid,
+                        gallery,
+                        best,
+                        q.score,
+                    )
                 )
 
         h, w = img.shape[:2]
         return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}
+
+    def _face_payload(
+        self,
+        track_id: str,
+        bbox: tuple[int, int, int, int],
+        display: str,
+        person_id: Optional[str],
+        gallery: Gallery,
+        similarity: Optional[float],
+        quality: float,
+    ) -> dict:
+        known = display == "KNOWN" and person_id
+        return {
+            "trackId": track_id,
+            "bbox": list(bbox),
+            "label": display,
+            "personId": person_id if known else None,
+            "personName": gallery.name_for(person_id) if known else None,
+            "personStatus": gallery.status_for(person_id) if known else None,
+            "similarity": None if similarity is None else round(float(similarity), 4),
+            "quality": round(quality, 4),
+            "caption": self._caption(display, gallery.name_for(person_id) if known else None, gallery.status_for(person_id) if known else None),
+        }
+
+    @staticmethod
+    def _caption(label: str, person_name: Optional[str], person_status: Optional[str]) -> str:
+        if label == "KNOWN" and person_name:
+            if person_status == "SUSPENDED":
+                return f"{person_name} · Suspended"
+            if person_status == "INACTIVE":
+                return f"{person_name} · Inactive"
+            return person_name
+        return _LIVE_LABELS.get(label, label)
 
     def _confirm_uncertain(self, track: Track, decision: Decision, gallery: Gallery, policy: Policy) -> Decision:
         """Re-check Uncertain against the gallery within the same frame budget.
@@ -240,16 +306,20 @@ class RecognitionPipeline:
         label, pid, conf = resolve_uncertain(person_id, best, second, policy, gallery.person_count)
         return Decision(label, pid, conf, decision.quality, decision.frames_observed)
 
-    def _detect_in_zones(self, img: np.ndarray, policy: Policy, zones: Optional[Sequence[Zone]]) -> list[DetectedFace]:
+    def _detect_faces(self, img: np.ndarray, policy: Policy, zones: Optional[Sequence[Zone]]) -> list[DetectedFace]:
+        """Detect everyone in the picture; optionally merge a zone crop for distant doorway faces."""
+        faces = self.engine.detect(img, policy.min_detection_score)
         window = crop_window(img.shape, zones)
         if window is None:
-            faces = self.engine.detect(img, policy.min_detection_score)
-        else:
-            x0, y0, x1, y1 = window
-            faces = self.engine.detect(np.ascontiguousarray(img[y0:y1, x0:x1]), policy.min_detection_score)
-            for face in faces:
-                shift_row(face.row, x0, y0)
-        return [face for face in faces if face_in_zones(zones, face.bbox, img.shape)]
+            return faces
+        x0, y0, x1, y1 = window
+        # Skip a second pass when the zone already covers almost the whole frame.
+        if (x1 - x0) * (y1 - y0) >= 0.85 * img.shape[0] * img.shape[1]:
+            return faces
+        cropped = self.engine.detect(np.ascontiguousarray(img[y0:y1, x0:x1]), policy.min_detection_score)
+        for face in cropped:
+            shift_row(face.row, x0, y0)
+        return _merge_faces(faces, cropped)
 
     def _event(self, track: Track, decision: Decision, at: float, policy: Policy) -> dict:
         scene = face = None

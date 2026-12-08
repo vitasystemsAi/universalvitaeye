@@ -244,6 +244,8 @@ export interface FrameFace {
   personId: string | null;
   personName: string | null;
   personStatus?: PersonStatus | null;
+  /** Ready-made live label, e.g. "Ravi · Suspended" or "Unrecognized". */
+  caption?: string | null;
   similarity: number | null;
   quality: number;
 }
