@@ -104,14 +104,8 @@ export async function recordEvents(organizationId: string, camera: Camera, event
       const fresh = await redis.set(cooldownKey, '1', 'EX', settings.events.knownCooldownSec, 'NX');
       if (!fresh) continue;
     }
-    // Stop the same walk-through from flooding Live detections when AI tracks break and re-emit.
-    // AI embedding memory is the primary dedupe; this short same-camera gate is a safety net only.
-    if (eventType === 'UNKNOWN' && settings.events.unknownCooldownSec > 0) {
-      const windowSec = Math.min(15, Math.max(8, Math.floor(settings.events.unknownCooldownSec / 8)));
-      cooldownKey = `vita:cooldown:unknown:${camera.id}`;
-      const fresh = await redis.set(cooldownKey, '1', 'EX', windowSec, 'NX');
-      if (!fresh) continue;
-    }
+    // Do not apply a per-camera UNKNOWN cooldown here: two different people walking in together
+    // must both be stored. Same-stranger repeats are suppressed in the AI tracker memory.
 
     const files: Array<{ type: EvidenceType; file: Awaited<ReturnType<typeof writeEvidenceFile>> }> = [];
     try {

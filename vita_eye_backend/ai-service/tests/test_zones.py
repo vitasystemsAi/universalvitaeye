@@ -59,14 +59,12 @@ def _pipeline(engine):
     return RecognitionPipeline(engine, GalleryStore(lambda org, known: {"version": "1", "templates": []}, engine.model_version))
 
 
-def test_face_outside_the_area_still_gets_a_live_label(engine):
-    """Alert zones must not hide live indication — only events stay zone-gated."""
+def test_face_outside_the_configured_zone_is_still_tracked(engine):
+    """Zones boost doorway crops; they must not hide a second person from detection."""
     pipeline = _pipeline(engine)
     out = pipeline.process(_scene(), "org", "cam-zone-out", "1", Policy(), now=1.0, zones=[RIGHT_HALF])
-    assert out["events"] == []
     assert len(out["faces"]) == 1
-    assert out["faces"][0]["label"] in {"UNKNOWN", "UNCERTAIN", "LOW_QUALITY", "PENDING"}
-    assert "Unrecognized" in (out["faces"][0].get("caption") or "Unrecognized") or out["faces"][0]["label"] != "UNKNOWN"
+    assert out["faces"][0]["label"] in {"UNKNOWN", "UNCERTAIN", "LOW_QUALITY", "PENDING", "KNOWN"}
 
 
 def test_face_inside_the_area_keeps_frame_coordinates(engine):

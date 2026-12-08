@@ -13,7 +13,7 @@ import numpy as np
 from app.models.schemas import Policy
 from app.pipelines.classifier import classify, resolve_uncertain
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
-from app.pipelines.zones import Zone, crop_window, face_in_zones, shift_row
+from app.pipelines.zones import Zone, crop_window, shift_row
 from app.services.face_engine import DetectedFace, FaceEngine, _merge_faces
 from app.services.gallery import Gallery, GalleryStore
 
@@ -61,13 +61,23 @@ def _encode(img: np.ndarray, quality: int) -> bytes:
     return buf.tobytes() if ok else b""
 
 
-def _scene_jpeg(img: np.ndarray, bbox: tuple[int, int, int, int]) -> bytes:
-    """Full frame with the detected face outlined, capped at SCENE_MAX_SIDE."""
+def _scene_jpeg(
+    img: np.ndarray,
+    bbox: tuple[int, int, int, int],
+    other_bboxes: Optional[Sequence[tuple[int, int, int, int]]] = None,
+) -> bytes:
+    """Full frame with every face found in that shot outlined (subject highlighted)."""
     h, w = img.shape[:2]
     scale = min(1.0, SCENE_MAX_SIDE / max(h, w))
     scene = cv2.resize(img, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else img.copy()
-    x, y, bw, bh = (round(v * scale) for v in bbox)
     thickness = max(2, round(max(scene.shape[:2]) / 400))
+    # Other people first (cyan), then the event subject (orange) on top.
+    for other in other_bboxes or ():
+        if other == bbox:
+            continue
+        ox, oy, ow, oh = (round(v * scale) for v in other)
+        cv2.rectangle(scene, (ox, oy), (ox + ow, oy + oh), (255, 200, 0), max(1, thickness - 1), cv2.LINE_AA)
+    x, y, bw, bh = (round(v * scale) for v in bbox)
     cv2.rectangle(scene, (x, y), (x + bw, y + bh), (0, 200, 255), thickness, cv2.LINE_AA)
     return _encode(scene, 85)
 
@@ -125,8 +135,8 @@ class RecognitionPipeline:
         tracker, lock = self._camera(camera_id)
 
         with self.engine.slot():
-            # Full-frame detect so the live wall can label every visible person. Zones only gate
-            # which faces create alerts — a tight doorway zone must not hide lobby faces.
+            # Full-frame detect (+ zone crop merge) so every visible person can be labeled and
+            # can raise their own event. Two people in one doorway must become two tracks.
             faces = self._detect_faces(img, policy, zones)
             analysed = []
             for f in faces:
@@ -137,25 +147,22 @@ class RecognitionPipeline:
 
         face_results = []
         events = []
-        shape = img.shape
         with lock:
+            frame_bboxes = [row[0].bbox for row in analysed]
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
                     decision = self._confirm_uncertain(gone, decision, gallery, policy)
-                    events.append(self._event(gone, decision, gone.last_seen, policy))
-
-            in_zone = [row for row in analysed if face_in_zones(zones, row[0].bbox, shape)]
-            out_zone = [row for row in analysed if not face_in_zones(zones, row[0].bbox, shape)]
+                    events.append(self._event(gone, decision, gone.last_seen, policy, frame_bboxes))
 
             tracks = tracker.assign(
-                [f.bbox for f, *_ in in_zone],
+                [f.bbox for f, *_ in analysed],
                 now,
                 policy,
-                [emb if ok else None for (_, _, ok, emb) in in_zone],
+                [emb if ok else None for (_, _, ok, emb) in analysed],
             )
             matched = []
-            for (f, q, ok, emb), track in zip(in_zone, tracks):
+            for (f, q, ok, emb), track in zip(analysed, tracks):
                 probe = track_probe(track, emb, q.score, now, policy) if emb is not None else None
                 person_id, best, second = gallery.match(probe) if probe is not None else (None, None, None)
                 label = classify(ok, best, second, policy, gallery.person_count)
@@ -215,11 +222,10 @@ class RecognitionPipeline:
                 decision = tracker.evaluate(track, policy, now)
                 if decision:
                     decision = self._confirm_uncertain(track, decision, gallery, policy)
-                    events.append(self._event(track, decision, now, policy))
+                    events.append(self._event(track, decision, now, policy, frame_bboxes))
 
                 display, disp_person, disp_sim = track.display_label()
                 # Show Unrecognized on the live box as soon as the track majority says so.
-                # Event emit still waits for the unknown frame floor inside the tracker.
                 if display != "KNOWN":
                     disp_person = None
                 face_results.append(
@@ -230,24 +236,6 @@ class RecognitionPipeline:
                         disp_person,
                         gallery,
                         disp_sim,
-                        q.score,
-                    )
-                )
-
-            # People outside the alert zone still get a live label (Registered / Suspended /
-            # Unrecognized) so the wall always indicates who is on camera.
-            for f, q, ok, emb in out_zone:
-                person_id, best, second = gallery.match(emb) if emb is not None else (None, None, None)
-                label = classify(ok, best, second, policy, gallery.person_count)
-                pid = person_id if label == "KNOWN" else None
-                face_results.append(
-                    self._face_payload(
-                        f"viz-{int(f.bbox[0])}-{int(f.bbox[1])}-{int(f.bbox[2])}-{int(f.bbox[3])}",
-                        f.bbox,
-                        label,
-                        pid,
-                        gallery,
-                        best,
                         q.score,
                     )
                 )
@@ -321,10 +309,18 @@ class RecognitionPipeline:
             shift_row(face.row, x0, y0)
         return _merge_faces(faces, cropped)
 
-    def _event(self, track: Track, decision: Decision, at: float, policy: Policy) -> dict:
+    def _event(
+        self,
+        track: Track,
+        decision: Decision,
+        at: float,
+        policy: Policy,
+        frame_bboxes: Optional[Sequence[tuple[int, int, int, int]]] = None,
+    ) -> dict:
         scene = face = None
         if policy.capture_evidence and decision.event_type != "KNOWN" and track.evidence_frame is not None and track.evidence_bbox is not None:
-            scene = base64.b64encode(_scene_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
+            others = [b for b in (frame_bboxes or ()) if b != track.evidence_bbox]
+            scene = base64.b64encode(_scene_jpeg(track.evidence_frame, track.evidence_bbox, others)).decode()
             face = base64.b64encode(_closeup_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
         track.evidence_frame = None
         track.evidence_bbox = None
