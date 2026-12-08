@@ -34,29 +34,36 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { listAcross, pageRows } = require('../helpers/deskDb');
-    const listed = await listAcross(req, 'Complaint', async (ctx) => {
-      const where = {};
-      if (req.query.status) where.status = req.query.status;
-      if (req.query.priority) where.priority = req.query.priority;
-      if (req.query.tenantId) where.tenant_id = req.query.tenantId;
-      if (req.user.role === 'tenant') {
-        const profile = await getTenantProfile(req.user.id);
-        where.tenant_id = profile?.id || 0;
-      }
-      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description']));
-      return {
-        where,
-        include: [
-          { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
-          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
-          { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
-        ],
-        order: getSort(req.query, ['created_at']),
-      };
+    const { page, limit, offset } = getPagination(req.query);
+    let where = {};
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    if (req.query.status) where.status = req.query.status;
+    if (req.query.priority) where.priority = req.query.priority;
+    if (req.query.tenantId) where.tenant_id = req.query.tenantId;
+    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description']));
+
+    const scoped = await applyTenantScope(req, res, where);
+    if (scoped.forbidden) return scoped.response;
+    where = scoped.where;
+
+    const staffScoped = await applyStaffJobScope(req, res, where);
+    if (staffScoped.forbidden) return staffScoped.response;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, staffScoped.where);
+
+    const { count, rows } = await Complaint.findAndCountAll({
+      where,
+      include: [
+        { model: Tenant, as: 'tenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }] },
+        { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
+        { model: Room, as: 'room', attributes: ['id', 'room_number'] },
+        { model: ComplaintTimeline, as: 'timeline' },
+      ],
+      order: getSort(req.query, ['created_at']),
+      limit,
+      offset,
     });
-    const page = pageRows(listed, req.query);
-    return paginated(res, page.rows, page);
+    const sla = require('../services/complaintSla');
+    return paginated(res, rows.map((row) => sla.decorate(row)), { page, limit, total: count });
   } catch (err) {
     next(err);
   }

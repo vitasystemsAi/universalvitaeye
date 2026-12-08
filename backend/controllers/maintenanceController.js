@@ -35,24 +35,26 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { listAcross, pageRows } = require('../helpers/deskDb');
-    const listed = await listAcross(req, 'Maintenance', (ctx) => {
-      const where = {};
-      if (req.query.status) where.status = req.query.status;
-      if (req.query.type) where.type = req.query.type;
-      if (req.query.scheduledDate) where.scheduled_date = req.query.scheduledDate;
-      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description', 'vendor']));
-      return {
-        where,
-        include: [
-          { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
-          { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
-        ],
-        order: getSort(req.query, ['scheduled_date', 'created_at']),
-      };
+    const { page, limit, offset } = getPagination(req.query);
+    let where = {};
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    if (req.query.status) where.status = req.query.status;
+    if (req.query.type) where.type = req.query.type;
+    if (req.query.scheduledDate) where.scheduled_date = req.query.scheduledDate;
+    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'description', 'vendor']));
+
+    const staffScoped = await applyStaffJobScope(req, res, where);
+    if (staffScoped.forbidden) return staffScoped.response;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, staffScoped.where);
+
+    const { count, rows } = await Maintenance.findAndCountAll({
+      where,
+      include: includes,
+      order: getSort(req.query, ['scheduled_date', 'created_at']),
+      limit,
+      offset,
     });
-    const page = pageRows(listed, req.query);
-    return paginated(res, page.rows, page);
+    return paginated(res, rows, { page, limit, total: count });
   } catch (err) {
     next(err);
   }

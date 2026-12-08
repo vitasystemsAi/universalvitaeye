@@ -26,19 +26,39 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { listAcross, pageRows } = require('../helpers/deskDb');
-    const listed = await listAcross(req, 'Notice', (ctx) => {
-      const where = {};
-      if (req.query.type) where.type = req.query.type;
-      if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'content']));
-      return {
-        where,
-        include: [{ model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false }],
-        order: getSort(req.query, ['created_at']),
-      };
+    const { page, limit, offset } = getPagination(req.query);
+    let where = {};
+    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    if (req.query.type) where.type = req.query.type;
+    if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'content']));
+
+    if (req.user.role === 'tenant') {
+      const tenant = await getTenantProfile(req.user.id);
+      if (!tenant) return error(res, 'Tenant profile not found', 404);
+      where.hostel_id = tenant.hostel_id;
+      const room = tenant.room_id ? await Room.findByPk(tenant.room_id) : null;
+      const { Op } = require('sequelize');
+      const audience = [
+        { is_emergency: true },
+        { target_floor: null, target_room_id: null },
+      ];
+      if (room) audience.push({ target_floor: room.floor, target_room_id: null });
+      if (tenant.room_id) audience.push({ target_room_id: tenant.room_id });
+      where[Op.or] = audience;
+    }
+
+    const staffScoped = await applyStaffHostelScope(req, res, where);
+    if (staffScoped.forbidden) return staffScoped.response;
+    where = await require('../helpers/hostelAccess').applyHostelScope(req, staffScoped.where);
+
+    const { count, rows } = await Notice.findAndCountAll({
+      where,
+      include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
+      order: getSort(req.query, ['created_at']),
+      limit,
+      offset,
     });
-    const page = pageRows(listed, req.query);
-    return paginated(res, page.rows, page);
+    return paginated(res, rows, { page, limit, total: count });
   } catch (err) {
     next(err);
   }
