@@ -89,6 +89,19 @@ def test_unknown_confirmed_in_frame_after_one_quota():
     assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
 
 
+def test_unknown_waits_for_minimum_on_screen_age():
+    tr = CameraTracker()
+    e = unit(11)
+    # Three frames packed into 0.2s — quota met, age gate still blocks spam from flicker tracks.
+    for i, t in enumerate((0.0, 0.1, 0.2)):
+        _, d = feed(tr, "UNKNOWN", t, sim=0.05, emb=e)
+        if i < 2:
+            assert d is None
+    assert d is None
+    _, decision = feed(tr, "UNKNOWN", 0.5, sim=0.05, emb=e)
+    assert decision is not None and decision.event_type == "UNKNOWN"
+
+
 def test_unknown_leaving_after_one_look_is_not_recorded():
     tr = CameraTracker()
     e = unit(7)
@@ -105,8 +118,8 @@ def test_unknown_finalize_records_when_quota_already_met():
     e = unit(8)
     (track,) = tr.assign([BOX], 0.0, P)
     for i in range(3):
-        track.observations.append(Observation(float(i), "UNKNOWN", None, 0.05, 0.8, e))
-        track.last_seen = float(i)
+        track.observations.append(Observation(float(i) * 0.3, "UNKNOWN", None, 0.05, 0.8, e))
+        track.last_seen = float(i) * 0.3
     gone = tr.expire(20.0, P)
     assert [t.id for t in gone] == [track.id]
     decision = tr.finalize(gone[0], P)

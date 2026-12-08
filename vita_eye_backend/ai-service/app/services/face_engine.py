@@ -107,10 +107,12 @@ class FaceEngine:
 
         # Reject objects before they can suppress the distance pass or a valid overlapping face.
         found = candidates(1.0, MAX_DETECT_SIDE)
+        largest = max((min(face.bbox[2], face.bbox[3]) for face in found), default=0)
         long_side = max(img.shape[:2])
-        # Always upscale when the frame has headroom. A close face used to skip this pass and
-        # hide companions farther back in the same doorway / corridor.
-        if long_side < DISTANCE_DETECT_SIDE:
+        # Upscale when nobody is close, or when only one face was found so a far companion is
+        # not hidden by a near person. Skip when two+ faces are already clear (keeps FPS up).
+        need_distance = largest < DISTANCE_FACE_PX or len(found) < 2
+        if need_distance and long_side < DISTANCE_DETECT_SIDE:
             scale = min(1.6, DISTANCE_DETECT_SIDE / float(long_side))
             if scale > 1.08:
                 found = _merge_faces(found, candidates(scale, DISTANCE_DETECT_SIDE))

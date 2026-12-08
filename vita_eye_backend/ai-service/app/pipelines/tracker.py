@@ -10,10 +10,10 @@ escaping unrecorded:
   whatever usable observations it collected (the event carries ``frames_observed``).
 
 Each track emits at most one event. Unrecognized faces confirm in-frame after one agreeing
-quota (at least two usable frames) so identity is reported while the person is still visible,
-not only after they leave. A single-frame flash still cannot alert. Unknown faces are
-de-duplicated against a short-term memory of recently reported unknown embeddings on the
-same camera.
+quota (at least three usable frames and a short on-screen age) so identity is reported while
+the person is still visible, not only after they leave. Broken tracks of the same stranger
+are de-duplicated against a short-term memory of recently reported unknown embeddings on the
+same camera (matched with a softer threshold than registered identity).
 """
 from __future__ import annotations
 
@@ -34,8 +34,10 @@ IOU_MATCH = 0.25
 # A person walking through a doorway can shift by nearly two face-widths between samples.
 CENTRE_MATCH_FACTOR = 1.8
 INSTANT_KNOWN_BOOST = 0.08  # similarity above known_threshold that confirms a match from one frame
-# Floor for unrecognized confirmation: blocks one-frame ghosts even when temporal_min_frames is 1.
-UNKNOWN_MIN_FRAMES = 2
+# Floor for unrecognized confirmation: stops flicker tracks from spamming Live detections.
+UNKNOWN_MIN_FRAMES = 3
+# Person must stay visible this long before an unrecognized event can fire.
+UNKNOWN_MIN_AGE_SEC = 0.45
 # A name already on a track is not replaced until the new person wins this many frames in a row.
 NAME_SWITCH_FRAMES = 3
 # Appearance repair: only move a box off its track when the faces clearly crossed.
@@ -209,6 +211,12 @@ def _unknown_frame_quota(policy: Policy) -> int:
     return max(policy.temporal_min_frames, UNKNOWN_MIN_FRAMES)
 
 
+def _unknown_memory_threshold(policy: Policy) -> float:
+    """Same stranger under CCTV pose/lighting drift still matches; registered bar is too strict."""
+    mid = (policy.known_threshold + policy.unknown_threshold) / 2.0
+    return max(0.25, min(mid, policy.known_threshold - 0.04))
+
+
 def centre_close(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
     acx, acy = a[0] + a[2] / 2, a[1] + a[3] / 2
     bcx, bcy = b[0] + b[2] / 2, b[1] + b[3] / 2
@@ -306,9 +314,10 @@ class CameraTracker:
         need = _unknown_frame_quota(policy) if label == "UNKNOWN" else policy.temporal_min_frames
         if len(usable) < need:
             return None
-        # Unrecognized confirms in-frame on the first agreeing quota so Live detections and the
-        # overlay update while the person is still under the camera.
+        # Unrecognized confirms in-frame once the person has been stably visible — not after exit.
         if label == "UNKNOWN" and agreement >= policy.temporal_agreement:
+            if now - track.first_seen < UNKNOWN_MIN_AGE_SEC:
+                return None
             return self._decide(track, usable, policy, now, final=True)
         return self._decide(track, usable, policy, now, final=True)
 
@@ -317,8 +326,8 @@ class CameraTracker:
 
         Someone walking through an entry is often visible for only a couple of samples. A
         registered match is finalised from whatever usable observations it collected. An
-        unrecognized face is finalised only when it already met the unknown frame floor, so a
-        one-frame flash still cannot create an alert on departure.
+        unrecognized face is finalised only when it already met the unknown frame floor and
+        on-screen age, so flicker tracks cannot spam alerts on departure.
         """
         if track.emitted:
             return None
@@ -327,7 +336,12 @@ class CameraTracker:
             return None
         label, _, agreement = _majority(usable)
         if label == "UNKNOWN":
-            if len(usable) < _unknown_frame_quota(policy) or agreement < policy.temporal_agreement:
+            age = track.last_seen - track.first_seen
+            if (
+                len(usable) < _unknown_frame_quota(policy)
+                or agreement < policy.temporal_agreement
+                or age < UNKNOWN_MIN_AGE_SEC
+            ):
                 return None
             return self._decide(track, usable, policy, track.last_seen, final=True)
         return self._decide(track, usable, policy, track.last_seen, final=True)
@@ -378,8 +392,9 @@ class CameraTracker:
         if n == 0:
             return False
         mean = mean / n
+        threshold = _unknown_memory_threshold(policy)
         for _, prev in self.unknown_memory:
-            if float(prev @ mean) >= policy.known_threshold:
+            if float(prev @ mean) >= threshold:
                 return True
         self.unknown_memory.append((now, mean))
         return False

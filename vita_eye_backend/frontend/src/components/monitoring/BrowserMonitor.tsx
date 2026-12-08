@@ -198,6 +198,9 @@ export function RemotePreview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const epoch = useRef(0);
   const facesKey = useRef('');
+  const facesEmptySince = useRef<number | null>(null);
+  /** Hold last boxes through brief AI misses; clear after the person has actually left. */
+  const FACE_HOLD_MS = 2500;
 
   const [faces, setFaces] = useState<FrameFace[]>([]);
   const [frameSize, setFrameSize] = useState<[number, number] | null>(null);
@@ -210,6 +213,7 @@ export function RemotePreview({
     setFaces([]);
     setFrameSize(null);
     facesKey.current = '';
+    facesEmptySince.current = null;
   }, []);
 
   useEffect(() => {
@@ -251,12 +255,25 @@ export function RemotePreview({
         canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
         bitmap.close();
         setHasFrame(true);
-        if (payload.faces && payload.frameSize) {
-          const key = payload.faces.map((face) => `${face.trackId}:${face.label}:${face.bbox.join(',')}:${face.personName ?? ''}`).join('|');
-          if (key !== facesKey.current) {
-            facesKey.current = key;
-            setFaces(payload.faces);
-            setFrameSize(payload.frameSize);
+        if (payload.frameSize) {
+          setFrameSize(payload.frameSize);
+          // Keep the last good boxes when a preview arrives with no faces — brief misses used to
+          // wipe the overlay while the person was still clearly in the live JPEG.
+          if (payload.faces?.length) {
+            facesEmptySince.current = null;
+            const key = payload.faces.map((face) => `${face.trackId}:${face.label}:${face.bbox.join(',')}:${face.personName ?? ''}`).join('|');
+            if (key !== facesKey.current) {
+              facesKey.current = key;
+              setFaces(payload.faces);
+            }
+          } else if (facesKey.current) {
+            const started = facesEmptySince.current ?? Date.now();
+            facesEmptySince.current = started;
+            if (Date.now() - started >= FACE_HOLD_MS) {
+              facesKey.current = '';
+              facesEmptySince.current = null;
+              setFaces([]);
+            }
           }
         }
         pump();

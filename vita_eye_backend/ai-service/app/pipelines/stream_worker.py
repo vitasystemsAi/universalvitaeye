@@ -34,8 +34,8 @@ GALLERY_POLL_SEC = 60
 PREVIEW_MAX_EDGE = 720
 PREVIEW_INTERVAL_SEC = 0.08
 PREVIEW_PROBE_SEC = 1.0
-# Drop stale face overlays so a finished recognition does not label empty later video.
-MARKS_STALE_SEC = 0.75
+# Keep the last good face boxes while inference catches up; clear only after a real gap.
+MARKS_STALE_SEC = 2.5
 
 
 def redact(url: str) -> str:
@@ -282,9 +282,13 @@ class StreamWorker(threading.Thread):
             return
         self.frames_processed += 1
         self.last_frame_at = now
+        faces = list(result.get("faces") or [])
         with self._marks_lock:
-            self._marks = list(result.get("faces") or [])
-            self._marks_at = now
+            # Never wipe boxes on a brief miss — empty results would blank the live overlay
+            # while the person is still in frame and events keep firing.
+            if faces:
+                self._marks = faces
+                self._marks_at = now
         if result["events"]:
             try:
                 self.backend.post_detections(

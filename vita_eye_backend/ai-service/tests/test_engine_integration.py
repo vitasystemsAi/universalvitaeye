@@ -59,7 +59,8 @@ def test_pipeline_confirms_known_and_unknown_with_temporal_verification(engine):
     assert events[0]["evidenceJpegB64"] is None and events[0]["evidenceFaceJpegB64"] is None
 
     frame_b = decode_image(fixture_bytes("person_b_1.jpg"))
-    results_b = [pipe.process(frame_b, "org", "cam-2", "v1", POLICY, now=200.0 + i) for i in range(3)]
+    # Use 0.25s gaps so on-screen age clears the unknown age gate by the third frame.
+    results_b = [pipe.process(frame_b, "org", "cam-2", "v1", POLICY, now=200.0 + i * 0.25) for i in range(3)]
     assert all(r["events"] == [] for r in results_b[:2])
     assert all(r["faces"][0]["label"] == "UNKNOWN" for r in results_b)
     assert results_b[2]["events"], "unrecognized confirms in-frame after the unknown frame floor"
