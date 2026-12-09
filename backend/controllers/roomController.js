@@ -3,7 +3,7 @@ const {
   Room, Bed, Hostel, HostelBlock, User, SupervisorHostel, PropertyMedia,
 } = require('../models');
 const { success, created, paginated, error } = require('../utils/response');
-const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
+const { buildSearchWhere } = require('../utils/pagination');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { createAuditLog } = require('../helpers/audit');
 const masterDb = require('../models');
@@ -132,9 +132,9 @@ const createBedsForRoom = async (BedModel, room, sharingType, transaction) => {
   await BedModel.bulkCreate(beds, { transaction });
 };
 
-const ROOM_ORDER = [['floor', 'ASC'], ['room_number', 'ASC']];
-
 const applyRoomFilters = (where, query) => {
+  if (query.active === 'false') where.is_active = false;
+  else if (query.active === 'true') where.is_active = true;
   if (query.status) where.status = query.status;
   if (query.floor) where.floor = Number(query.floor);
   if (query.roomType) where.room_type = query.roomType;
@@ -149,7 +149,17 @@ const applyRoomFilters = (where, query) => {
   return where;
 };
 
-const roomOrder = (query) => (query.sortBy ? getSort(query, ['room_number', 'floor', 'created_at']) : ROOM_ORDER);
+const roomOrder = (query) => {
+  const allowed = ['room_number', 'floor', 'rent', 'room_type', 'status'];
+  const field = allowed.includes(query.sortBy) ? query.sortBy : null;
+  const dir = String(query.sortOrder || 'asc').toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
+  const naturalNumber = literal('CAST(room_number AS UNSIGNED)');
+  if (!field || field === 'floor') {
+    return [['floor', dir], [naturalNumber, 'ASC'], ['room_number', 'ASC']];
+  }
+  if (field === 'room_number') return [[naturalNumber, dir], ['room_number', dir], ['floor', 'ASC']];
+  return [[field, dir], ['floor', 'ASC'], [naturalNumber, 'ASC'], ['room_number', 'ASC']];
+};
 
 const occupancyFromRooms = (rooms) => {
   const totals = { rooms: rooms.length, beds: 0, occupied: 0, vacant: 0, staying: 0 };
@@ -207,8 +217,9 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { page, offset } = getPagination(req.query);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+    const offset = (page - 1) * limit;
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
     if (ownedIds && hostelId && !ownedIds.includes(hostelId)) {
@@ -217,7 +228,7 @@ exports.getAll = async (req, res, next) => {
     if (ownedIds) {
       const targetIds = hostelId ? [hostelId] : ownedIds;
       const brief = req.query.brief === '1' || req.query.brief === 'true';
-      const bedInclude = { model: null, as: 'beds', attributes: ['id', 'bed_number', 'status'], required: false };
+      const bedInclude = { model: null, as: 'beds', attributes: ['id', 'bed_number', 'status'], required: false, separate: true };
       if (targetIds.length === 1) {
         const ctx = await getModelsForHostel(targetIds[0]);
         if (!ctx.hostel || ctx.hostel.status === 'pending_approval') {
@@ -291,7 +302,7 @@ exports.getAll = async (req, res, next) => {
       const { count, rows } = await RoomModel.findAndCountAll({
         where,
         include: [
-          { model: BedModel, as: 'beds', required: false },
+          { model: BedModel, as: 'beds', required: false, separate: true },
           { model: BlockModel, as: 'block', attributes: ['id', 'name'], required: false },
         ],
         order: roomOrder(req.query),

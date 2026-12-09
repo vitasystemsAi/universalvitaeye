@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import {
   Box, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TablePagination, Paper, Typography, IconButton, Tooltip, Button, alpha,
+  TablePagination, TableSortLabel, Paper, Typography, IconButton, Tooltip, Button, alpha,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -28,6 +28,9 @@ const DataTable = ({
   emptyMessage = 'No records found',
   showActions = true,
   fill = false,
+  sortBy = '',
+  sortOrder = 'asc',
+  onSort,
 }) => {
   if (loading) {
     return <LoadingSkeleton variant="table" rows={rowsPerPage} />;
@@ -78,7 +81,15 @@ const DataTable = ({
                     textTransform: 'uppercase',
                   }}
                 >
-                  {col.headerName}
+                  {col.sortable && onSort ? (
+                    <TableSortLabel
+                      active={sortBy === col.field}
+                      direction={sortBy === col.field ? sortOrder : 'asc'}
+                      onClick={() => onSort(col.field)}
+                    >
+                      {col.headerName}
+                    </TableSortLabel>
+                  ) : col.headerName}
                 </TableCell>
               ))}
               {hasActions && (

@@ -109,7 +109,7 @@ const RoomListPage = () => {
   const [rows, setRows] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(() => Number(sessionStorage.getItem('rooms-page')) || 0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const [tabCounts, setTabCounts] = useState({ active: 0, inactive: 0 });
@@ -125,6 +125,8 @@ const RoomListPage = () => {
   const [deleteFloorOpen, setDeleteFloorOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [acFilter, setAcFilter] = useState('');
+  const [sortBy, setSortBy] = useState('floor');
+  const [sortOrder, setSortOrder] = useState('asc');
   const [upcomingVacates, setUpcomingVacates] = useState([]);
   const [occupancy, setOccupancy] = useState(null);
 
@@ -168,6 +170,8 @@ const RoomListPage = () => {
       floor: floorFilter || undefined,
       roomType: typeFilter || undefined,
       ac: acFilter || undefined,
+      sortBy,
+      sortOrder,
     };
     const tabOnly = isInactiveTab ? {} : {
       status: statusFilter || undefined,
@@ -196,9 +200,10 @@ const RoomListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, search, hostelFilter, floorFilter, typeFilter, acFilter, statusFilter, availability, isInactiveTab, enqueueSnackbar]);
+  }, [page, rowsPerPage, search, hostelFilter, floorFilter, typeFilter, acFilter, statusFilter, availability, isInactiveTab, sortBy, sortOrder, enqueueSnackbar]);
 
   useEffect(() => { fetchRooms(); }, [fetchRooms]);
+  useEffect(() => { sessionStorage.setItem('rooms-page', String(page)); }, [page]);
 
   const withReset = (setter) => (e) => { setter(e.target.value); setPage(0); };
 
@@ -256,6 +261,7 @@ const RoomListPage = () => {
   const roomCell = {
     field: 'room_number',
     headerName: 'Room',
+    sortable: true,
     renderCell: ({ row }) => (
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Box
@@ -279,6 +285,7 @@ const RoomListPage = () => {
   const typeCell = {
     field: 'room_type',
     headerName: 'Type',
+    sortable: true,
     renderCell: ({ row }) => (
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
         <Typography variant="body2" sx={{ textTransform: 'capitalize' }}>
@@ -301,14 +308,15 @@ const RoomListPage = () => {
   };
 
   const activeColumns = [
-    roomCell,
-    typeCell,
+    { ...roomCell, sortable: true },
+    { ...typeCell, sortable: true },
     { field: 'beds', headerName: 'Beds', renderCell: ({ row }) => <BedStrip room={row} /> },
-    { field: 'rent', headerName: 'Rent', renderCell: ({ value }) => formatCurrency(value) },
+    { field: 'rent', headerName: 'Rent', sortable: true, renderCell: ({ value }) => formatCurrency(value) },
     hostelCell,
     {
       field: 'status',
       headerName: 'Status',
+      sortable: true,
       renderCell: ({ value }) => <StatusChip status={value} label={value === 'vacant' ? 'Available' : undefined} />,
     },
   ];
@@ -677,6 +685,14 @@ const RoomListPage = () => {
         )}
         onEdit={isInactiveTab ? undefined : (row) => navigate(roomPath(row, '/edit'))}
         endActions={activeSwitch}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSort={(field) => {
+          const nextField = field === 'room_number' ? 'room_number' : field;
+          setSortOrder((order) => (sortBy === nextField && order === 'asc' ? 'desc' : 'asc'));
+          setSortBy(nextField);
+          setPage(0);
+        }}
         emptyMessage={isInactiveTab ? 'No inactive rooms' : 'No rooms match these filters'}
       />
       )}

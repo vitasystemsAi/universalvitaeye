@@ -16,6 +16,10 @@ module.exports = (sequelize, DataTypes) => {
     maintenance_status: { type: DataTypes.ENUM('none', 'pending', 'in_progress', 'completed'), defaultValue: 'none' },
     images: DataTypes.JSON,
     description: DataTypes.TEXT,
+    is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    deactivated_at: DataTypes.DATE,
+    deactivation_reason: DataTypes.STRING(255),
+    deactivated_by: DataTypes.INTEGER.UNSIGNED,
   }, {
     tableName: 'rooms',
     indexes: [{ unique: true, fields: ['hostel_id', 'room_number'], name: 'uq_room_hostel_number' }],
