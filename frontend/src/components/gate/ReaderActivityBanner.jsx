@@ -6,7 +6,12 @@ import api, { extractData } from '../../services/api';
 const roomOf = (label) => String(label || '').replace(/^Room\s+/i, '').trim() || '—';
 
 const lineFor = (log) => {
-  const time = new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = new Date(log.created_at).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  });
   return `${roomOf(log.room_or_designation)}:${log.name}:${time}`;
 };
 
@@ -24,12 +29,11 @@ const ReaderActivityBanner = () => {
         const source = logs.filter((log) => log.allowed || log.label === 'opened' || log.restricted);
         if (!source.length) return;
         const latest = source[0];
-        if (lastId.current === null) {
-          lastId.current = latest.id;
-          return;
-        }
-        if (latest.id <= lastId.current) return;
-        const fresh = source.filter((log) => log.id > lastId.current).reverse();
+        const fresh = lastId.current === null
+          ? source.filter((log) => Date.now() - new Date(log.created_at).getTime() < 2 * 60 * 1000).reverse()
+          : source.filter((log) => log.id > lastId.current).reverse();
+        lastId.current = latest.id;
+        if (!fresh.length) return;
         lastId.current = latest.id;
         const stamped = fresh.map((log) => ({
           id: log.id,

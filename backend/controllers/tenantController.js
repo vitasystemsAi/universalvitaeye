@@ -419,6 +419,9 @@ const pickTenantFields = (body) => {
     data.address = data.permanent_address;
   }
 
+  if (!data.date_of_birth) delete data.date_of_birth;
+  if (!data.move_in_date) delete data.move_in_date;
+
   ['monthly_rent', 'deposit_amount', 'advance_amount'].forEach((field) => {
     if (data[field] !== undefined && data[field] !== '') {
       data[field] = Number(data[field]) || 0;
@@ -786,25 +789,22 @@ exports.create = async (req, res, next) => {
     const email = body.email ? String(body.email).trim().toLowerCase() : '';
     const phone = body.phone ? String(body.phone).trim() : '';
     const fullName = body.full_name;
-    const names = splitFullName(fullName, body.first_name, body.last_name);
-    const hostel_id = Number(body.hostel_id);
+    let hostel_id = Number(body.hostel_id);
     let room_id = body.room_id ? Number(body.room_id) : null;
     const bed_id = body.bed_id ? Number(body.bed_id) : null;
-    const createLogin = toBool(body.create_login, false);
-
-    if (!fullName || !hostel_id || !phone) {
-      await t.rollback();
-      return error(res, 'Full name, mobile and hostel are required', 400);
-    }
+    let createLogin = toBool(body.create_login, false);
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
+    if (!hostel_id && Array.isArray(ownedIds) && ownedIds.length === 1) hostel_id = ownedIds[0];
+    if (!hostel_id) {
+      await t.rollback();
+      return error(res, 'Select a hostel. A tenant has to belong to one PG.', 400);
+    }
     if (ownedIds && !ownedIds.includes(hostel_id)) {
       await t.rollback();
       return error(res, 'This PG is not yours', 403);
     }
-    if (!String(fullName).trim()) {
-      await t.rollback();
-      return error(res, 'Full name is required', 400);
-    }
+    const storedName = String(fullName || '').trim() || 'Tenant';
+    const names = splitFullName(storedName, body.first_name, body.last_name);
 
     const mobileError = validateMobileFields(body);
     if (mobileError) {
@@ -817,15 +817,8 @@ exports.create = async (req, res, next) => {
       return error(res, 'Enter a valid email address', 400);
     }
 
-    if (createLogin) {
-      if (!email) {
-        await t.rollback();
-        return error(res, 'Email is required to create tenant login', 400);
-      }
-      if (!body.password || String(body.password).length < 6) {
-        await t.rollback();
-        return error(res, 'Login password must be at least 6 characters', 400);
-      }
+    if (createLogin && (!email || !body.password || String(body.password).length < 6)) {
+      createLogin = false;
     }
 
     const catalogHostel = await master.Hostel.findByPk(hostel_id);
@@ -845,35 +838,12 @@ exports.create = async (req, res, next) => {
       }
     }
 
-    const identities = parseMaybeJson(body.identities, []);
-    if (!identities.length || !identities[0]?.id_number) {
-      await t.rollback();
-      return error(res, 'At least one identity proof is required', 400);
-    }
+    const identities = parseMaybeJson(body.identities, []).filter((row) => String(row?.id_number || '').trim());
 
     const idError = normalizeAndValidateIdentities(identities);
     if (idError) {
       await t.rollback();
       return error(res, idError, 400);
-    }
-
-    for (let i = 0; i < identities.length; i += 1) {
-      const type = identities[i]?.document_type || identities[i]?.id_type;
-      const front = req.files?.[`id_${i}_front`]?.[0] || (i === 0 ? req.files?.id_front?.[0] : null);
-      const back = req.files?.[`id_${i}_back`]?.[0] || (i === 0 ? req.files?.id_back?.[0] : null);
-      if (!front) {
-        await t.rollback();
-        return error(res, `Front image is required for ID #${i + 1}`, 400);
-      }
-      if (type !== 'pan' && !back) {
-        await t.rollback();
-        return error(res, `Back image is required for ID #${i + 1} (only PAN card is exempt)`, 400);
-      }
-    }
-
-    if (toBool(body.is_student, false) && !body.guardian_name) {
-      await t.rollback();
-      return error(res, 'Parent/Guardian details are mandatory for students', 400);
     }
 
     const payments = parsePaymentSplits(body.payments);
@@ -921,7 +891,7 @@ exports.create = async (req, res, next) => {
         ...credentialFields,
         first_name: names.first_name,
         last_name: names.last_name,
-        phone,
+        phone: phone || null,
         role: 'tenant',
         is_active: createLogin,
       }, { transaction: t });
@@ -952,7 +922,7 @@ exports.create = async (req, res, next) => {
     if (room_id) room = await db.Room.findByPk(room_id, { transaction: hostelTx });
 
     const tenantData = pickTenantFields(body);
-    tenantData.full_name = fullName;
+    tenantData.full_name = storedName;
     if (req.files?.photo?.[0]) {
       tenantData.photo = `/uploads/tenants/${req.files.photo[0].filename}`;
     }
@@ -1146,13 +1116,9 @@ exports.update = async (req, res, next) => {
       await rollback();
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
-    const fullName = body.full_name || tenant.full_name;
-    if (body.full_name !== undefined && !String(body.full_name).trim()) {
-      await rollback();
-      return error(res, 'Full name is required', 400);
-    }
+    const fullName = String(body.full_name || '').trim() || tenant.full_name;
     const names = splitFullName(fullName, body.first_name, body.last_name);
-    const identities = parseMaybeJson(body.identities, []);
+    const identities = parseMaybeJson(body.identities, []).filter((row) => String(row?.id_number || '').trim());
     const idError = normalizeAndValidateIdentities(identities);
     if (idError) {
       await rollback();
@@ -1162,7 +1128,7 @@ exports.update = async (req, res, next) => {
     await user.update({
       first_name: names.first_name,
       last_name: names.last_name,
-      phone: body.phone !== undefined ? body.phone : user.phone,
+      phone: body.phone !== undefined ? (String(body.phone).trim() || null) : user.phone,
       email: body.email || user.email,
     }, { transaction: t });
 

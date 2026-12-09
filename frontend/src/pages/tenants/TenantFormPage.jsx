@@ -421,37 +421,13 @@ const TenantFormPage = () => {
   };
 
   const onSubmit = async (formData) => {
-    if (!isEdit && !photoFile) {
-      enqueueSnackbar('Profile photo is required', { variant: 'error' });
+    if (!isEdit && overpaid) {
+      enqueueSnackbar('Total paid amount cannot exceed rent + deposit', { variant: 'error' });
       return;
     }
-    if (!formData.identities?.length || !formData.identities[0]?.id_number) {
-      enqueueSnackbar('At least one identity proof is required', { variant: 'error' });
-      return;
-    }
-    if (!isEdit) {
-      const missingFront = formData.identities.findIndex((row) => !row.front);
-      if (missingFront >= 0) {
-        enqueueSnackbar(`Front image is required for ID #${missingFront + 1}`, { variant: 'error' });
-        return;
-      }
-      const missingBack = formData.identities.findIndex((row) => needsBackImage(row.id_type) && !row.back);
-      if (missingBack >= 0) {
-        enqueueSnackbar(`Back image is required for ID #${missingBack + 1} (only PAN card is exempt)`, { variant: 'error' });
-        return;
-      }
-      if (!formData.bed_id) {
-        enqueueSnackbar('Select a room type and pick a bed from available rooms', { variant: 'error' });
-        return;
-      }
-      if (overpaid) {
-        enqueueSnackbar('Total paid amount cannot exceed rent + deposit', { variant: 'error' });
-        return;
-      }
-    }
-    if (formData.is_student && !formData.guardian_name) {
-      enqueueSnackbar('Parent/Guardian details are mandatory for students', { variant: 'error' });
-      return;
+    if (!formData.hostel_id && hostels[0]) {
+      formData.hostel_id = hostels[0].id;
+      setValue('hostel_id', hostels[0].id);
     }
 
     setSubmitting(true);
@@ -466,8 +442,15 @@ const TenantFormPage = () => {
         payments: paymentRows,
         same_as_permanent,
         is_student,
+        age: _age,
         ...rest
       } = formData;
+      if (_age && !isCompleteIso(rest.date_of_birth)) {
+        const years = Number(_age);
+        if (years >= 1 && years <= 100) {
+          rest.date_of_birth = dayjs().subtract(years, 'year').startOf('year').format('YYYY-MM-DD');
+        }
+      }
 
       Object.entries(rest).forEach(([key, value]) => {
         if (value === undefined || value === null) return;
@@ -550,7 +533,7 @@ const TenantFormPage = () => {
               '& input:focus::placeholder, & textarea:focus::placeholder': { opacity: 0 },
             }}
           >
-            <Section title="1. Personal Information" subtitle="Mandatory details as per government ID">
+            <Section title="1. Personal Information" subtitle="Fill what you have. Nothing on this form is required.">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={3}>
                   <Stack alignItems="center" spacing={1}>
@@ -561,7 +544,7 @@ const TenantFormPage = () => {
                       <PhotoCameraIcon />
                     </Avatar>
                     <Button variant="outlined" size="small" component="label">
-                      Profile Photo {!isEdit && '*'}
+                      Profile Photo
                       <input hidden type="file" accept="image/*" onChange={(e) => onPhotoChange(e.target.files?.[0] || null)} />
                     </Button>
                     <Button variant="outlined" size="small" component="label" startIcon={<PhotoCameraIcon />}>
@@ -575,9 +558,8 @@ const TenantFormPage = () => {
                     <Grid item xs={12}>
                       <TextField
                         fullWidth
-                        required
                         label="Full Name (as per ID)"
-                        {...register('full_name', { required: 'Required' })}
+                        {...register('full_name')}
                         error={!!errors.full_name}
                         helperText={errors.full_name?.message || 'Any characters are allowed'}
                       />
@@ -588,15 +570,16 @@ const TenantFormPage = () => {
                         control={control}
                         rules={{
                           validate: (value) => {
-                            if (!value) return getValues('age') ? true : 'Enter DOB or Age';
+                            if (!value) return true;
                             if (!isCompleteIso(value)) return 'Use dd/mm/yyyy';
-                            return value < todayIso() || 'Date of birth must be in the past';
+                            if (!(value < todayIso())) return 'Date of birth must be in the past';
+                            const years = dayjs().diff(dayjs(value), 'year');
+                            return (years >= 1 && years <= 100) || 'Age must be from 1 to 100';
                           },
                         }}
                         render={({ field }) => (
                           <DateField
                             fullWidth
-                            required
                             label="Date of Birth"
                             propagateDraft
                             value={field.value}
@@ -617,21 +600,26 @@ const TenantFormPage = () => {
                     <Grid item xs={12} md={1.5}>
                       <TextField
                         fullWidth
-                        required
                         label="Age (yrs)"
                         placeholder="e.g. 24"
                         {...register('age', {
                           validate: (v) => {
-                            if (!v) return getValues('date_of_birth') ? true : 'Enter DOB or Age';
+                            if (!v) return true;
                             const n = Number(v);
-                            return (/^\d+$/.test(v) && n >= 1 && n <= 120) || '1–120';
+                            return (/^\d+$/.test(String(v)) && n >= 1 && n <= 100) || 'Age must be from 1 to 100';
                           },
                           onChange: (e) => {
-                            e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 3);
+                            e.target.value = digits;
+                            const n = Number(digits);
+                            if (digits && n >= 1 && n <= 100) {
+                              const born = dayjs().subtract(n, 'year').startOf('year').format('YYYY-MM-DD');
+                              setValue('date_of_birth', born, { shouldValidate: true });
+                            }
                             trigger('date_of_birth');
                           },
                         })}
-                        inputProps={{ inputMode: 'numeric', maxLength: 3 }}
+                        inputProps={{ inputMode: 'numeric', maxLength: 3, min: 1, max: 100 }}
                         error={!!errors.age}
                         helperText={errors.age?.message || ' '}
                       />
@@ -640,9 +628,9 @@ const TenantFormPage = () => {
                       <Controller
                         name="gender"
                         control={control}
-                        rules={{ required: 'Required' }}
+                        rules={{}}
                         render={({ field }) => (
-                          <TextField select fullWidth required label="Gender" {...field} error={!!errors.gender} helperText={errors.gender?.message}>
+                          <TextField select fullWidth label="Gender" {...field} error={!!errors.gender} helperText={errors.gender?.message}>
                             <MenuItem value="">Select</MenuItem>
                             <MenuItem value="male">Male</MenuItem>
                             <MenuItem value="female">Female</MenuItem>
@@ -666,9 +654,8 @@ const TenantFormPage = () => {
                     <Grid item xs={12} md={6}>
                       <TextField
                         fullWidth
-                        required
                         label="Nationality"
-                        {...register('nationality', { required: 'Required' })}
+                        {...register('nationality')}
                         error={!!errors.nationality}
                         helperText={errors.nationality?.message}
                       />
@@ -697,7 +684,7 @@ const TenantFormPage = () => {
             <Section title="2. Contact Details" subtitle="Primary contact and address information">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth required label="Mobile Number" {...mobileField('phone', true)} />
+                  <TextField fullWidth label="Mobile Number" {...mobileField('phone', false)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField fullWidth label="Alternate Mobile Number" {...mobileField('alternate_phone')} />
@@ -705,12 +692,12 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
-                    required={!isEdit && createLogin}
+                    required={false}
                     label={!isEdit && createLogin ? 'Email Address' : 'Email Address (optional)'}
                     type="email"
                     disabled={isEdit}
                     {...register('email', {
-                      required: !isEdit && createLogin ? 'Required to create tenant login' : false,
+                      required: false,
                       validate: (v) => !v || EMAIL_REGEX.test(v) || 'Enter a valid email address',
                     })}
                     error={!!errors.email}
@@ -720,11 +707,10 @@ const TenantFormPage = () => {
                 <Grid item xs={12}>
                   <TextField
                     fullWidth
-                    required
                     multiline
                     rows={2}
                     label="Permanent Address"
-                    {...register('permanent_address', { required: 'Required' })}
+                    {...register('permanent_address')}
                     error={!!errors.permanent_address}
                     helperText={errors.permanent_address?.message}
                   />
@@ -745,11 +731,10 @@ const TenantFormPage = () => {
                   <Grid item xs={12}>
                     <TextField
                       fullWidth
-                      required
                       multiline
                       rows={2}
                       label="Current Address"
-                      {...register('current_address', { required: !sameAsPermanent ? 'Required' : false })}
+                      {...register('current_address')}
                       error={!!errors.current_address}
                       helperText={errors.current_address?.message}
                     />
@@ -803,12 +788,11 @@ const TenantFormPage = () => {
                           <Grid item xs={12} md={4}>
                             <TextField
                               fullWidth
-                              required
                               label="Password"
                               type="password"
                               autoComplete="new-password"
                               {...register('password', {
-                                required: createLogin ? 'Required' : false,
+                                required: false,
                                 minLength: { value: 6, message: 'Min 6 characters' },
                               })}
                               error={!!errors.password}
@@ -818,7 +802,6 @@ const TenantFormPage = () => {
                           <Grid item xs={12} md={4}>
                             <TextField
                               fullWidth
-                              required
                               label="Confirm Password"
                               type="password"
                               autoComplete="new-password"
@@ -843,7 +826,7 @@ const TenantFormPage = () => {
               )}
             </Section>
 
-            <Section title="3. Identity Proof" subtitle="Collect one or more government-issued IDs. Front and back images are mandatory for every ID except PAN card (front only).">
+            <Section title="3. Identity Proof" subtitle="Add an ID when you have one. Photos are optional.">
               {existingDocs.length > 0 && (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                   Existing documents on file: {existingDocs.map((d) => d.title).join(', ')}
@@ -864,12 +847,11 @@ const TenantFormPage = () => {
                       <Controller
                         name={`identities.${index}.id_type`}
                         control={control}
-                        rules={{ required: true }}
+                        rules={{}}
                         render={({ field: f }) => (
                           <TextField
                             select
                             fullWidth
-                            required
                             label="ID Type"
                             {...f}
                             onChange={(e) => {
@@ -892,7 +874,7 @@ const TenantFormPage = () => {
                       {(() => {
                         const format = idFormat(identities?.[index]?.id_type);
                         const numberField = register(`identities.${index}.id_number`, {
-                          required: 'Required',
+                          required: false,
                           validate: (v) => {
                             const fmt = idFormat(getValues(`identities.${index}.id_type`));
                             return !v || fmt.pattern.test(v) || `Invalid ${fmt.label} number (${fmt.hint}, e.g. ${fmt.example})`;
@@ -901,7 +883,6 @@ const TenantFormPage = () => {
                         return (
                           <TextField
                             fullWidth
-                            required
                             label={`${format.label} Number`}
                             placeholder={format.example}
                             {...numberField}
@@ -925,11 +906,10 @@ const TenantFormPage = () => {
                         <Controller
                           name={`identities.${index}.expiry_date`}
                           control={control}
-                          rules={dateInputRules({ required: 'Required for this ID' })}
+                          rules={dateInputRules()}
                           render={({ field }) => (
                             <DateField
                               fullWidth
-                              required
                               label="Expiry Date"
                               propagateDraft
                               value={field.value}
@@ -947,7 +927,7 @@ const TenantFormPage = () => {
                         label={identities?.[index]?.front?.name || 'Front Image *'}
                         file={identities?.[index]?.front}
                         onChange={(file) => setIdentityFile(index, 'front', file)}
-                        required={!isEdit}
+                        required={false}
                         camera
                       />
                     </Grid>
@@ -958,7 +938,7 @@ const TenantFormPage = () => {
                           : 'Back Image (optional for PAN)')}
                         file={identities?.[index]?.back}
                         onChange={(file) => setIdentityFile(index, 'back', file)}
-                        required={!isEdit && needsBackImage(identities?.[index]?.id_type)}
+                        required={false}
                         camera
                       />
                     </Grid>
@@ -972,24 +952,24 @@ const TenantFormPage = () => {
               )}
             </Section>
 
-            <Section title="4. Emergency Contact" subtitle="Mandatory emergency contact person">
+            <Section title="4. Emergency Contact" subtitle="Optional">
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
                     label="Contact Person Name"
-                    {...personField('emergency_contact_name', { required: true, max: 100, label: 'Contact name' })}
+                    {...personField('emergency_contact_name', { required: false, max: 100, label: 'Contact name' })}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
                     label="Relationship"
-                    {...personField('emergency_contact_relation', { required: true, max: 50, label: 'Relationship' })}
+                    {...personField('emergency_contact_relation', { required: false, max: 50, label: 'Relationship' })}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth required label="Mobile Number" {...mobileField('emergency_contact_phone', true)} />
+                  <TextField fullWidth label="Mobile Number" {...mobileField('emergency_contact_phone', false)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField fullWidth label="Alternate Number" {...mobileField('emergency_contact_alternate')} />
@@ -997,9 +977,8 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={8}>
                   <TextField
                     fullWidth
-                    required
                     label="Address"
-                    {...register('emergency_contact_address', { required: 'Required' })}
+                    {...register('emergency_contact_address')}
                     error={!!errors.emergency_contact_address}
                     helperText={errors.emergency_contact_address?.message}
                   />
@@ -1007,7 +986,7 @@ const TenantFormPage = () => {
               </Grid>
             </Section>
 
-            <Section title="5. Parent / Guardian Details" subtitle="Mandatory for students">
+            <Section title="5. Parent / Guardian Details" subtitle="Optional, including for students">
               <Controller
                 name="is_student"
                 control={control}
@@ -1023,15 +1002,15 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
-                    required={isStudent}
+                    required={false}
                     label="Father / Mother / Guardian Name"
-                    {...register('guardian_name', { required: isStudent ? 'Required for students' : false })}
+                    {...register('guardian_name')}
                     error={!!errors.guardian_name}
                     helperText={errors.guardian_name?.message}
                   />
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField fullWidth required={isStudent} label="Mobile Number" {...mobileField('guardian_phone', isStudent)} />
+                  <TextField fullWidth label="Mobile Number" {...mobileField('guardian_phone', false)} />
                 </Grid>
                 <Grid item xs={12} md={4}>
                   <TextField
@@ -1052,9 +1031,9 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={4}>
                   <TextField
                     fullWidth
-                    required={isStudent}
+                    required={false}
                     label="Guardian Address"
-                    {...register('guardian_address', { required: isStudent ? 'Required for students' : false })}
+                    {...register('guardian_address')}
                     error={!!errors.guardian_address}
                     helperText={errors.guardian_address?.message}
                   />
@@ -1071,12 +1050,11 @@ const TenantFormPage = () => {
                   <Controller
                     name="hostel_id"
                     control={control}
-                    rules={{ required: 'Hostel is required' }}
+                    rules={{}}
                     render={({ field }) => (
                       <TextField
                         select
                         fullWidth
-                        required
                         label="Hostel"
                         {...field}
                         onChange={(e) => {
@@ -1127,12 +1105,12 @@ const TenantFormPage = () => {
                       <Controller
                         name="bed_id"
                         control={control}
-                        rules={{ required: 'Pick a bed' }}
+                        rules={{}}
                         render={({ field }) => {
                           const room = rooms.find((item) => String(item.id) === String(roomId));
                           const beds = (room?.beds || []).filter((bed) => bed.status === 'vacant' || String(bed.id) === String(field.value));
                           return (
-                            <TextField select fullWidth required label="Bed" {...field} error={!!errors.bed_id} helperText={errors.bed_id?.message || ' '}>
+                            <TextField select fullWidth label="Bed" {...field} error={!!errors.bed_id} helperText={errors.bed_id?.message || ' '}>
                               <MenuItem value="">Select Bed</MenuItem>
                               {beds.map((bed) => (
                                 <MenuItem key={bed.id} value={bed.id}>
@@ -1156,12 +1134,11 @@ const TenantFormPage = () => {
                       <Controller
                         name="room_type"
                         control={control}
-                        rules={{ required: 'Room type is required' }}
+                        rules={{}}
                         render={({ field }) => (
                           <TextField
                             select
                             fullWidth
-                            required
                             label="Room Type"
                             disabled={!hostelId}
                             {...field}
@@ -1198,7 +1175,7 @@ const TenantFormPage = () => {
                       >
                         {selectedBed ? 'Change Bed' : 'View Available Rooms'}
                       </Button>
-                      <input type="hidden" {...register('bed_id', { required: 'Pick a bed' })} />
+                      <input type="hidden" {...register('bed_id')} />
                       <FormHelperText error={!!errors.bed_id} sx={{ mx: 1.75 }}>
                         {errors.bed_id ? 'Bed selection is required' : 'Open this any time to see which beds are free.'}
                       </FormHelperText>
@@ -1220,11 +1197,11 @@ const TenantFormPage = () => {
                   <Controller
                     name="move_in_date"
                     control={control}
-                    rules={dateInputRules({ required: !isEdit ? 'Required' : false })}
+                    rules={dateInputRules()}
                     render={({ field }) => (
                       <DateField
                         fullWidth
-                        required={!isEdit}
+                        required={false}
                         label="Move-in Date"
                         propagateDraft
                         value={field.value}
@@ -1254,12 +1231,11 @@ const TenantFormPage = () => {
                     <Grid item xs={12} md={4}>
                       <TextField
                         fullWidth
-                        required
                         label="Per Day Rate (₹)"
                         type="number"
                         inputProps={{ min: 1 }}
                         {...register('daily_rate', {
-                          required: stayType === 'daily' ? 'Required' : false,
+                          required: false,
                           min: { value: 1, message: 'Must be > 0' },
                         })}
                         error={!!errors.daily_rate}
@@ -1269,13 +1245,12 @@ const TenantFormPage = () => {
                     <Grid item xs={12} md={4}>
                       <TextField
                         fullWidth
-                        required
                         label="No. of Days"
                         type="number"
                         inputProps={{ min: 1 }}
                         defaultValue="1"
                         {...register('stay_days', {
-                          required: stayType === 'daily' ? 'Required' : false,
+                          required: false,
                           min: { value: 1, message: 'At least 1 day' },
                           onChange: (e) => {
                             const d = Math.max(1, parseInt(e.target.value, 10) || 1);
@@ -1298,13 +1273,13 @@ const TenantFormPage = () => {
                   <Grid item xs={12} md={4}>
                     <TextField
                       fullWidth
-                      required={!isEdit}
+                      required={false}
                       label="Monthly Rent (₹)"
                       type="number"
                       inputProps={{ min: 0 }}
                       {...register('monthly_rent', {
                         valueAsNumber: true,
-                        validate: (v) => isEdit || stayType === 'daily' || (Number(v) > 0) || 'Enter monthly rent',
+                        validate: (v) => v === '' || v == null || Number.isNaN(v) || Number(v) >= 0 || 'Cannot be negative',
                       })}
                       error={!!errors.monthly_rent}
                       helperText={errors.monthly_rent?.message || (!isEdit ? 'Auto-filled from selected room' : '')}

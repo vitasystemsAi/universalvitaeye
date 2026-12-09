@@ -251,6 +251,7 @@ const TenantDeskPage = () => {
           <Typography sx={{ fontWeight: 800, mb: 1.5 }}>Financials & Rent Setup</Typography>
           <Field label="Standard bed rent" value={formatCurrency(tenant.room?.rent)} />
           <Field label="Custom agreed rent" value={formatCurrency(tenant.monthly_rent)} />
+          <Field label="Security deposit" value={formatCurrency(tenant.deposit_amount)} />
           <Field label="Custom advance paid" value={formatCurrency(tenant.advance_amount)} />
           <Field label="Next rent due date" value={rentDueLabel(tenant)?.text || 'Not set'} warn={Boolean(rentDueLabel(tenant)?.due)} />
         </Paper>

@@ -54,23 +54,27 @@ const standingFor = async (ops, hostelId, personType, personId) => {
   return { access: 'open', reason: null, standing, name };
 };
 
-/** 0 minutes: the reader keeps every face scan, with no duplicate-punch gap. */
-const REPEAT_SCAN = 'SET OPTIONS DupPunchPeriod=0';
+/**
+ * This reader has no 0-minute value. Duplicate Punch Period is null or 1–999 minutes.
+ * Sending 0 makes the reader keep a minute timer, so those commands are dropped.
+ */
+const REPEAT_SCAN_COMMANDS = [
+  'SET OPTIONS AlarmReRec=0',
+  'SET OPTIONS DupPunchPeriod=0',
+];
 
 const allowRepeatScans = async (device) => {
   const { GateCommand } = master();
-  const existing = await GateCommand.findOne({
-    where: { device_id: device.id, body: REPEAT_SCAN, state: { [Op.in]: ['pending', 'acked'] } },
-  });
-  if (existing) return;
-  await GateCommand.create({
-    hostel_id: device.hostel_id,
-    device_id: device.id,
-    pass_id: null,
-    kind: 'options',
-    body: REPEAT_SCAN,
-    state: 'pending',
-  });
+  await GateCommand.update(
+    { state: 'failed' },
+    {
+      where: {
+        device_id: device.id,
+        body: { [Op.in]: REPEAT_SCAN_COMMANDS },
+        state: 'pending',
+      },
+    },
+  );
 };
 
 const queueCommand = async (pass, kind, body) => {
@@ -275,6 +279,9 @@ const queuePurge = async (device, pin) => {
 };
 
 const scannedAt = (value) => {
+  const text = String(value || '').trim();
+  const clock = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (clock) return new Date(`${clock[1]}T${clock[2]}+05:30`);
   const parsed = dayjs(value);
   return parsed.isValid() ? parsed.toDate() : new Date();
 };

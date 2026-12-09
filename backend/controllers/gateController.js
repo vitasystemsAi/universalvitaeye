@@ -5,7 +5,8 @@ const { success, error } = require('../utils/response');
 const {
   Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan,
 } = require('../models');
-const { opsFor, standingFor, syncHostel, issuePass, removePass } = require('../services/gateSync');
+const { opsFor, issuePass, removePass } = require('../services/gateSync');
+const { rentStanding } = require('../services/gateRules');
 
 const pushTarget = () => {
   const port = String(config.port || 5001);
@@ -84,15 +85,27 @@ const rosterFor = async (hostel) => {
     ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'first_name', 'last_name'] })
     : [];
   const names = new Map(users.map((user) => [user.id, `${user.first_name || ''} ${user.last_name || ''}`.trim()]));
+  const tenantIds = tenants.map((tenant) => tenant.id);
+  const invoices = tenantIds.length
+    ? await ops.RentPayment.findAll({
+      where: { tenant_id: { [Op.in]: tenantIds }, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['tenant_id', 'status', 'due_date', 'total_amount', 'paid_amount'],
+    })
+    : [];
+  const invoicesOf = new Map();
+  invoices.forEach((invoice) => {
+    const list = invoicesOf.get(invoice.tenant_id) || [];
+    list.push(invoice);
+    invoicesOf.set(invoice.tenant_id, list);
+  });
   const people = [];
   for (const tenant of tenants) {
-    const decision = await standingFor(ops, hostel.id, 'resident', tenant.id);
     people.push({
       person_type: 'resident',
       person_id: tenant.id,
       name: tenant.full_name || names.get(tenant.user_id) || `Resident ${tenant.id}`,
       detail: 'Resident',
-      standing: decision.standing,
+      standing: rentStanding(invoicesOf.get(tenant.id) || []),
     });
   }
   for (const member of staff) {
@@ -121,7 +134,6 @@ exports.overview = async (req, res, next) => {
     const requested = Number(req.query.hostelId) || hostelRows[0].id;
     const hostel = await assertHostel(req, res, requested);
     if (!hostel) return undefined;
-    await syncHostel(hostel.id);
     const devices = await Promise.all((await GateDevice.findAll({
       where: { hostel_id: hostel.id },
       order: [['name', 'ASC']],
@@ -369,17 +381,25 @@ exports.readerActivity = async (req, res, next) => {
     const owned = await hostelIdsFor(req);
     const hostelIds = owned || [];
     const logs = [];
-    for (const hostelId of hostelIds) {
-      const ctx = await getModelsForHostel(hostelId);
-      if (!ctx.models?.GateScan) continue;
-      const scans = await ctx.models.GateScan.findAll({
+    const scans = hostelIds.length
+      ? await GateScan.findAll({
+        where: { hostel_id: { [Op.in]: hostelIds } },
         order: [['id', 'DESC']],
         limit: 30,
-      });
-      const pins = [...new Set(scans.map((scan) => String(scan.pin)))];
+      })
+      : [];
+    const byHostel = new Map();
+    scans.forEach((scan) => {
+      const list = byHostel.get(scan.hostel_id) || [];
+      list.push(scan);
+      byHostel.set(scan.hostel_id, list);
+    });
+    for (const [hostelId, rows] of byHostel.entries()) {
+      const ctx = await getModelsForHostel(hostelId);
+      const pins = [...new Set(rows.map((scan) => Number(scan.pin)).filter((pin) => pin > 0))];
       const tenants = pins.length && ctx.models.Tenant
         ? await ctx.models.Tenant.findAll({
-          where: { bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
+          where: { bio_id: { [Op.in]: pins } },
           include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
         })
         : [];
@@ -388,8 +408,8 @@ exports.readerActivity = async (req, res, next) => {
         ? await ctx.models.Staff.findAll({
           where: {
             [Op.or]: [
-              { bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
-              { extra_bio_id: { [Op.in]: pins.map((pin) => Number(pin)).filter((n) => n > 0) } },
+              { bio_id: { [Op.in]: pins } },
+              { extra_bio_id: { [Op.in]: pins } },
             ],
           },
         })
@@ -399,7 +419,7 @@ exports.readerActivity = async (req, res, next) => {
         if (member.bio_id) byBio.set(String(member.bio_id), label);
         if (member.extra_bio_id) byBio.set(String(member.extra_bio_id), label);
       });
-      scans.forEach((scan) => {
+      rows.forEach((scan) => {
         const tenant = byBio.get(String(scan.pin));
         const restricted = scan.result === 'held' || scan.result === 'blocked' || scan.result === 'unknown';
         logs.push({
