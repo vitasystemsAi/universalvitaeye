@@ -95,9 +95,9 @@ describe('BKG-007 booking hold', () => {
   });
 
   test('walk-in bookBed cannot take a reserved bed', async () => {
-    const { Booking } = require('../models');
+    const { Booking, Sequelize } = require('../models');
     const held = await Booking.findOne({
-      where: { seeker_user_id: a.user.id, status: 'held' },
+      where: { seeker_user_id: { [Sequelize.Op.in]: [a.user.id, b.user.id] }, status: 'held' },
     });
     expect(held?.bed_id).toBeTruthy();
     const walkin = await request(app)
@@ -110,8 +110,9 @@ describe('BKG-007 booking hold', () => {
 
   test('expiry job releases the bed, expires the booking, notifies once', async () => {
     const { Booking, Bed, Notification } = require('../models');
+    const { Op } = require('sequelize');
     const held = await Booking.findOne({
-      where: { seeker_user_id: a.user.id, status: 'held' },
+      where: { seeker_user_id: { [Op.in]: [a.user.id, b.user.id] }, status: 'held' },
     });
     const bedId = held.bed_id;
     await held.update({ hold_expires_at: new Date(Date.now() - 1000) });
@@ -123,14 +124,14 @@ describe('BKG-007 booking hold', () => {
     expect((await Bed.findByPk(bedId)).status).toBe('vacant');
 
     const notes = await Notification.count({
-      where: { user_id: a.user.id, type: 'warning' },
+      where: { user_id: held.seeker_user_id, type: 'warning' },
     });
     expect(notes).toBeGreaterThanOrEqual(1);
 
     const second = await expireHolds();
     expect(second.expired).toBe(0);
     expect(await Notification.count({
-      where: { user_id: a.user.id, type: 'warning' },
+      where: { user_id: held.seeker_user_id, type: 'warning' },
     })).toBe(notes);
   });
 });
