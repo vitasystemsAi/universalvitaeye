@@ -98,13 +98,19 @@ describe('PKG-004 Silver marketplace SKU', () => {
   });
 
   afterAll(async () => {
-    const { ListingProjection, Hostel, User, AuditLog, Tenant, Booking } = require('../models');
+    const {
+      ListingProjection, Hostel, User, AuditLog, Tenant, Booking,
+      OccupancySnapshot, ListingEvent, ListingAvailability,
+    } = require('../models');
     const ownerId = live?.owner_id;
     const tenants = await Tenant.findAll({ where: { hostel_id: ids }, attributes: ['user_id'] });
     const tenantUserIds = tenants.map((row) => row.user_id).filter(Boolean);
     await Booking.destroy({ where: { hostel_id: ids }, force: true });
     await Tenant.destroy({ where: { hostel_id: ids }, force: true });
     if (tenantUserIds.length) await User.destroy({ where: { id: tenantUserIds }, force: true });
+    await OccupancySnapshot.destroy({ where: { hostel_id: ids }, force: true });
+    await ListingAvailability.destroy({ where: { hostel_id: ids }, force: true });
+    await ListingEvent.destroy({ where: { hostel_id: ids }, force: true });
     await ListingProjection.destroy({ where: { hostel_id: ids } });
     await Hostel.destroy({ where: { id: ids }, force: true });
     if (ownerId && ownerId !== fx().owner.id) {
