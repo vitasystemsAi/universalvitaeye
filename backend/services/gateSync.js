@@ -54,6 +54,25 @@ const standingFor = async (ops, hostelId, personType, personId) => {
   return { access: 'open', reason: null, standing, name };
 };
 
+/** 0 minutes: the reader keeps every face scan, with no duplicate-punch gap. */
+const REPEAT_SCAN = 'SET OPTIONS DupPunchPeriod=0';
+
+const allowRepeatScans = async (device) => {
+  const { GateCommand } = master();
+  const existing = await GateCommand.findOne({
+    where: { device_id: device.id, body: REPEAT_SCAN, state: { [Op.in]: ['pending', 'acked'] } },
+  });
+  if (existing) return;
+  await GateCommand.create({
+    hostel_id: device.hostel_id,
+    device_id: device.id,
+    pass_id: null,
+    kind: 'options',
+    body: REPEAT_SCAN,
+    state: 'pending',
+  });
+};
+
 const queueCommand = async (pass, kind, body) => {
   const { GateCommand } = master();
   const pending = await GateCommand.findOne({ where: { pass_id: pass.id, state: 'pending' } });
@@ -82,15 +101,9 @@ const queueCommand = async (pass, kind, body) => {
   if (pass.sync_state !== 'pending') await pass.update({ sync_state: 'pending' });
 };
 
-const FACE_ALLOW_UNTIL = '2026-12-31';
-
 const syncPass = async (pass, decision) => {
   let access = decision.access;
   let reason = access === 'hold' ? decision.reason : null;
-  if (access === 'hold' && pass.pin && !dayjs().startOf('day').isAfter(dayjs(FACE_ALLOW_UNTIL))) {
-    access = 'open';
-    reason = null;
-  }
   if (access === 'hold' && pass.exemption_until) {
     const today = dayjs().startOf('day');
     const until = dayjs(pass.exemption_until).startOf('day');
@@ -132,6 +145,7 @@ const syncHostel = async (hostelId) => {
       ? await ops.Staff.findAll({ where: { status: 'active', bio_id: { [Op.ne]: null } }, attributes: ['id'] })
       : [];
     for (const device of devices) {
+      await allowRepeatScans(device);
       for (const tenant of tenants) {
         const existing = await GatePass.findOne({
           where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
@@ -275,5 +289,6 @@ module.exports = {
   issuePass,
   removePass,
   queuePurge,
+  allowRepeatScans,
   scannedAt,
 };

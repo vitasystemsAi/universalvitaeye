@@ -3,7 +3,9 @@ const { Hostel, User, GatePass } = require('../models');
 const { success, error } = require('../utils/response');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { ensureEyeLinkCode } = require('../services/eyeLinkCode');
+const dayjs = require('dayjs');
 const { tenantStanding, standingsByMobile, mobileDigits } = require('../services/eyeStanding');
+const { rentStanding } = require('../services/gateRules');
 
 const likeOf = (q) => `%${String(q).replace(/[\\%_]/g, '').slice(0, 80)}%`;
 
@@ -129,10 +131,21 @@ exports.standings = async (req, res, next) => {
     const hostel = await findHostel(req.params.code);
     if (!hostel) return unknownCode(res);
     const ctx = await getModelsForHostel(hostel);
+    const tenantWhere = ctx.isolated ? {} : { hostel_id: hostel.id };
     const tenants = await ctx.models.Tenant.findAll({
-      where: { hostel_id: hostel.id },
+      where: tenantWhere,
       attributes: ['id', 'user_id', 'full_name', 'status'],
       limit: 10000,
+    });
+    const invoices = await ctx.models.RentPayment.findAll({
+      where: { ...tenantWhere, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['tenant_id', 'status', 'due_date', 'total_amount', 'paid_amount'],
+    });
+    const invoicesOf = new Map();
+    invoices.forEach((invoice) => {
+      const list = invoicesOf.get(invoice.tenant_id) || [];
+      list.push(invoice);
+      invoicesOf.set(invoice.tenant_id, list);
     });
     const userIds = [...new Set(tenants.map((tenant) => tenant.user_id).filter(Boolean))];
     const users = userIds.length
@@ -141,7 +154,7 @@ exports.standings = async (req, res, next) => {
     const byUser = new Map(users.map((user) => [user.id, user]));
     const passes = await GatePass.findAll({
       where: { hostel_id: hostel.id, person_type: 'resident' },
-      attributes: ['person_id', 'access', 'hold_reason'],
+      attributes: ['person_id', 'access', 'hold_reason', 'exemption_until'],
     });
     const passesOf = new Map();
     passes.forEach((pass) => {
@@ -151,11 +164,23 @@ exports.standings = async (req, res, next) => {
     });
     const rows = tenants.map((tenant) => {
       const user = byUser.get(tenant.user_id);
+      const passesFor = passesOf.get(tenant.id) || [];
+      const standing = tenantStanding(tenant.status, passesFor);
+      const rent = rentStanding(invoicesOf.get(tenant.id) || []);
+      const today = dayjs().startOf('day');
+      const exempt = passesFor.some((pass) => {
+        if (!pass.exemption_until) return false;
+        const until = dayjs(pass.exemption_until).startOf('day');
+        return until.isValid() && !today.isAfter(until);
+      });
+      const restricted = standing.status === 'ACTIVE' && rent.state === 'hold' && !exempt
+        ? { status: 'SUSPENDED', reason: `Rent due ${rent.due} is unpaid after the 3-day grace` }
+        : standing;
       return {
         stayTenantId: tenant.id,
         name: tenantName(tenant, user),
         mobile: mobileDigits(user?.phone),
-        ...tenantStanding(tenant.status, passesOf.get(tenant.id)),
+        ...restricted,
       };
     });
     return success(res, { checkedAt: new Date().toISOString(), standings: standingsByMobile(rows) });

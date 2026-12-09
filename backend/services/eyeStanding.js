@@ -13,9 +13,12 @@ function tenantStanding(tenantStatus, passes = []) {
   return { status: 'ACTIVE', reason: null };
 }
 
-const RANK = { ACTIVE: 0, SUSPENDED: 1, INACTIVE: 2 };
+const RANK = { SUSPENDED: 0, ACTIVE: 1, INACTIVE: 2 };
 
-/** One standing per mobile: a rejoined tenant can leave an older inactive record with the same phone. */
+/**
+ * One standing per mobile. Unpaid rent (SUSPENDED) wins over another active record
+ * with the same number. A current active tenant still wins over an old moved-out record.
+ */
 function standingsByMobile(rows) {
   const best = new Map();
   rows.forEach((row) => {
