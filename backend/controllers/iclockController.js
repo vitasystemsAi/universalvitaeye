@@ -161,7 +161,7 @@ exports.cdata = async (req, res) => {
         await pass.update({ sync_state: 'acked' });
       }
     }
-  } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'OPERLOG') {
+  } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'BIODATA' || table === 'OPERLOG') {
     const pins = parseReaderPins(req.body);
     if (pins.length) {
       const ctx = await getModelsForHostel(device.hostel_id);
