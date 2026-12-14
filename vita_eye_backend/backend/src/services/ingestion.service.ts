@@ -7,7 +7,7 @@ import { emitToOrg, emitToPreview, previewWatcherCount } from '../sockets/emitte
 import { rememberPreview } from '../sockets/previewCache';
 import { cipher, credentialsAad } from '../utils/cipher';
 import { AppError } from '../utils/errors';
-import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, withCredentials } from '../utils/network';
+import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, streamUrlFromHere, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
 import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, zonesFrom, type FrameFace } from './ai.client';
 import { recordEvents } from './detections.service';
@@ -76,12 +76,12 @@ export async function resolveStreamUrl(cameraId: string): Promise<string> {
       throw new AppError(409, 'CAMERA_LOGIN_UNREADABLE', 'The saved camera login cannot be opened. Enter the username and password again.');
     }
   }
-  return withCredentials(cam.streamReference, creds);
+  return streamUrlFromHere(withCredentials(cam.streamReference, creds), env.HOST_LAN_IP);
 }
 
 export async function startNetworkStream(camera: Camera): Promise<'started' | 'offsite'> {
   if (camera.streamReference) {
-    const reach = await describeCameraReachability(new URL(camera.streamReference));
+    const reach = await describeCameraReachability(new URL(camera.streamReference), env.HOST_LAN_IP);
     // The cloud server must not mark the camera failed when only the office PC can see it.
     if (reach.offsite) return 'offsite';
   }

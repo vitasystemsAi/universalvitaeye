@@ -77,6 +77,11 @@ def test_cp_plus_path_is_tried_when_the_typed_path_is_generic():
     assert all("192.168.1.64" in item for item in found)
 
 
+def test_named_relay_path_is_not_rewritten():
+    found = rtsp_candidates("rtsp://10.0.50.1:8554/cam12")
+    assert found == ["rtsp://10.0.50.1:8554/cam12"]
+
+
 def test_offline_host_fails_without_trying_every_path():
     cap, resolved, error = open_working_capture("http://127.0.0.1:1/")
     assert cap is None

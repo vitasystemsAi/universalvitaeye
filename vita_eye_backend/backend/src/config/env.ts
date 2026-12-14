@@ -48,6 +48,9 @@ const schema = z.object({
 
   CAMERA_ALLOWED_NETWORKS: z.string().default('10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8'),
   CAMERA_BLOCKED_NETWORKS: z.string().default('169.254.0.0/16'),
+  // Office PC address, set only on the Vita Eye stack that runs on that PC.
+  // Docker has no 10.0.50.x interface, so streams aimed at this address open via the host.
+  HOST_LAN_IP: z.string().default(''),
 
   EVIDENCE_STORAGE_DIR: z.string().default('./storage/evidence'),
   EVIDENCE_URL_TTL_SECONDS: z.coerce.number().int().positive().default(60),

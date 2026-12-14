@@ -5,7 +5,8 @@ import type { CameraSchedule, CameraType, DetectionZone } from '../models/Camera
 import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
-import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, withCredentials } from '../utils/network';
+import { env } from '../config/env';
+import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, streamUrlFromHere, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
 import { snapshotStream, testStream } from './ai.client';
 import { audit } from './audit.service';
@@ -93,10 +94,10 @@ export async function discoverLanPorts() {
 async function reachable(url: URL) {
   const setup = await prepareDirectEthernet();
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  let result = await describeCameraReachability(url);
+  let result = await describeCameraReachability(url, env.HOST_LAN_IP);
   if (result.open || result.offsite) return result;
   const aligned = await alignEthernetTo(host);
-  result = await describeCameraReachability(url);
+  result = await describeCameraReachability(url, env.HOST_LAN_IP);
   if (result.open || result.offsite) return result;
   const message = [aligned, setup, result.message].filter(Boolean).join(' ');
   throw AppError.validation([{ path: 'streamUrl', message }], message);
@@ -303,7 +304,7 @@ export async function testDraftConnection(
     const cam = await load(ctx, input.cameraId);
     if (cam.encryptedCredentials) creds = JSON.parse(cipher.decryptString(cam.encryptedCredentials, credentialsAad(cam.id))) as { username?: string; password?: string };
   }
-  const result = await testStream(withCredentials(input.streamUrl, creds));
+  const result = await testStream(streamUrlFromHere(withCredentials(input.streamUrl, creds), env.HOST_LAN_IP));
   await audit({
     organizationId: ctx.organizationId,
     userId: ctx.userId,

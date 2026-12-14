@@ -12,12 +12,14 @@ $Cameras = @(
   @{
     Name = 'VitaEye-Cam12'
     Source = 'rtsp://admin:Skyin@123@192.168.0.12:554/video/live?channel=1&subtype=1'
-    Publish = 'rtsp://10.0.50.1:8554/cam12'
+    SourceAlt = 'rtsp://admin:Skyin@123@192.168.0.12:554/cam/realmonitor?channel=1&subtype=0'
+    Publish = 'rtsp://127.0.0.1:8554/cam12'
   }
   @{
     Name = 'VitaEye-Cam13'
     Source = 'rtsp://admin:Skyin@123@192.168.0.13:554/video/live?channel=1&subtype=1'
-    Publish = 'rtsp://10.0.50.1:8554/cam13'
+    SourceAlt = 'rtsp://admin:Skyin@123@192.168.0.13:554/cam/realmonitor?channel=1&subtype=0'
+    Publish = 'rtsp://127.0.0.1:8554/cam13'
   }
 )
 
@@ -42,18 +44,45 @@ Start-Sleep -Seconds 20
 if (Test-Path '$docker') {
   Set-Location '$VitaEyeDir'
   & '$docker' compose up -d
+  & '$docker' start vita-eye-rtsp 2>`$null
+  if (`$LASTEXITCODE -ne 0) {
+    & '$docker' run -d --restart unless-stopped --name vita-eye-rtsp -p 8554:8554 bluenviron/mediamtx:1.11.3
+  }
 }
 "@ | Set-Content -Path $stack -Encoding UTF8
 
+$camerasFile = Join-Path $scriptDir 'cameras.json'
+$Cameras | ConvertTo-Json | Set-Content -Path $camerasFile -Encoding UTF8
+
 $relay = Join-Path $scriptDir 'relay-camera.ps1'
-@'
-param([string]$Source, [string]$Publish)
-$ErrorActionPreference = 'Continue'
-while ($true) {
-  & ffmpeg -hide_banner -loglevel warning -rtsp_transport tcp -fflags nobuffer -flags low_delay -analyzeduration 100000 -probesize 100000 -i $Source -c copy -f rtsp $Publish
-  Start-Sleep -Seconds 15
+@"
+param([string]`$Name)
+`$ErrorActionPreference = 'Continue'
+`$ffmpeg = '$ffmpeg'
+`$logDir = '$scriptDir'
+`$all = Get-Content -Raw (Join-Path `$PSScriptRoot 'cameras.json') | ConvertFrom-Json
+`$cam = @(`$all) | Where-Object { `$_.Name -eq `$Name } | Select-Object -First 1
+if (-not `$cam) { throw "No camera named `$Name" }
+`$log = Join-Path `$logDir ("`$Name.log")
+if (-not (Test-Path `$ffmpeg)) { throw "ffmpeg not found at `$ffmpeg" }
+while (`$true) {
+  foreach (`$src in @(`$cam.Source, `$cam.SourceAlt)) {
+    if (-not `$src) { continue }
+    "`$(Get-Date -Format o) start `$Name `$(`$src.Split('?')[-1])" | Add-Content -Path `$log
+    `$errLog = "`$log.err"
+    `$ffArgs = @(
+      '-hide_banner', '-loglevel', 'warning', '-rtsp_transport', 'tcp',
+      '-analyzeduration', '10000000', '-probesize', '10000000',
+      '-i', `$src, '-an', '-c:v', 'copy', '-f', 'rtsp', '-rtsp_transport', 'tcp', `$cam.Publish
+    )
+    `$proc = Start-Process -FilePath `$ffmpeg -ArgumentList `$ffArgs -Wait -PassThru -WindowStyle Hidden -RedirectStandardError `$errLog
+    if (Test-Path `$errLog) { Get-Content `$errLog -Tail 30 | Add-Content -Path `$log }
+    "`$(Get-Date -Format o) ffmpeg exit `$(`$proc.ExitCode)" | Add-Content -Path `$log
+    Start-Sleep -Seconds 5
+  }
+  Start-Sleep -Seconds 10
 }
-'@ | Set-Content -Path $relay -Encoding UTF8
+"@ | Set-Content -Path $relay -Encoding UTF8
 
 $open = Join-Path $scriptDir 'open-vitaeye.ps1'
 $chrome = @(
@@ -82,10 +111,22 @@ function Install-Task($Name, $Execute, $Argument, $Triggers, $User) {
   Register-ScheduledTask -TaskName $Name -Action $action -Trigger $Triggers -Settings $settings -Principal $principal -Force | Out-Null
 }
 
+foreach ($name in @('VitaEye-Cam12', 'VitaEye-Cam13', 'VitaEye-Stack', 'VitaEye-Open')) {
+  Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+}
+Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'ffmpeg.exe'" | ForEach-Object {
+  $cmd = $_.CommandLine
+  if ($cmd -and ($cmd -like '*relay-camera.ps1*' -or $cmd -like '*8554/cam1*')) {
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+}
+Get-ChildItem $scriptDir -Filter 'VitaEye-Cam1*.log*' -ErrorAction SilentlyContinue | Remove-Item -Force
+
 Install-Task 'VitaEye-Stack' 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$stack`"" @($bootTrigger) 'SYSTEM'
 
 foreach ($cam in $Cameras) {
-  $arg = "-NoProfile -ExecutionPolicy Bypass -File `"$relay`" -Source `"$($cam.Source)`" -Publish `"$($cam.Publish)`""
+  $arg = "-NoProfile -ExecutionPolicy Bypass -File `"$relay`" -Name `"$($cam.Name)`""
   Install-Task $cam.Name 'powershell.exe' $arg @($bootTrigger) 'SYSTEM'
   Start-ScheduledTask -TaskName $cam.Name
 }
@@ -97,5 +138,12 @@ Start-ScheduledTask -TaskName 'VitaEye-Stack'
 Write-Host "Installed. Cameras and Vita Eye start at boot. The browser opens at login for $who."
 Write-Host "App URL: $AppUrl"
 Write-Host "Compose directory: $VitaEyeDir"
+Write-Host "In Vita Eye use rtsp://10.0.50.3:8554/cam12 and rtsp://10.0.50.3:8554/cam13"
+Write-Host "10.0.50.1 is the AWS server. 10.0.50.3 is this office PC on WireGuard."
+Start-Sleep -Seconds 8
 Get-ScheduledTask -TaskName 'VitaEye-Stack', 'VitaEye-Cam12', 'VitaEye-Cam13', 'VitaEye-Open' |
-  Select-Object TaskName, State
+  Select-Object TaskName, State | Format-Table -AutoSize
+Get-ChildItem $scriptDir -Filter '*.log' | ForEach-Object {
+  Write-Host "---- $($_.Name) ----"
+  Get-Content $_.FullName -Tail 20
+}

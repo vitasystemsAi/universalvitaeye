@@ -26,6 +26,7 @@ x-backend-env: &backend-env
   COOKIE_SECURE: "true"
   # Camera URLs may never point back into the stack (internal/egress subnets), loopback or link-local
   CAMERA_BLOCKED_NETWORKS: 172.30.10.0/24,172.30.11.0/24,172.30.12.0/24,127.0.0.0/8,169.254.0.0/16,::1/128,fe80::/10
+  HOST_LAN_IP: ${HOST_LAN_IP:-}
 
 services:
   mysql:
@@ -88,6 +89,8 @@ services:
       # Optional: Firebase service-account JSON, then set
       # FIREBASE_SERVICE_ACCOUNT_PATH=/run/secrets/vita/firebase-service-account.json in .env
       - ./secrets:/run/secrets/vita:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks: [internal, egress]
     depends_on:
       mysql:
@@ -110,6 +113,8 @@ services:
       AI_MODELS_DIR: ./models
       BACKEND_INTERNAL_URL: http://backend:5000
     # `egress` lets the AI service reach RTSP/MJPEG cameras on the site LAN
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks: [internal, egress]
 
   frontend:
@@ -128,6 +133,14 @@ services:
         NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID:-}
         NEXT_PUBLIC_FIREBASE_VAPID_KEY: ${NEXT_PUBLIC_FIREBASE_VAPID_KEY:-}
     networks: [internal]
+
+  # LAN cameras publish here. Readers use rtsp://<this-pc>:8554/<path>.
+  mediamtx:
+    <<: *restart
+    image: bluenviron/mediamtx:1.11.3
+    ports:
+      - "8554:8554"
+    networks: [egress]
 
   nginx:
     <<: *restart

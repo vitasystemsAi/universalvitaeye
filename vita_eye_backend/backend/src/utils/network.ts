@@ -121,11 +121,14 @@ export type CameraReachability = { open: boolean; offsite: boolean; message: str
  * A private camera this server cannot see is not a bad address: a Vita Eye process on that
  * LAN opens it. A camera on this server's own subnet that does not answer is a real failure.
  */
-export async function describeCameraReachability(url: URL): Promise<CameraReachability> {
+export async function describeCameraReachability(url: URL, hostLanIp = ''): Promise<CameraReachability> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (!ipaddr.IPv4.isValidFourPartDecimal(host)) return { open: true, offsite: false, message: null };
   const port = streamPort(url);
   if (await tcpOpen(host, port, 2500)) return { open: true, offsite: false, message: null };
+  if (hostLanIp && host === hostLanIp && (await tcpOpen('host.docker.internal', port, 2500))) {
+    return { open: true, offsite: false, message: null };
+  }
   const locals = computerIpv4();
   const here = locals.map((item) => item.address).join(', ') || 'no network address';
   const onLan = locals.some((item) => sameLan(host, item));
@@ -149,6 +152,15 @@ export async function assertCameraReachable(url: URL): Promise<void> {
   const result = await describeCameraReachability(url);
   if (result.open || result.offsite) return;
   throw AppError.validation([{ path: 'streamUrl', message: result.message ?? 'The camera did not answer' }], result.message ?? 'The camera did not answer');
+}
+
+/** The office PC's own address, opened from inside Docker through the host. */
+export function streamUrlFromHere(rawUrl: string, hostLanIp: string): string {
+  if (!hostLanIp) return rawUrl;
+  const url = new URL(rawUrl);
+  if (url.hostname !== hostLanIp) return rawUrl;
+  url.hostname = 'host.docker.internal';
+  return url.toString();
 }
 
 /** Inserts credentials into a stream URL (only ever sent to the internal AI service). */
