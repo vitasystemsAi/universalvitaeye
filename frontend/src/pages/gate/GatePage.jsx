@@ -329,12 +329,12 @@ const GatePage = () => {
               </Button>
             )}
           </Box>
-          {device.push_url && (
+          {desk?.push?.host && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
               <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                Cloud server URL: {device.push_url}
+                Cloud server address: {desk.push.host}
               </Typography>
-              <IconButton size="small" aria-label="Copy cloud server URL" onClick={() => copyUrl(device.push_url)}>
+              <IconButton size="small" aria-label="Copy cloud server address" onClick={() => copyUrl(desk.push.host)}>
                 <ContentCopyIcon fontSize="small" />
               </IconButton>
             </Box>
