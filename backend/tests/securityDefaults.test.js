@@ -41,7 +41,7 @@ describe('demo login and gate reader defaults', () => {
     expect(res.body.data?.accessToken).toBeUndefined();
   });
 
-  test('the serial-only reader paths do not answer', async () => {
+  test('an unknown serial on the reader paths is not a registered device', async () => {
     const pull = await request(app).get('/iclock/getrequest?SN=ABC12345');
     expect(pull.status).toBe(404);
     expect(pull.text.startsWith('C:')).toBe(false);

@@ -3,6 +3,7 @@ const { GateDevice, GateCommand, GatePass, GateScan, User } = require('../models
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { parseAttlog } = require('../services/gateRules');
 const { queuePurge, scannedAt } = require('../services/gateSync');
+const logger = require('../config/logger');
 
 const serialOf = (req) => String(req.query.SN || req.query.sn || '').trim().toUpperCase();
 
@@ -16,9 +17,12 @@ const keyMatches = (stored, given) => {
 const findDevice = async (req) => {
   const serial = serialOf(req);
   const deviceKey = String(req.params.deviceKey || '');
-  if (!serial || !deviceKey) return null;
+  if (!serial) return null;
   const device = await GateDevice.findOne({ where: { serial } });
-  if (!device || !keyMatches(device.device_key, deviceKey)) return null;
+  if (!device || (deviceKey && !keyMatches(device.device_key, deviceKey))) {
+    logger.warn(`Reader poll rejected. Serial ${serial || 'missing'} did not match a registered device.`);
+    return null;
+  }
   await device.update({ last_seen_at: new Date() });
   return device;
 };
@@ -190,24 +194,6 @@ exports.devicecmd = async (req, res) => {
       if (ok && command.pass_id) {
         const pass = await GatePass.findByPk(command.pass_id);
         if (pass && pass.access === command.kind) await pass.update({ sync_state: 'acked' });
-      }
-    }
-  } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'OPERLOG') {
-    const pins = parseReaderPins(req.body);
-    if (pins.length) {
-      const ctx = await getModelsForHostel(device.hostel_id);
-      const BranchTenant = ctx.models.Tenant;
-      for (const pin of pins) {
-        const bioId = Number(pin);
-        if (!Number.isInteger(bioId) || bioId < 1) continue;
-        const tenant = await BranchTenant.findOne({
-          where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
-        });
-        if (!tenant || tenant.status === 'moved_out') {
-          await linkPin(device, pin);
-          continue;
-        }
-        await linkPin(device, pin);
       }
     }
   }

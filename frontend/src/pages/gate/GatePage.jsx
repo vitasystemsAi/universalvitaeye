@@ -275,8 +275,7 @@ const GatePage = () => {
 
       {setupVisible && desk?.push && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          On the eSSL reader open Comm, then Cloud server. Server address {desk.push.host}, port {desk.push.port}.
-          Paste the cloud server URL shown on that reader. Use only a face ID issued here. A face added with any other ID is deleted the next time that face is scanned.
+          On the eSSL reader open Comm, then Cloud server. Server address {desk.push.host}, port {desk.push.port}, HTTPS on. Leave the address as the domain only. The reader adds /iclock/cdata itself.
         </Alert>
       )}
 
