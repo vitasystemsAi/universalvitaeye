@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 const logger = require('../config/logger');
-const { rentStanding, userCommand, deviceName, normalizePin } = require('./gateRules');
+const { rentStanding, userCommand, userCommands, deviceName, normalizePin } = require('./gateRules');
 const { getHostelConnection } = require('./hostelDatabase');
 
 const master = () => require('../models');
@@ -79,7 +79,7 @@ const allowRepeatScans = async (device) => {
 
 const queueCommand = async (pass, kind, body) => {
   const { GateCommand } = master();
-  const pending = await GateCommand.findOne({ where: { pass_id: pass.id, state: 'pending' } });
+  const pending = await GateCommand.findOne({ where: { pass_id: pass.id, state: 'pending', body } });
   const acked = await GateCommand.findOne({
     where: { pass_id: pass.id, state: 'acked' },
     order: [['id', 'DESC']],
@@ -116,12 +116,16 @@ const syncPass = async (pass, decision) => {
       reason = null;
     }
   }
+  if (/manually restricted/i.test(String(pass.hold_reason || '')) && access !== 'removed') {
+    access = 'hold';
+    reason = pass.hold_reason;
+  }
   if (pass.access !== access || pass.hold_reason !== reason) {
     await pass.update({ access, hold_reason: reason, sync_state: 'pending' });
   }
-  const body = userCommand(pass.pin, decision.name, access);
-  if (!body) return;
-  await queueCommand(pass, access, body);
+  for (const body of userCommands(pass.pin, decision.name, access)) {
+    await queueCommand(pass, access, body);
+  }
 };
 
 const syncPerson = async (hostelId, personType, personId) => {

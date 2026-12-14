@@ -62,15 +62,24 @@ const normalizePin = (value) => {
   return String(Number(digits));
 };
 
-/** eSSL / ZKTeco ADMS user command. Hold keeps the face and removes door time. */
-const userCommand = (pin, name, access) => {
+/**
+ * This reader is an access panel. USERINFO timezone alone still opens the door.
+ * Hold deletes the door permission and keeps the face. Open puts door 1 back.
+ */
+const userCommands = (pin, name, access) => {
   const id = normalizePin(pin);
-  if (!id) return '';
-  if (access === 'removed') return `DATA DELETE USERINFO PIN=${id}`;
+  if (!id) return [];
+  if (access === 'removed') return [`DATA DELETE USERINFO PIN=${id}`];
   const tz = access === 'hold' ? HOLD_TZ : OPEN_TZ;
   const group = access === 'hold' ? 0 : 1;
-  return `DATA UPDATE USERINFO PIN=${id}\tName=${deviceName(name)}\tPri=0\tPasswd=\tCard=\tGrp=${group}\tTZ=${tz}\tVerify=-1`;
+  const user = `DATA UPDATE USERINFO PIN=${id}\tName=${deviceName(name)}\tPri=0\tPasswd=\tCard=\tGrp=${group}\tTZ=${tz}\tVerify=-1`;
+  const door = access === 'hold'
+    ? `DATA DELETE userauthorize Pin=${id}`
+    : `DATA UPDATE userauthorize Pin=${id}\tAuthorizeTimezoneId=1\tAuthorizeDoorId=1`;
+  return [user, door];
 };
+
+const userCommand = (pin, name, access) => userCommands(pin, name, access).join('\n');
 
 const parseAttlog = (body) => String(body || '')
   .split(/\r?\n/)
@@ -100,5 +109,6 @@ module.exports = {
   deviceName,
   normalizePin,
   userCommand,
+  userCommands,
   parseAttlog,
 };

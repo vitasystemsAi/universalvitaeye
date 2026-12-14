@@ -382,7 +382,7 @@ exports.setAccess = async (req, res, next) => {
     });
     const { opsFor, standingFor } = require('../services/gateSync');
     const { Hostel, GateCommand } = require('../models');
-    const { userCommand } = require('../services/gateRules');
+    const { userCommands } = require('../services/gateRules');
     const hostel = await Hostel.findByPk(pass.hostel_id);
     let displayName = 'Resident';
     if (hostel) {
@@ -390,8 +390,7 @@ exports.setAccess = async (req, res, next) => {
       const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
       if (decision?.name) displayName = decision.name;
     }
-    const body = userCommand(pass.pin, displayName, access);
-    if (body) {
+    for (const body of userCommands(pass.pin, displayName, access)) {
       await GateCommand.create({
         hostel_id: pass.hostel_id,
         device_id: pass.device_id,

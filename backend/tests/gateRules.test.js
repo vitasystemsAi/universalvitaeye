@@ -49,6 +49,7 @@ describe('eSSL gate rent rule', () => {
     expect(hold).toContain('Grp=0');
     expect(hold).toContain(`TZ=${HOLD_TZ}`);
     expect(hold.startsWith('DATA UPDATE USERINFO')).toBe(true);
+    expect(hold).toContain('DATA DELETE userauthorize Pin=1001');
     expect(userCommand('1001', 'Amit', 'removed')).toBe('DATA DELETE USERINFO PIN=1001');
   });
 
