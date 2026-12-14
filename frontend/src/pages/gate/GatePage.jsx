@@ -9,6 +9,7 @@ import PageHeader from '../../components/common/PageHeader';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import useAuth from '../../hooks/useAuth';
 import { gateSoundEnabled } from '../../components/gate/GateSoundButton';
+import { brand } from '../../styles/theme';
 
 const beep = () => {
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -345,7 +346,7 @@ const GatePage = () => {
               label="Search name, room, or face ID"
               value={rosterQuery}
               onChange={(event) => setRosterQuery(event.target.value)}
-              sx={{ minWidth: 240 }}
+              sx={{ flex: '1 1 180px', minWidth: 0, maxWidth: { xs: '100%', sm: 360 } }}
             />
             {[
               ['all', 'All'],
@@ -353,17 +354,55 @@ const GatePage = () => {
               ['grace', 'Grace'],
               ['missing', 'Not Issued'],
               ['waiting', 'Waiting for Reader'],
-            ].map(([id, label]) => (
-              <Chip
-                key={id}
-                label={label}
-                size="small"
-                color={rosterFilter === id ? 'primary' : 'default'}
-                variant={rosterFilter === id ? 'filled' : 'outlined'}
-                onClick={() => setRosterFilter(id)}
-              />
-            ))}
+            ].map(([id, label]) => {
+              const selected = rosterFilter === id;
+              return (
+                <Chip
+                  key={id}
+                  label={label}
+                  size="small"
+                  variant={selected ? 'filled' : 'outlined'}
+                  onClick={() => setRosterFilter(id)}
+                  sx={selected ? {
+                    bgcolor: brand.navy,
+                    color: '#fff',
+                    '& .MuiChip-label': { color: '#fff' },
+                  } : {
+                    color: brand.ink,
+                    borderColor: 'rgba(11, 29, 58, 0.25)',
+                  }}
+                />
+              );
+            })}
           </Box>
+          <Box sx={{ display: { xs: 'flex', md: 'none' }, flexDirection: 'column', gap: 1 }}>
+            {visiblePeople(device.id).map((person) => {
+              const pass = passFor(device.id, person);
+              return (
+                <Box key={`${person.person_type}-${person.person_id}`} sx={{ border: '1px solid #E6E8EF', borderRadius: 2, p: 1.25 }}>
+                  <Typography sx={{ fontWeight: 800 }}>{person.name}</Typography>
+                  <Typography variant="body2" color="text.secondary">{person.detail}</Typography>
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                    {standingChip(person)}
+                    <Typography variant="body2">Face ID {pass ? pass.pin : '—'}</Typography>
+                    <Typography variant="body2">{readerLabel(pass)}</Typography>
+                  </Box>
+                  <Box sx={{ mt: 1 }}>
+                    {canEdit && !pass && (
+                      <Button size="small" disabled={busy} onClick={() => issue(device.id, person)}>Issue face ID</Button>
+                    )}
+                    {canEdit && pass && pass.access === 'removed' && (
+                      <Button size="small" disabled={busy} onClick={() => issue(device.id, person)}>Restore face ID</Button>
+                    )}
+                    {canEdit && pass && pass.access !== 'removed' && (
+                      <Button size="small" color="warning" disabled={busy} onClick={() => remove(pass.id)}>Remove</Button>
+                    )}
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+          <Box sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -399,6 +438,7 @@ const GatePage = () => {
               })}
             </TableBody>
           </Table>
+          </Box>
         </Box>
       ))}
 

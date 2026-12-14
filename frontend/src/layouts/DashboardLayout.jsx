@@ -273,6 +273,8 @@ const DashboardLayout = () => {
   };
 
   const here = bareAppPath(location.pathname);
+  const mobileTitle = quickItems.find((item) => here === item.path || here.startsWith(`${item.path}/`))?.label
+    || (here.startsWith('/dashboard') ? 'Today' : 'Vita Stay');
   const onDemoUrl = location.pathname.startsWith('/demo/');
   if (isDemoSession() && !onDemoUrl) {
     return <Navigate to={`/demo${location.pathname}${location.search}`} replace />;
@@ -410,6 +412,11 @@ const DashboardLayout = () => {
         }}
       >
         <Toolbar sx={{ gap: 1, minHeight: '52px !important', px: { xs: 1.5, sm: 2 } }}>
+          {isMobile && (
+            <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', color: brand.ink, flexShrink: 0 }}>
+              {mobileTitle}
+            </Typography>
+          )}
           {demoOn && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
               <Box sx={{ px: 1.25, py: 0.45, borderRadius: 999, bgcolor: brand.cream, color: brand.navy, fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
@@ -422,7 +429,7 @@ const DashboardLayout = () => {
               )}
             </Box>
           )}
-          {['super_admin', 'owner', 'supervisor'].includes(user?.role) && !['/tenants', '/rooms', '/staff', '/rent'].includes(here) && (
+          {!isMobile && ['super_admin', 'owner', 'supervisor'].includes(user?.role) && !['/tenants', '/rooms', '/staff', '/rent'].includes(here) && (
             <Box sx={{ width: '100%', maxWidth: demoOn ? 320 : 480, display: { xs: 'none', md: 'block' } }}>
               <SearchBar placeholder="Search tenants, rooms, hostels..." globalSearch />
             </Box>
