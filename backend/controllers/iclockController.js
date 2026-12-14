@@ -31,20 +31,29 @@ const text = (res, body, status = 200) => {
   res.status(status).type('text/plain').send(body);
 };
 
+const readerStamps = new Map();
+
+const stampOf = (serial, table) => readerStamps.get(`${serial}:${table}`) || '0';
+
+const rememberStamp = (serial, table, value) => {
+  const stamp = String(value || '').trim();
+  if (serial && stamp) readerStamps.set(`${serial}:${table}`, stamp);
+};
+
 exports.handshake = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
   const sn = device.serial;
   text(res, [
     `GET OPTION FROM: ${sn}`,
-    'ATTLOGStamp=None',
-    'OPERLOGStamp=None',
-    'ATTPHOTOStamp=None',
-    'ErrorDelay=30',
-    'Delay=5',
+    `ATTLOGStamp=${stampOf(sn, 'ATTLOG')}`,
+    `OPERLOGStamp=${stampOf(sn, 'OPERLOG')}`,
+    `ATTPHOTOStamp=${stampOf(sn, 'ATTPHOTO')}`,
+    'ErrorDelay=10',
+    'Delay=1',
     'TransTimes=00:00;14:00',
     'TransInterval=1',
-    'TransFlag=TransData AttLog\tOpLog\tAttPhoto\tEnrollUser\tChgUser\tEnrollFP\tChgFP\tFACE\tUserPic',
+    'TransFlag=TransData AttLog\tOpLog\tEnrollUser\tChgUser\tFACE',
     'TimeZone=330',
     'Realtime=1',
     'Encrypt=None',
@@ -116,6 +125,7 @@ exports.cdata = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
   const table = String(req.query.table || '').toUpperCase();
+  rememberStamp(device.serial, table || 'ATTLOG', req.query.Stamp || req.query.stamp);
   const punches = parseAttlog(req.body);
   if (punches.length && (table === 'ATTLOG' || table === 'RTLOG' || table === '')) {
     for (const row of punches) {
@@ -173,14 +183,25 @@ exports.cdata = async (req, res) => {
   text(res, 'OK');
 };
 
+const lastServedCommand = new Map();
+
+const nextCommand = (deviceId, rows) => {
+  const rank = (kind) => (kind === 'open' ? 0 : kind === 'hold' ? 1 : 2);
+  const ordered = [...rows].sort((a, b) => rank(a.kind) - rank(b.kind) || a.id - b.id);
+  const last = lastServedCommand.get(deviceId);
+  const next = ordered.find((row) => last == null || row.id > last) || ordered[0];
+  lastServedCommand.set(deviceId, next.id);
+  return next;
+};
+
 exports.getrequest = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
-  const command = await GateCommand.findOne({
+  const pending = await GateCommand.findAll({
     where: { device_id: device.id, state: 'pending' },
-    order: [['id', 'ASC']],
   });
-  if (!command) return text(res, 'OK');
+  if (!pending.length) return text(res, 'OK');
+  const command = nextCommand(device.id, pending);
   text(res, `C:${command.id}:${command.body}`);
 };
 
