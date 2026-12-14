@@ -77,8 +77,18 @@ const parseAttlog = (body) => String(body || '')
   .map((line) => line.trim())
   .filter(Boolean)
   .map((line) => {
-    const [pin, time] = line.split('\t');
-    return { pin: normalizePin(pin), time: String(time || '').trim() };
+    const pinField = line.match(/(?:^|\t)(?:PIN|Pin|pin)=([0-9]+)/);
+    const timeField = line.match(/(?:^|\t)(?:DateTime|Time|time)=([^ \t]+(?: [0-9:]+)?)/);
+    if (pinField) {
+      return { pin: normalizePin(pinField[1]), time: String(timeField?.[1] || '').trim() };
+    }
+    const tabbed = line.split('\t');
+    if (tabbed.length > 1) {
+      return { pin: normalizePin(tabbed[0]), time: String(tabbed[1] || '').trim() };
+    }
+    const spaced = line.match(/^(\d{1,9})\s+(\d{4}-\d{2}-\d{2}[ T][0-9:]{4,8})/);
+    if (spaced) return { pin: normalizePin(spaced[1]), time: spaced[2].trim() };
+    return { pin: '', time: '' };
   })
   .filter((row) => row.pin);
 

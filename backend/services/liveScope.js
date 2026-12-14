@@ -234,8 +234,8 @@ const listTenants = async (scope, query) => {
     const confirmed = pass?.sync_state === 'acked';
     const pinMatches = confirmed && row.bio_id != null && pass?.pin != null && String(pass.pin) === String(row.bio_id);
     row.reader_face = pinMatches;
-    const faceAllow = confirmed && new Date().toISOString().slice(0, 10) <= '2026-12-31';
-    if ((confirmed && pass?.access === 'open') || faceAllow) row.gate_access = 'active';
+    if (confirmed && pass?.access === 'open') row.gate_access = 'active';
+    else if (pass?.access === 'hold') row.gate_access = 'restricted';
     else if (pass) row.gate_access = 'restricted';
   });
 

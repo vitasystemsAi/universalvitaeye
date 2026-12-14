@@ -1669,7 +1669,6 @@ exports.getAccessLog = async (req, res, next) => {
     const hostel = await Hostel.findByPk(tenant.hostel_id);
     const ops = hostel ? await opsFor(hostel) : db;
     const decision = await standingFor(ops, tenant.hostel_id, 'resident', tenant.id);
-    if (decision.standing?.state && decision.standing.state !== 'clear') decision.access = 'hold';
     const devices = await GateDevice.findAll({
       where: { hostel_id: tenant.hostel_id },
       order: [['name', 'ASC']],
@@ -1678,10 +1677,6 @@ exports.getAccessLog = async (req, res, next) => {
       where: { person_type: 'resident', person_id: tenant.id },
       order: [['id', 'DESC']],
     });
-    if (tenant.bio_id != null && pass && String(pass.pin) === String(tenant.bio_id)) {
-      decision.access = 'open';
-      decision.reason = null;
-    }
     const scans = await GateScan.findAll({
       where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
       include: [{ model: GateDevice, as: 'device', attributes: ['name', 'serial'] }],

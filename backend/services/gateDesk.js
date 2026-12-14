@@ -1,5 +1,5 @@
-/** Reader missed several polls (normal delay is 5s, 30s after an error). */
-const OFFLINE_AFTER_MS = 3 * 60 * 1000;
+/** Online while the reader has called in during its normal one-minute upload cycle. */
+const OFFLINE_AFTER_MS = 10 * 60 * 1000;
 /** A command still waiting after this is not the usual next-poll delay. */
 const STUCK_AFTER_MS = 10 * 60 * 1000;
 

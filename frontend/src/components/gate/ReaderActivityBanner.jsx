@@ -30,7 +30,7 @@ const ReaderActivityBanner = () => {
         if (!source.length) return;
         const latest = source[0];
         const fresh = lastId.current === null
-          ? source.filter((log) => Date.now() - new Date(log.created_at).getTime() < 2 * 60 * 1000).reverse()
+          ? source.filter((log) => Date.now() - new Date(log.created_at).getTime() < 15 * 60 * 1000).reverse()
           : source.filter((log) => log.id > lastId.current).reverse();
         lastId.current = latest.id;
         if (!fresh.length) return;

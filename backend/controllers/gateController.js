@@ -161,7 +161,7 @@ exports.overview = async (req, res, next) => {
     const scans = await GateScan.findAll({
       where: { hostel_id: hostel.id },
       order: [['scanned_at', 'DESC']],
-      limit: 30,
+      limit: 100,
     });
     const people = await rosterFor(hostel);
     return success(res, {

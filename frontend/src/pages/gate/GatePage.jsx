@@ -35,10 +35,9 @@ const standingChip = (person) => {
 };
 
 const readerLabel = (pass) => {
-  if (!pass) return 'Not issued';
-  if (pass.access === 'removed') return 'Removing';
-  const synced = pass.sync_state === 'acked' ? 'On reader' : 'Waiting for reader';
-  return pass.access === 'hold' ? `${synced} · held` : synced;
+  if (!pass || pass.access === 'removed') return 'No face';
+  if (pass.sync_state !== 'acked') return 'Waiting for face';
+  return pass.access === 'hold' ? 'Restricted' : 'Active';
 };
 const standingLabel = (standing) => {
   if (!standing || standing.state === 'clear') return 'Fee clear';
@@ -460,7 +459,7 @@ const GatePage = () => {
           <Typography variant="h6" sx={{ mt: 1 }}>Recent scans</Typography>
           {(desk?.scans || []).length === 0 && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              No face scans yet. Each allowed scan from a reader will appear here.
+              No face scans yet. Each tenant and staff scan from a reader will appear here.
             </Typography>
           )}
       <Table size="small">

@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const { GateDevice, GateCommand, GatePass, GateScan, User } = require('../models');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { parseAttlog } = require('../services/gateRules');
-const { queuePurge, scannedAt } = require('../services/gateSync');
+const { scannedAt } = require('../services/gateSync');
 const logger = require('../config/logger');
 
 const serialOf = (req) => String(req.query.SN || req.query.sn || '').trim().toUpperCase();
@@ -116,8 +116,9 @@ exports.cdata = async (req, res) => {
   const device = await findDevice(req);
   if (!device) return text(res, 'Device not registered', 404);
   const table = String(req.query.table || '').toUpperCase();
-  if (table === 'ATTLOG') {
-    for (const row of parseAttlog(req.body)) {
+  const punches = parseAttlog(req.body);
+  if (punches.length && (table === 'ATTLOG' || table === 'RTLOG' || table === '')) {
+    for (const row of punches) {
       let pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
       if (!pass) pass = await linkPin(device, row.pin);
       let result = 'unknown';
@@ -134,7 +135,7 @@ exports.cdata = async (req, res) => {
         result = 'blocked';
         note = 'This face ID is removed from the PG.';
       } else {
-        await queuePurge(device, row.pin);
+        note = 'Face ID was enrolled on the reader and is not issued in Vita Stay yet.';
       }
       await GateScan.create({
         hostel_id: device.hostel_id,
@@ -146,6 +147,9 @@ exports.cdata = async (req, res) => {
         result,
         note,
       });
+      if (pass && pass.sync_state !== 'acked' && pass.access !== 'removed') {
+        await pass.update({ sync_state: 'acked' });
+      }
     }
   } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'OPERLOG') {
     const pins = parseReaderPins(req.body);
@@ -158,11 +162,11 @@ exports.cdata = async (req, res) => {
         const tenant = await BranchTenant.findOne({
           where: ctx.isolated ? { bio_id: bioId } : { hostel_id: device.hostel_id, bio_id: bioId },
         });
-        if (!tenant || tenant.status === 'moved_out') {
-          await linkPin(device, pin);
-          continue;
+        const pass = await linkPin(device, pin);
+        const enrolled = Boolean(pass) && (pass.person_type === 'staff' || (tenant && tenant.status !== 'moved_out'));
+        if (enrolled && pass.sync_state !== 'acked' && pass.access !== 'removed') {
+          await pass.update({ sync_state: 'acked' });
         }
-        await linkPin(device, pin);
       }
     }
   }
