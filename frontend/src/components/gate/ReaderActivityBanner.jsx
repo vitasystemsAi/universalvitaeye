@@ -30,7 +30,7 @@ const ReaderActivityBanner = () => {
         if (!source.length) return;
         const latest = source[0];
         const fresh = lastId.current === null
-          ? source.filter((log) => Date.now() - new Date(log.created_at).getTime() < 15 * 60 * 1000).reverse()
+          ? source.filter((log) => Date.now() - new Date(log.created_at).getTime() < 10 * 1000).reverse()
           : source.filter((log) => log.id > lastId.current).reverse();
         lastId.current = latest.id;
         if (!fresh.length) return;
@@ -39,7 +39,7 @@ const ReaderActivityBanner = () => {
           id: log.id,
           restricted: Boolean(log.restricted),
           line: lineFor(log),
-          expires: Date.now() + 12000,
+          expires: Date.now() + (log.restricted ? 5000 : 2000),
         }));
         setItems((prev) => [...stamped, ...prev].slice(0, 8));
       } catch {
@@ -50,7 +50,7 @@ const ReaderActivityBanner = () => {
     const timer = setInterval(tick, 5000);
     const sweep = setInterval(() => {
       setItems((prev) => prev.filter((item) => item.expires > Date.now()));
-    }, 1000);
+    }, 250);
     return () => {
       cancelled = true;
       clearInterval(timer);

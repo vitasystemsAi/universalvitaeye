@@ -61,6 +61,17 @@ exports.handshake = async (req, res) => {
   ].join('\n'));
 };
 
+const deletedPins = (body) => {
+  const pins = new Set();
+  for (const line of String(body || '').split(/\r?\n/)) {
+    const op = line.match(/^OPLOG\s+\d+\t(\d+)\t[^\t]*\t(\d+)/i);
+    if (op && ['18', '20', '30', '34'].includes(op[1])) pins.add(String(Number(op[2])));
+    const named = line.match(/(?:DELETE|DEL)\s+USER(?:INFO)?\s+PIN=(\d+)/i);
+    if (named) pins.add(String(Number(named[1])));
+  }
+  return [...pins];
+};
+
 const parseReaderPins = (body) => {
   const pins = new Set();
   for (const line of String(body || '').split(/\r?\n/)) {
@@ -162,7 +173,18 @@ exports.cdata = async (req, res) => {
       }
     }
   } else if (table === 'BIOPHOTO' || table === 'USERPIC' || table === 'BIODATA' || table === 'OPERLOG') {
-    const pins = parseReaderPins(req.body);
+    const removedPins = new Set(table === 'OPERLOG' ? deletedPins(req.body) : []);
+    for (const pin of removedPins) {
+      const pass = await GatePass.findOne({ where: { device_id: device.id, pin } });
+      if (pass && pass.access !== 'removed') {
+        await pass.update({
+          access: 'removed',
+          sync_state: 'acked',
+          hold_reason: 'Deleted on the reader',
+        });
+      }
+    }
+    const pins = parseReaderPins(req.body).filter((pin) => !removedPins.has(String(Number(pin))));
     if (pins.length) {
       const ctx = await getModelsForHostel(device.hostel_id);
       const BranchTenant = ctx.models.Tenant;
