@@ -91,7 +91,30 @@ const ProtectedRoute = ({ children, roles }) => {
   }
 
   if (roles && !roles.includes(user?.role)) {
-    return <Navigate to={getDashboardPath(user?.role)} replace />;
+    const pageKey = {
+      '/tenants': 'tenants',
+      '/rent': 'rent',
+      '/revenue': 'revenue',
+      '/expenses': 'expenses',
+      '/vacate-notices': 'vacate_intimations',
+      '/visitors': 'guests',
+      '/complaints': 'requests',
+      '/maintenance': 'maintenance',
+      '/notices': 'notices',
+      '/staff': 'staff',
+      '/attendance': 'attendance',
+      '/inventory': 'inventory',
+      '/gate': 'gate',
+      '/reports': 'reports',
+      '/settings': 'settings',
+      '/rooms': 'rooms',
+    };
+    const match = Object.keys(pageKey).find((path) => location.pathname === path || location.pathname.startsWith(`${path}/`));
+    const granted = ['staff', 'supervisor'].includes(user?.role)
+      && match
+      && Array.isArray(user?.allowed_pages)
+      && user.allowed_pages.includes(pageKey[match]);
+    if (!granted) return <Navigate to={getDashboardPath(user?.role)} replace />;
   }
 
   if (!canAccessRoute(user?.role, location.pathname, ready ? flags : null)) {
@@ -157,7 +180,7 @@ const deskRoutes = (prefix) => [
   <Route key={`${prefix}/gate`} path={`${prefix}/gate`} element={<ProtectedRoute roles={['super_admin', 'owner', 'supervisor', 'staff']}><GatePage /></ProtectedRoute>} />,
   <Route key={`${prefix}/reports`} path={`${prefix}/reports`} element={<ProtectedRoute roles={['owner', 'supervisor']}><ReportsPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/listing-analytics`} path={`${prefix}/listing-analytics`} element={<ProtectedRoute roles={['super_admin', 'owner']}><ListingAnalyticsPage /></ProtectedRoute>} />,
-  <Route key={`${prefix}/settings`} path={`${prefix}/settings`} element={<ProtectedRoute roles={['owner']}><SettingsPage /></ProtectedRoute>} />,
+  <Route key={`${prefix}/settings`} path={`${prefix}/settings`} element={<ProtectedRoute roles={['owner', 'super_admin']}><SettingsPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/profile`} path={`${prefix}/profile`} element={<ProfilePage />} />,
   <Route key={`${prefix}/notifications`} path={`${prefix}/notifications`} element={<NotificationsPage />} />,
 ];

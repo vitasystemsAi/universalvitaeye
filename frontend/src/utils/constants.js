@@ -175,13 +175,15 @@ export const COMPLAINT_CATEGORIES = [
 ];
 
 export const EXPENSE_CATEGORIES = [
-  'utilities',
-  'maintenance',
-  'salaries',
-  'supplies',
+  'electricity',
+  'water',
+  'internet',
   'food',
+  'maintenance',
+  'salary',
+  'fuel',
   'cleaning',
-  'security',
+  'purchase',
   'other',
 ];
 
@@ -198,7 +200,7 @@ export const STORAGE_KEYS = {
 
 export const ROUTE_ACCESS = {
   super_admin: [
-    '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/super-admin', '/users', '/settings', '/profile', '/notifications',
+    '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/super-admin', '/settings', '/profile', '/notifications',
     '/super-admin/plans',
     '/super-admin/vita-eye',
     '/gate',
@@ -220,7 +222,7 @@ export const ROUTE_ACCESS = {
     '/profile', '/notifications',
   ],
   staff: [
-    '/dashboard', '/hostels', '/complaints', '/maintenance', '/notices', '/visitors', '/profile', '/notifications',
+    '/dashboard', '/complaints', '/maintenance', '/notices', '/profile', '/notifications',
     '/gate',
   ],
   seeker: ['/account'],
@@ -264,7 +266,7 @@ export const NO_LOGIN_EMAIL_DOMAIN = 'nologin.vitastay.local';
 export const displayEmail = (email) => (email && !email.endsWith(`@${NO_LOGIN_EMAIL_DOMAIN}`) ? email : '');
 
 export const formatCurrency = (amount) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount || 0);
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(amount) || 0);
 
 export const getInitials = (firstName, lastName) => {
   const first = firstName?.charAt(0) || '';

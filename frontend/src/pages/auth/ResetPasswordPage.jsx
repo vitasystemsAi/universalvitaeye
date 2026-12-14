@@ -77,7 +77,7 @@ const ResetPasswordPage = () => {
         fullWidth
         label="OTP Code"
         margin="normal"
-        {...register('otp', { required: 'OTP is required', minLength: { value: 4, message: 'Enter valid OTP' } })}
+        {...register('otp', { required: 'OTP is required', minLength: { value: 6, message: 'Enter the 6-digit code' } })}
         error={!!errors.otp}
         helperText={errors.otp?.message}
         InputProps={{

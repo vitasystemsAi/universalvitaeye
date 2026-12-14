@@ -93,7 +93,7 @@ exports.rentCollectionReport = async (req, res, next) => {
 
     const payments = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
       where,
-      include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false }],
+      include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name'], required: false }],
       order: [['paid_date', 'DESC']],
     }));
 
@@ -121,7 +121,7 @@ exports.pendingRentReport = async (req, res, next) => {
     const payments = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
       where,
       include: [
-        { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+        { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name'], required: false },
         { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
       ],
       order: [['due_date', 'ASC']],

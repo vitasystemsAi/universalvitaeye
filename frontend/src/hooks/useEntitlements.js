@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useState } from 'react';
+import { useSelector } from 'react-redux';
 import api, { extractData } from '../services/api';
-import useAuth from './useAuth';
 import { PLATFORM_ENTITLEMENTS, unionEntitlements } from '../utils/entitlements';
 
 const EntitlementsContext = createContext({
@@ -10,7 +10,8 @@ const EntitlementsContext = createContext({
 });
 
 export const EntitlementsProvider = ({ children }) => {
-  const { user, isSuperAdmin } = useAuth();
+  const user = useSelector((state) => state.auth.user);
+  const isSuperAdmin = user?.role === 'super_admin';
   const [hostels, setHostels] = useState([]);
   const [ready, setReady] = useState(false);
 

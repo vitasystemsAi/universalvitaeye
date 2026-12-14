@@ -56,9 +56,11 @@ const VacateNoticesPage = () => {
 
   const handleSaveIntimation = async () => {
     if (!selectedTenantId || !vacateDate) return;
+    const tenant = tenants.find((row) => String(row.id) === String(selectedTenantId));
+    if (!tenant) return;
     setSaving(true);
     try {
-      await api.put(`/tenants/${selectedTenantId}`, { move_out_date: vacateDate });
+      await api.put(`/tenants/${selectedTenantId}`, { move_out_date: vacateDate }, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
       enqueueSnackbar('Vacate intimation saved', { variant: 'success' });
       setOpenAdd(false);
       setSelectedTenantId('');
@@ -73,7 +75,7 @@ const VacateNoticesPage = () => {
 
   const handleClearIntimation = async (tenant) => {
     try {
-      await api.put(`/tenants/${tenant.id}`, { move_out_date: null });
+      await api.put(`/tenants/${tenant.id}`, { move_out_date: null }, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
       enqueueSnackbar('Vacate intimation cancelled', { variant: 'success' });
       loadTenants();
     } catch (err) {

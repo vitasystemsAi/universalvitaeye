@@ -29,7 +29,9 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const isGuestPublicPath = () => {
   const path = window.location?.pathname || '';
-  return path.startsWith('/listings') || path.startsWith('/search') || path.startsWith('/account') || path.startsWith('/bookings');
+  const bare = path.replace(/^\/demo(?=\/)/, '') || '/';
+  if (bare === '/' || bare === '/map' || bare === '/about' || bare === '/community' || bare === '/compare' || bare === '/download' || bare === '/demo') return true;
+  return ['/listings', '/search', '/account', '/bookings', '/pg', '/legal', '/demo'].some((prefix) => bare === prefix || bare.startsWith(`${prefix}/`));
 };
 
 const isIdempotent = (config) => {
@@ -46,6 +48,7 @@ const isTransientFailure = (error) => {
 
 const clearAuthStorage = () => {
   authStorage.clearAuth();
+  delete api.defaults.headers.common.Authorization;
   if (isGuestPublicPath()) return;
   window.location.href = '/auth/login';
 };

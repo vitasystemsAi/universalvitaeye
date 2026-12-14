@@ -30,18 +30,16 @@ import EventNoteIcon from '@mui/icons-material/EventNote';
 import InsightsIcon from '@mui/icons-material/Insights';
 import CardMembershipIcon from '@mui/icons-material/CardMembership';
 import SupportAgentIcon from '@mui/icons-material/SupportAgent';
-import DarkModeIcon from '@mui/icons-material/DarkMode';
-import LightModeIcon from '@mui/icons-material/LightMode';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonIcon from '@mui/icons-material/Person';
 import useAuth from '../hooks/useAuth';
 import { useEntitlements } from '../hooks/useEntitlements';
-import useThemeHook from '../hooks/useTheme';
 import SearchBar from '../components/common/SearchBar';
 import { NAV_ITEMS, ROLE_LABELS, getInitials, getDashboardPath, getMediaUrl, withDemo, bareAppPath } from '../utils/constants';
 import { setSidebarOpen, toggleSidebarCollapsed } from '../redux/slices/uiSlice';
 import api, { extractData } from '../services/api';
 import NotificationBell from '../components/notifications/NotificationBell';
+import GateSoundButton from '../components/gate/GateSoundButton';
 import { brand, createAppTheme } from '../styles/theme';
 import DemoRoleList from '../components/demo/DemoRoleList';
 import {
@@ -129,7 +127,6 @@ const DashboardLayout = () => {
   const dispatch = useDispatch();
   const { user, logout, isSuperAdmin } = useAuth();
   const { ready: entitlementsReady, flags: entitlementFlags } = useEntitlements();
-  const { mode, toggleTheme } = useThemeHook();
   const { sidebarOpen, sidebarCollapsed } = useSelector((state) => state.ui);
   const [anchorEl, setAnchorEl] = useState(null);
   const [quickEl, setQuickEl] = useState(null);
@@ -233,7 +230,7 @@ const DashboardLayout = () => {
 
     const navItems = NAV_ITEMS.filter((item) => {
       if (hasCustomStaffPages) {
-        if (item.path === '/dashboard') return true;
+        if (item.path === '/dashboard' || item.path === '/profile') return true;
         const pageKey = PATH_TO_PAGE_KEY[item.path];
         if (!pageKey || !user.allowed_pages.includes(pageKey)) return false;
       } else if (!item.roles.includes(user?.role)) {
@@ -259,6 +256,15 @@ const DashboardLayout = () => {
     [navSections],
   );
   const quickItems = navSections.flatMap((section) => section.items);
+  const mobileTabs = [
+    { label: 'Today', path: '/dashboard' },
+    { label: 'Gate', path: '/gate' },
+    { label: 'Tenants', path: '/tenants' },
+    { label: 'Rent', path: '/rent' },
+  ].flatMap((tab) => {
+    const item = quickItems.find((row) => row.path === tab.path);
+    return item ? [{ ...tab, icon: item.icon }] : [];
+  });
   const demoTitle = demoPeople.find((person) => person.role === user?.role)?.title;
   const drawerWidth = sidebarCollapsed ? DRAWER_COLLAPSED : expandedDrawerWidth;
 
@@ -291,13 +297,6 @@ const DashboardLayout = () => {
         }}
       >
         <BrandLockup size={BRAND_SIZE} showName={!sidebarCollapsed} nameColor={brand.ink} name={displayName} />
-        {!sidebarCollapsed && (
-          <NotificationBell
-            iconColor={brand.ink}
-            anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-            transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-          />
-        )}
       </Box>
       {demoOn && !sidebarCollapsed && (
         <Box sx={{ px: 1.5, pb: 1.25 }}>
@@ -394,8 +393,7 @@ const DashboardLayout = () => {
 
   return (
     <Box data-surface="canvas" sx={{ display: 'flex', minHeight: '100dvh', position: 'relative', bgcolor: 'transparent' }}>
-      {isMobile && (
-        <AppBar
+      <AppBar
           position="fixed"
         color="inherit"
         sx={{
@@ -412,11 +410,6 @@ const DashboardLayout = () => {
         }}
       >
         <Toolbar sx={{ gap: 1, minHeight: '52px !important', px: { xs: 1.5, sm: 2 } }}>
-          {isMobile && (
-            <IconButton edge="start" onClick={() => dispatch(setSidebarOpen(!sidebarOpen))} sx={{ color: brand.ink }}>
-              <MenuIcon />
-            </IconButton>
-          )}
           {demoOn && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
               <Box sx={{ px: 1.25, py: 0.45, borderRadius: 999, bgcolor: brand.cream, color: brand.navy, fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
@@ -443,11 +436,7 @@ const DashboardLayout = () => {
               Quick action
             </Button>
           )}
-          <Tooltip title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>
-            <IconButton onClick={toggleTheme} sx={{ color: brand.ink }}>
-              {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
-            </IconButton>
-          </Tooltip>
+          <GateSoundButton iconColor={brand.ink} />
           <NotificationBell iconColor={brand.ink} />
           <IconButton
             onClick={(e) => setAnchorEl(e.currentTarget)}
@@ -536,7 +525,6 @@ const DashboardLayout = () => {
           </Menu>
         </Toolbar>
       </AppBar>
-      )}
 
       <Drawer
         variant={isMobile ? 'temporary' : 'persistent'}
@@ -586,17 +574,81 @@ const DashboardLayout = () => {
           minWidth: 0,
           width: '100%',
           p: { xs: 1.5, sm: 2.5 },
-          mt: isMobile ? '52px' : 0,
+          pb: { xs: 'calc(76px + env(safe-area-inset-bottom))', md: 2.5 },
+          mt: '52px',
           transition: theme.transitions.create(['margin', 'width'], { duration: theme.transitions.duration.shorter }),
           bgcolor: '#F4F6FA',
           color: brand.ink,
-          minHeight: isMobile ? 'calc(100dvh - 52px)' : '100dvh',
+          minHeight: 'calc(100dvh - 52px)',
         }}
         className="page-container"
       >
         <Outlet />
         {['super_admin', 'owner', 'supervisor', 'staff'].includes(user?.role) && <ReaderActivityBanner />}
       </Box>
+      {isMobile && (
+        <Box
+          component="nav"
+          aria-label="Desk"
+          sx={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 1200,
+            display: 'flex',
+            bgcolor: 'rgba(255, 255, 255, 0.94)',
+            borderTop: '1px solid rgba(0, 0, 0, 0.08)',
+            pb: 'env(safe-area-inset-bottom)',
+            backdropFilter: 'blur(16px)',
+          }}
+        >
+          {mobileTabs.map((tab) => {
+            const Icon = ICON_MAP[tab.icon] || DashboardIcon;
+            const to = tab.path === '/dashboard' ? getDashboardPath(user?.role) : withDemo(tab.path);
+            const active = tab.path === '/dashboard' ? here.startsWith('/dashboard') : (here === tab.path || here.startsWith(`${tab.path}/`));
+            return (
+              <Button
+                key={tab.path}
+                component={RouterLink}
+                to={to}
+                onClick={closeMobileNav}
+                sx={{
+                  flex: 1,
+                  minHeight: 56,
+                  borderRadius: 0,
+                  flexDirection: 'column',
+                  gap: 0.25,
+                  color: active ? brand.greenText : '#5C6578',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                }}
+              >
+                <Icon sx={{ fontSize: 22 }} />
+                {tab.label}
+              </Button>
+            );
+          })}
+          <Button
+            onClick={() => dispatch(setSidebarOpen(true))}
+            sx={{
+              flex: 1,
+              minHeight: 56,
+              borderRadius: 0,
+              flexDirection: 'column',
+              gap: 0.25,
+              color: '#5C6578',
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              textTransform: 'none',
+            }}
+          >
+            <MenuIcon sx={{ fontSize: 22 }} />
+            More
+          </Button>
+        </Box>
+      )}
       </ThemeProvider>
     </Box>
   );

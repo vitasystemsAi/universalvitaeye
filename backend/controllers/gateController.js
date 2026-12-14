@@ -3,10 +3,13 @@ const { Op } = require('sequelize');
 const config = require('../config');
 const { success, error } = require('../utils/response');
 const {
-  Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan,
+  Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan, GateCommand,
 } = require('../models');
-const { opsFor, issuePass, removePass } = require('../services/gateSync');
+const { opsFor, issuePass, removePass, standingFor } = require('../services/gateSync');
 const { rentStanding } = require('../services/gateRules');
+const { readerOffline, commandStuck } = require('../services/gateDesk');
+const { snapshot: jobSnapshot } = require('../services/jobHealth');
+const { createAuditLog } = require('../helpers/audit');
 
 const pushTarget = () => {
   const port = String(config.port || 5001);
@@ -86,6 +89,11 @@ const rosterFor = async (hostel) => {
     : [];
   const names = new Map(users.map((user) => [user.id, `${user.first_name || ''} ${user.last_name || ''}`.trim()]));
   const tenantIds = tenants.map((tenant) => tenant.id);
+  const roomIds = [...new Set(tenants.map((tenant) => tenant.room_id).filter(Boolean))];
+  const rooms = roomIds.length && ops.Room
+    ? await ops.Room.findAll({ where: { id: { [Op.in]: roomIds } }, attributes: ['id', 'room_number'] })
+    : [];
+  const roomNo = new Map(rooms.map((room) => [room.id, room.room_number]));
   const invoices = tenantIds.length
     ? await ops.RentPayment.findAll({
       where: { tenant_id: { [Op.in]: tenantIds }, status: { [Op.ne]: 'cancelled' } },
@@ -104,7 +112,7 @@ const rosterFor = async (hostel) => {
       person_type: 'resident',
       person_id: tenant.id,
       name: tenant.full_name || names.get(tenant.user_id) || `Resident ${tenant.id}`,
-      detail: 'Resident',
+      detail: roomNo.get(tenant.room_id) ? `Room ${roomNo.get(tenant.room_id)}` : 'Resident',
       standing: rentStanding(invoicesOf.get(tenant.id) || []),
     });
   }
@@ -134,10 +142,21 @@ exports.overview = async (req, res, next) => {
     const requested = Number(req.query.hostelId) || hostelRows[0].id;
     const hostel = await assertHostel(req, res, requested);
     if (!hostel) return undefined;
+    const now = Date.now();
     const devices = await Promise.all((await GateDevice.findAll({
       where: { hostel_id: hostel.id },
       order: [['name', 'ASC']],
-    })).map(withPush));
+    })).map(async (device) => {
+      const row = await withPush(device);
+      return { ...row, offline: readerOffline(row.last_seen_at, now) };
+    }));
+    const commandRows = await GateCommand.findAll({
+      where: { hostel_id: hostel.id, state: { [Op.in]: ['pending', 'failed'] } },
+      order: [['id', 'DESC']],
+      limit: 50,
+    });
+    const stuck_commands = commandRows.filter((row) => commandStuck(row, now)).map((row) => row.toJSON());
+    const jobs = await jobSnapshot();
     const passes = await GatePass.findAll({ where: { hostel_id: hostel.id } });
     const scans = await GateScan.findAll({
       where: { hostel_id: hostel.id },
@@ -153,6 +172,8 @@ exports.overview = async (req, res, next) => {
       passes,
       people,
       scans,
+      stuck_commands,
+      jobs,
     });
   } catch (err) {
     return next(err);
@@ -316,12 +337,22 @@ exports.extend = async (req, res, next) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) {
       return error(res, 'until_date (YYYY-MM-DD) is required', 422);
     }
+    const before = { access: pass.access, exemption_until: pass.exemption_until, hold_reason: pass.hold_reason };
     await pass.update({
       exemption_until: until,
       exemption_used: true,
       access: 'open',
       hold_reason: null,
       sync_state: 'pending',
+    });
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'GATE_EXTEND',
+      entityType: 'gate_pass',
+      entityId: pass.id,
+      oldValues: before,
+      newValues: { access: 'open', exemption_until: until, reason: 'One-time rent exemption' },
+      req,
     });
     const { syncPerson } = require('../services/gateSync');
     await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
@@ -339,9 +370,11 @@ exports.setAccess = async (req, res, next) => {
     if (!['open', 'hold'].includes(access)) {
       return error(res, 'access must be open or hold', 422);
     }
+    const note = String(req.body?.reason || '').trim();
     const reason = access === 'hold'
-      ? (String(req.body?.reason || '').trim() || 'Manually restricted by management')
+      ? (note || 'Manually restricted by management')
       : null;
+    const before = { access: pass.access, hold_reason: pass.hold_reason };
     await pass.update({
       access,
       hold_reason: reason,
@@ -368,7 +401,70 @@ exports.setAccess = async (req, res, next) => {
         state: 'pending',
       });
     }
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'GATE_ACCESS',
+      entityType: 'gate_pass',
+      entityId: pass.id,
+      oldValues: before,
+      newValues: { access, hold_reason: reason, note: note || null },
+      req,
+    });
     return success(res, { pass: await pass.reload() }, access === 'open' ? 'Access allowed' : 'Access restricted');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.alerts = async (req, res, next) => {
+  try {
+    const since = Number(req.query.since) || 0;
+    const allowed = await allowedHostelIds(req.user);
+    const where = { result: { [Op.in]: ['held', 'blocked', 'unknown'] } };
+    if (since > 0) where.id = { [Op.gt]: since };
+    if (allowed) where.hostel_id = { [Op.in]: allowed.length ? allowed : [0] };
+    const scans = await GateScan.findAll({
+      where,
+      order: [['id', 'DESC']],
+      limit: since > 0 ? 20 : 1,
+    });
+    const latest = scans[0]?.id || since;
+    return success(res, { scans: since > 0 ? scans.reverse() : [], latest });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.myStanding = async (req, res, next) => {
+  try {
+    const { getTenantProfile } = require('../helpers/tenantScope');
+    const profile = await getTenantProfile(req.user.id);
+    if (!profile) return error(res, 'No resident profile for this account', 404);
+    const hostel = await Hostel.findByPk(profile.hostel_id);
+    if (!hostel) return error(res, 'PG not found', 404);
+    const ops = await opsFor(hostel);
+    const branchTenant = ops.Tenant
+      ? await ops.Tenant.findOne({ where: { user_id: req.user.id } })
+      : null;
+    const personId = branchTenant?.id || profile.id;
+    const decision = await standingFor(ops, hostel.id, 'resident', personId);
+    const passes = await GatePass.findAll({
+      where: { hostel_id: hostel.id, person_type: 'resident', person_id: personId },
+      attributes: ['id', 'access', 'hold_reason', 'pin', 'exemption_until', 'sync_state'],
+    });
+    let pendingVisitors = 0;
+    if (ops.Visitor) {
+      pendingVisitors = await ops.Visitor.count({
+        where: { tenant_id: personId, status: 'pending' },
+      });
+    }
+    return success(res, {
+      access: decision.access,
+      reason: decision.reason,
+      standing: decision.standing,
+      passes,
+      pending_visitors: pendingVisitors,
+    });
   } catch (err) {
     return next(err);
   }

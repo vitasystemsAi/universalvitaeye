@@ -184,15 +184,19 @@ const syncHostel = async (hostelId) => {
 
 const syncAll = async () => {
   const { GateDevice } = master();
+  const { note } = require('./jobHealth');
   const devices = await GateDevice.findAll({ attributes: ['hostel_id'] });
   const hostelIds = [...new Set(devices.map((row) => row.hostel_id))];
+  let lastErr = null;
   for (const hostelId of hostelIds) {
     try {
       await syncHostel(hostelId);
     } catch (err) {
+      lastErr = err;
       logger.warn(`Gate sync skipped for hostel ${hostelId}: ${err.message}`);
     }
   }
+  await note('gate_sync', lastErr);
 };
 
 let timer = null;

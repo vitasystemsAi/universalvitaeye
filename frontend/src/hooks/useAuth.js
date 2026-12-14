@@ -3,11 +3,13 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { login, logout, fetchProfile, clearError } from '../redux/slices/authSlice';
 import { getDashboardPath, canAccessRoute, ROLES } from '../utils/constants';
+import { useEntitlements } from './useEntitlements';
 
 const useAuth = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user, token, isAuthenticated, loading, error } = useSelector((state) => state.auth);
+  const { ready, flags } = useEntitlements();
 
   const handleLogin = useCallback(
     async (credentials) => {
@@ -41,8 +43,8 @@ const useAuth = () => {
   );
 
   const canAccess = useCallback(
-    (path) => (user?.role ? canAccessRoute(user.role, path) : false),
-    [user?.role]
+    (path) => (user?.role ? canAccessRoute(user.role, path, ready ? flags : null) : false),
+    [user?.role, ready, flags]
   );
 
   const isOwner = user?.role === ROLES.OWNER;

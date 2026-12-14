@@ -35,7 +35,7 @@ const MaintenanceListPage = () => {
 
   const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
     defaultValues: {
-      hostel_id: '', title: '', description: '', category: 'electrical',
+      hostel_id: '', title: '', description: '', type: 'other',
       priority: 'medium', scheduled_date: dayjs().format('YYYY-MM-DD'),
     },
   });
@@ -106,7 +106,7 @@ const MaintenanceListPage = () => {
 
   const columns = [
     { field: 'title', headerName: 'Title' },
-    { field: 'category', headerName: 'Category', renderCell: ({ row, value }) => String(value || row.type || '').replace(/_/g, ' ') },
+    { field: 'type', headerName: 'Type', renderCell: ({ row, value }) => String(value || row.category || '').replace(/_/g, ' ') },
     { field: 'priority', headerName: 'Priority', renderCell: ({ value }) => <StatusChip status={value} label={PRIORITY_LABELS[value]} /> },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     { field: 'scheduled_date', headerName: 'Scheduled', renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY') : '—' },
@@ -125,7 +125,7 @@ const MaintenanceListPage = () => {
               hostel_id: hostels[0]?.id || '',
               title: '',
               description: '',
-              category: 'electrical',
+              type: 'other',
               priority: 'medium',
               scheduled_date: dayjs().format('YYYY-MM-DD'),
             });
@@ -189,7 +189,11 @@ const MaintenanceListPage = () => {
                 <TextField fullWidth label="Description" multiline rows={2} {...register('description', { required: true })} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Category" {...register('category')} />
+                <TextField select fullWidth label="Type" defaultValue="other" {...register('type', { required: true })}>
+                  {['room_repair', 'electric', 'plumbing', 'painting', 'furniture', 'other'].map((type) => (
+                    <MenuItem key={type} value={type}>{type.replace(/_/g, ' ')}</MenuItem>
+                  ))}
+                </TextField>
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Controller name="priority" control={control} render={({ field }) => (

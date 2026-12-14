@@ -143,22 +143,39 @@ const applyRoomFilters = (where, query) => {
   if (query.search) Object.assign(where, buildSearchWhere(query.search, ['room_number']));
   if (query.availability === 'available') {
     where.id = { [Op.in]: literal("(SELECT room_id FROM beds WHERE status = 'vacant')") };
+  } else if (query.availability === 'fully_available') {
+    where.id = {
+      [Op.in]: literal(`(
+        SELECT room_id FROM beds
+        GROUP BY room_id
+        HAVING COUNT(*) > 0 AND SUM(status IN ('occupied', 'reserved')) = 0
+      )`),
+    };
   } else if (query.availability === 'full') {
-    where.id = { [Op.notIn]: literal("(SELECT room_id FROM beds WHERE status = 'vacant')") };
+    where.id = {
+      [Op.in]: literal(`(
+        SELECT room_id FROM beds
+        GROUP BY room_id
+        HAVING COUNT(*) > 0 AND SUM(status = 'vacant') = 0
+      )`),
+    };
   }
   return where;
 };
+
+const { naturalSql, compareRoomNumbers } = require('../services/roomSort');
 
 const roomOrder = (query) => {
   const allowed = ['room_number', 'floor', 'rent', 'room_type', 'status'];
   const field = allowed.includes(query.sortBy) ? query.sortBy : null;
   const dir = String(query.sortOrder || 'asc').toUpperCase() === 'DESC' ? 'DESC' : 'ASC';
-  const naturalNumber = literal('CAST(room_number AS UNSIGNED)');
-  if (!field || field === 'floor') {
-    return [['floor', dir], [naturalNumber, 'ASC'], ['room_number', 'ASC']];
+  const natural = naturalSql('room_number');
+  if (!field || field === 'room_number') {
+    if (dir === 'DESC') return natural.map(([expr]) => [expr, 'DESC']);
+    return natural;
   }
-  if (field === 'room_number') return [[naturalNumber, dir], ['room_number', dir], ['floor', 'ASC']];
-  return [[field, dir], ['floor', 'ASC'], [naturalNumber, 'ASC'], ['room_number', 'ASC']];
+  if (field === 'floor') return [['floor', dir], ...natural];
+  return [[field, dir], ...natural];
 };
 
 const occupancyFromRooms = (rooms) => {
@@ -279,6 +296,7 @@ exports.getAll = async (req, res, next) => {
         });
         occupancy = addOccupancy(occupancy, await liveOccupancy(ctx, id));
       }
+      merged.sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
       const pageRows = merged.slice(offset, offset + limit);
       return paginated(res, await withDeactivatedBy(pageRows), {
         page, limit, total: merged.length, occupancy,
@@ -693,7 +711,7 @@ exports.removeFloor = async (req, res, next) => {
     const ctx = await getModelsForHostel(hostelId);
     const RoomModel = ctx?.models?.Room || Room;
     const rooms = await RoomModel.findAll({
-      where: { hostel_id: hostelId, floor_number: floorNumber },
+      where: { hostel_id: hostelId, floor: floorNumber },
     });
     if (!rooms.length) {
       return error(res, `No rooms found on floor ${floorNumber}`, 404);

@@ -71,7 +71,10 @@ const PeriodToolbar = ({ value, onChange, monthsBack = 24, size = 'small' }) => 
           value="month"
           aria-label="This month"
           onClick={(event) => {
-            if (isCurrentMonth || monthMode) setAnchor(event.currentTarget);
+            if (!isCurrentMonth) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setAnchor(event.currentTarget);
           }}
         >
           This month

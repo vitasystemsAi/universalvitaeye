@@ -8,6 +8,7 @@ import ClearIcon from '@mui/icons-material/Clear';
 import { useNavigate } from 'react-router-dom';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
+import { withDemo } from '../../utils/constants';
 
 const SEARCH_DELAY_MS = 350;
 
@@ -64,7 +65,7 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
       staff: `/staff`,
     };
     const path = routes[result.type];
-    if (path) navigate(path);
+    if (path) navigate(withDemo(path));
     setQuery('');
     setResults([]);
     setAnchorEl(null);
@@ -80,6 +81,7 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
           placeholder={placeholder}
           value={query}
           onChange={(e) => handleInput(e.target.value)}
+          onKeyDown={handleKeyDown}
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
@@ -110,7 +112,7 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
           }}
         />
         {globalSearch && (
-          <Popper open={Boolean(anchorEl) && (loading || results.length > 0)} anchorEl={anchorEl} placement="bottom-start" sx={{ zIndex: 1300, width: anchorEl?.offsetWidth }}>
+          <Popper open={Boolean(anchorEl) && (loading || query.length >= 2)} anchorEl={anchorEl} placement="bottom-start" sx={{ zIndex: 1300, width: anchorEl?.offsetWidth }}>
             <Paper elevation={8} sx={{ mt: 1, maxHeight: 300, overflow: 'auto', borderRadius: 2 }}>
               {loading ? (
                 <Box sx={{ p: 2, display: 'flex', justifyContent: 'center' }}>

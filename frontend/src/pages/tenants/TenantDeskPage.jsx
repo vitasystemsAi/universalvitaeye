@@ -209,7 +209,7 @@ const TenantDeskPage = () => {
                 sx={{ textTransform: 'none', borderRadius: 2 }}
                 onClick={async () => {
                   try {
-                    await api.post(`/tenants/${tenant.id}/rejoin`);
+                    await api.post(`/tenants/${tenant.id}/rejoin`, null, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
                     enqueueSnackbar('Tenant rejoined and moved to active tenants', { variant: 'success' });
                     load();
                   } catch (err) {
@@ -420,14 +420,14 @@ const TenantDeskPage = () => {
               variant={accessOpen ? 'contained' : 'outlined'}
               color="success"
               onClick={async () => {
-                const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+                const passId = log?.pass?.id || tenant?.gate_pass_id;
                 if (!passId) return enableAccess();
                 try {
                   await api.post(`/gate/passes/${passId}/access`, { access: 'open' });
-                  toast.success('Face access allowed on reader');
+                  enqueueSnackbar('Face access allowed on reader', { variant: 'success' });
                   load();
                 } catch (err) {
-                  toast.error(err?.response?.data?.message || 'Could not allow access');
+                  enqueueSnackbar(getErrorMessage(err) || 'Could not allow access', { variant: 'error' });
                 }
               }}
               sx={{
@@ -444,17 +444,17 @@ const TenantDeskPage = () => {
               variant={!accessOpen ? 'contained' : 'outlined'}
               color="error"
               onClick={async () => {
-                const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+                const passId = log?.pass?.id || tenant?.gate_pass_id;
                 if (!passId) {
-                  toast.error('No gate pass found for this tenant');
+                  enqueueSnackbar('No gate pass found for this tenant', { variant: 'error' });
                   return;
                 }
                 try {
                   await api.post(`/gate/passes/${passId}/access`, { access: 'hold' });
-                  toast.success('Face access restricted on reader');
+                  enqueueSnackbar('Face access restricted on reader', { variant: 'success' });
                   load();
                 } catch (err) {
-                  toast.error(err?.response?.data?.message || 'Could not restrict access');
+                  enqueueSnackbar(getErrorMessage(err) || 'Could not restrict access', { variant: 'error' });
                 }
               }}
               sx={{
@@ -510,14 +510,14 @@ const TenantDeskPage = () => {
           variant="outlined"
           color={accessOpen ? 'error' : 'success'}
           onClick={async () => {
-            const passId = log?.devices?.[0]?.id || tenant?.gate_pass_id;
+            const passId = log?.pass?.id || tenant?.gate_pass_id;
             if (!passId) return enableAccess();
             try {
               await api.post(`/gate/passes/${passId}/access`, { access: accessOpen ? 'hold' : 'open' });
-              toast.success(accessOpen ? 'Access restricted' : 'Access allowed');
+              enqueueSnackbar(accessOpen ? 'Access restricted' : 'Access allowed', { variant: 'success' });
               load();
             } catch (err) {
-              toast.error(err?.response?.data?.message || 'Action failed');
+              enqueueSnackbar(getErrorMessage(err) || 'Action failed', { variant: 'error' });
             }
           }}
           sx={{ textTransform: 'none', fontWeight: 700, '&:active': { transform: 'scale(0.97)' } }}

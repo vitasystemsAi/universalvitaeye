@@ -17,6 +17,7 @@ import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { setNotifications, markNotificationRead, markAllNotificationsRead } from '../../redux/slices/uiSlice';
 import useAuth from '../../hooks/useAuth';
 import { brand } from '../../styles/theme';
+import { withDemo } from '../../utils/constants';
 
 const noticeData = (row) => {
   const raw = row?.data;
@@ -27,16 +28,30 @@ const noticeData = (row) => {
   return raw;
 };
 
+const ROLE_PAGES = {
+  tenant: ['/rent', '/complaints', '/visitors', '/notices', '/dashboard', '/profile'],
+  staff: ['/complaints', '/maintenance', '/notices', '/gate', '/dashboard', '/profile'],
+  seeker: ['/account'],
+};
+
+const withinRole = (role, path) => {
+  const pages = ROLE_PAGES[role];
+  if (!pages || !path) return path;
+  const base = `/${String(path).split('/').filter(Boolean)[0] || ''}`;
+  return pages.includes(base) ? path : '/dashboard';
+};
+
 const actionHref = (row, role) => {
   const data = noticeData(row);
   const id = data.entity_id || data.booking_id;
-  if (row.type === 'rent') return role === 'seeker' || role === 'tenant' ? '/community' : '/rent';
-  if (row.type === 'complaint') return '/complaints';
-  if (row.type === 'visitor') return '/visitors';
-  if (row.type === 'maintenance') return '/maintenance';
-  if (!id) return null;
-  if (role === 'seeker' || role === 'tenant') return `/bookings/${id}`;
-  return '/booking-requests';
+  let path = null;
+  if (row.type === 'rent') path = role === 'seeker' ? '/account' : '/rent';
+  else if (row.type === 'complaint') path = '/complaints';
+  else if (row.type === 'visitor') path = '/visitors';
+  else if (row.type === 'maintenance') path = '/maintenance';
+  else if (id && (role === 'seeker' || role === 'tenant')) path = `/bookings/${id}`;
+  else if (id) path = '/booking-requests';
+  return path ? withinRole(role, path) : null;
 };
 
 const iconFor = (row) => {
@@ -86,6 +101,17 @@ const NotificationBell = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const seen = useRef(new Set());
+  const [freshIds, setFreshIds] = useState(() => new Set());
+
+  useEffect(() => {
+    const fresh = [];
+    items.forEach((row) => {
+      if (seen.current.has(row.id)) return;
+      seen.current.add(row.id);
+      fresh.push(row.id);
+    });
+    if (fresh.length) setFreshIds((prev) => new Set([...prev, ...fresh]));
+  }, [items]);
 
   const load = useCallback(async ({ quiet } = {}) => {
     if (!quiet) setLoading(true);
@@ -157,7 +183,7 @@ const NotificationBell = ({
     await markRead(row);
     const to = actionHref(row, user?.role);
     setAnchor(null);
-    if (to) navigate(to);
+    if (to) navigate(withDemo(to));
   };
 
   return (
@@ -235,8 +261,7 @@ const NotificationBell = ({
               </Typography>
               {group.rows.map((row) => {
                 const Icon = iconFor(row);
-                const fresh = !seen.current.has(row.id);
-                if (fresh) seen.current.add(row.id);
+                const fresh = freshIds.has(row.id);
                 return (
                   <Box
                     key={row.id}

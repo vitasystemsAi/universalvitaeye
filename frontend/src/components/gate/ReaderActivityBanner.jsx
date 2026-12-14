@@ -61,7 +61,16 @@ const ReaderActivityBanner = () => {
   if (!items.length) return null;
 
   return (
-    <Box sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 1400, display: 'flex', flexDirection: 'column', gap: 1, width: 280 }}>
+    <Box sx={{
+      position: 'fixed',
+      right: { xs: 12, md: 16 },
+      bottom: { xs: 'calc(72px + env(safe-area-inset-bottom))', md: 'calc(16px + env(safe-area-inset-bottom))' },
+      zIndex: 1400,
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 1,
+      width: { xs: 'min(280px, calc(100vw - 24px))', md: 280 },
+    }}>
       <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Box
           component="button"

@@ -74,7 +74,10 @@ const ReportsPage = () => {
 
   const handleExport = async () => {
     try {
-      const response = await api.get('/reports/export/excel', { params, responseType: 'blob' });
+      const response = await api.get('/reports/export/excel', {
+        params: { ...params, type: tab === 3 ? 'expenses' : 'rent' },
+        responseType: 'blob',
+      });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;

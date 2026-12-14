@@ -24,7 +24,7 @@ exports.getAll = async (req, res, next) => {
       if (req.query.tenantId) where.tenant_id = req.query.tenantId;
       return {
         where,
-        include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone', 'hostel_id'], required: false }],
+        include: [{ model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'hostel_id'], required: false }],
         order: getSort(req.query, ['created_at']),
       };
     });

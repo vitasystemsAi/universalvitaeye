@@ -14,7 +14,7 @@ const DataTable = ({
   rows,
   loading = false,
   page = 0,
-  rowsPerPage = 10,
+  rowsPerPage = 100,
   totalCount = 0,
   onPageChange,
   onRowsPerPageChange,
@@ -150,7 +150,10 @@ const DataTable = ({
                           Live database
                         </Typography>
                       ) : (
-                      <Box sx={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 0.25, alignItems: 'center', flexWrap: 'nowrap' }}>
+                      <Box
+                        onClick={(event) => event.stopPropagation()}
+                        sx={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 0.25, alignItems: 'center', flexWrap: 'nowrap' }}
+                      >
                         {primaryAction?.(row)}
                         {customActions?.(row)}
                         {onView && (

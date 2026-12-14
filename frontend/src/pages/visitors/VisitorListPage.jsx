@@ -24,22 +24,35 @@ const VisitorListPage = () => {
   const canManage = isOwner || isSupervisor;
   const [rows, setRows] = useState([]);
   const [hostels, setHostels] = useState([]);
+  const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const [statusFilter, setStatusFilter] = useState('');
+  const [dayFilter, setDayFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
+  const { register, handleSubmit, control, reset, watch, formState: { errors } } = useForm({
     defaultValues: {
-      hostel_id: '', visitor_name: '', visitor_phone: '', visitor_id_type: 'aadhar',
+      hostel_id: '', tenant_id: '', visitor_name: '', visitor_phone: '', visitor_id_type: 'aadhar',
       visitor_id_number: '', purpose: '', expected_in_time: dayjs().format('YYYY-MM-DDTHH:mm'),
     },
   });
+  const hostelForVisit = watch('hostel_id');
+
+  useEffect(() => {
+    if (isTenant || !hostelForVisit) {
+      setTenants([]);
+      return;
+    }
+    api.get('/tenants', { params: { hostelId: hostelForVisit, status: 'active', limit: 500, source: 'branch' } })
+      .then(({ data }) => setTenants(extractPaginated(data).data || []))
+      .catch(() => setTenants([]));
+  }, [hostelForVisit, isTenant]);
 
   useEffect(() => {
     if (!isTenant) {
@@ -53,7 +66,7 @@ const VisitorListPage = () => {
     setLoading(true);
     try {
       const { data } = await api.get('/visitors', {
-        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
+        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined, day: dayFilter || undefined },
       });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
@@ -63,7 +76,7 @@ const VisitorListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
+  }, [page, rowsPerPage, statusFilter, dayFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchVisitors(); }, [fetchVisitors]);
 
@@ -78,7 +91,9 @@ const VisitorListPage = () => {
   const onSubmit = async (formData) => {
     setSubmitting(true);
     try {
-      const payload = isTenant ? formData : { ...formData, hostel_id: Number(formData.hostel_id) };
+      const payload = isTenant
+        ? { ...formData, in_time: formData.expected_in_time }
+        : { ...formData, hostel_id: Number(formData.hostel_id), tenant_id: Number(formData.tenant_id), in_time: formData.expected_in_time };
       await api.post('/visitors', payload);
       enqueueSnackbar('Visitor registered successfully', { variant: 'success' });
       setDialogOpen(false);
@@ -92,7 +107,7 @@ const VisitorListPage = () => {
 
   const handleApprove = async (row) => {
     try {
-      await api.post(`/visitors/${row.id}/approve`);
+      await api.post(`/visitors/${row.id}/approve`, null, { params: { hostelId: row.hostel_id, source: row.source || 'branch' } });
       enqueueSnackbar('Visitor approved', { variant: 'success' });
       fetchVisitors();
     } catch (err) {
@@ -102,7 +117,7 @@ const VisitorListPage = () => {
 
   const handleCheckout = async (row) => {
     try {
-      await api.post(`/visitors/${row.id}/checkout`);
+      await api.post(`/visitors/${row.id}/checkout`, null, { params: { hostelId: row.hostel_id, source: row.source || 'branch' } });
       enqueueSnackbar('Visitor checked out', { variant: 'success' });
       fetchVisitors();
     } catch (err) {
@@ -128,11 +143,21 @@ const VisitorListPage = () => {
   const columns = [
     { field: 'visitor_name', headerName: 'Name', renderCell: ({ row, value }) => value || row.name || '—' },
     { field: 'visitor_phone', headerName: 'Phone', renderCell: ({ row, value }) => value || row.phone || '—' },
+    {
+      field: 'tenant',
+      headerName: 'Host',
+      renderCell: ({ row }) => row.tenant?.full_name || '—',
+    },
     { field: 'purpose', headerName: 'Purpose' },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     {
       field: 'in_time',
       headerName: 'Check-in',
+      renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—',
+    },
+    {
+      field: 'out_time',
+      headerName: 'Check-out',
       renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—',
     },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> },
@@ -156,7 +181,17 @@ const VisitorListPage = () => {
     <Box>
       <PageHeader title="Visitors" subtitle="Who is coming in, and when they leave." actionLabel="Register Visitor" onAction={openCreate} />
 
-      <Box sx={{ mb: 2 }}>
+      <Box sx={{ mb: 2, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        <TextField
+          size="small"
+          type="date"
+          label="Day"
+          InputLabelProps={{ shrink: true }}
+          value={dayFilter}
+          onChange={(e) => { setDayFilter(e.target.value); setPage(0); }}
+          sx={{ ...atmosphereFilterSx }}
+        />
+        <Button size="small" onClick={() => { setDayFilter(dayjs().format('YYYY-MM-DD')); setPage(0); }}>Today</Button>
         <TextField
           select
           size="small"
@@ -193,13 +228,22 @@ const VisitorListPage = () => {
           <DialogContent>
             <Grid container spacing={2}>
               {!isTenant && (
-                <Grid item xs={12}>
-                  <Controller name="hostel_id" control={control} rules={{ required: true }} render={({ field }) => (
-                    <TextField select fullWidth label="Hostel" {...field}>
-                      {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
-                    </TextField>
-                  )} />
-                </Grid>
+                <>
+                  <Grid item xs={12}>
+                    <Controller name="hostel_id" control={control} rules={{ required: true }} render={({ field }) => (
+                      <TextField select fullWidth label="Hostel" {...field}>
+                        {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
+                      </TextField>
+                    )} />
+                  </Grid>
+                  <Grid item xs={12}>
+                    <Controller name="tenant_id" control={control} rules={{ required: true }} render={({ field }) => (
+                      <TextField select fullWidth label="Visiting resident" {...field}>
+                        {tenants.map((t) => <MenuItem key={t.id} value={t.id}>{t.full_name}{t.room?.room_number ? ` · ${t.room.room_number}` : ''}</MenuItem>)}
+                      </TextField>
+                    )} />
+                  </Grid>
+                </>
               )}
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="Visitor Name" {...register('visitor_name', { required: true })} error={!!errors.visitor_name} />
@@ -208,7 +252,11 @@ const VisitorListPage = () => {
                 <TextField fullWidth label="Phone" {...bindPhone(register, 'visitor_phone', errors, { required: true })} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="ID Type" {...register('visitor_id_type')} />
+                <TextField select fullWidth label="ID Type" defaultValue="aadhar" {...register('visitor_id_type')}>
+                  {['aadhar', 'pan', 'passport', 'driving_license', 'voter_id', 'other'].map((type) => (
+                    <MenuItem key={type} value={type}>{type.replace(/_/g, ' ')}</MenuItem>
+                  ))}
+                </TextField>
               </Grid>
               <Grid item xs={12} sm={6}>
                 <TextField fullWidth label="ID Number" {...register('visitor_id_number')} />

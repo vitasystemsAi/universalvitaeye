@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography, Button,
+  Alert, Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography, Button,
 } from '@mui/material';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import PrintIcon from '@mui/icons-material/Print';
@@ -84,6 +84,7 @@ const RentListPage = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [dueDateInvoice, setDueDateInvoice] = useState(null);
+  const [gateStanding, setGateStanding] = useState(null);
 
   const applyDatePreset = (key) => {
     setDatePreset(key);
@@ -142,6 +143,15 @@ const RentListPage = () => {
       setDueLoading(false);
     }
   }, [canCollect, hostelFilter, enqueueSnackbar]);
+
+  useEffect(() => {
+    if (!isTenant) return undefined;
+    let cancelled = false;
+    api.get('/gate/my-standing')
+      .then(({ data }) => { if (!cancelled) setGateStanding(extractData(data)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isTenant]);
 
   useEffect(() => { if (tab === 'invoices') fetchRent(); }, [tab, fetchRent]);
   useEffect(() => { fetchDue(); }, [fetchDue]);
@@ -213,7 +223,11 @@ const RentListPage = () => {
   };
 
   const sortedPayments = useMemo(() => {
-    const list = rows.filter((r) => !r.tenant || ['active', 'pending'].includes(r.tenant.status));
+  const list = rows.filter((r) => {
+    const staying = !r.tenant || ['active', 'pending'].includes(r.tenant.status);
+    const settling = ['inactive', 'moved_out'].includes(r.tenant?.status) && UNPAID.includes(r.status);
+    return staying || settling;
+  });
     const dir = sortDir === 'asc' ? 1 : -1;
     const overdueDays = (r) => {
       if (!r.due_date || !UNPAID.includes(r.status) || Number(r.total_amount) - Number(r.paid_amount) <= 0) return -999999;
@@ -555,6 +569,21 @@ const RentListPage = () => {
     return (
       <Box>
         <PageHeader title="Rent" subtitle="What you owe, what you paid, and the receipt." />
+        {gateStanding && (
+          <Alert
+            severity={gateStanding.access === 'hold' ? 'error' : gateStanding.standing?.state === 'grace' ? 'warning' : 'success'}
+            sx={{ mb: 2 }}
+          >
+            {gateStanding.access === 'hold'
+              ? `Gate on hold. ${gateStanding.reason || ''} Pay ₹${Number(gateStanding.standing?.owing || 0).toFixed(2)} due ${gateStanding.standing?.due || ''}.`
+              : gateStanding.standing?.state === 'grace'
+                ? `Gate stays open until ${gateStanding.standing.payBy}. ₹${Number(gateStanding.standing.owing || 0).toFixed(2)} is still due.`
+                : 'Gate access is open. Nothing unpaid is past the grace period.'}
+            {gateStanding.pending_visitors > 0
+              ? ` ${gateStanding.pending_visitors} visitor request${gateStanding.pending_visitors === 1 ? '' : 's'} waiting for you.`
+              : ''}
+          </Alert>
+        )}
         {invoicesView}
       </Box>
     );
@@ -567,6 +596,7 @@ const RentListPage = () => {
           select
           size="small"
           label="Hostel"
+          InputLabelProps={{ shrink: true }}
           value={hostelFilter}
           onChange={(e) => { setHostelFilter(e.target.value); setPage(0); }}
           sx={{ minWidth: 190, ...atmosphereFilterSx }}

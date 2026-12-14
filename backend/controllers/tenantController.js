@@ -5,7 +5,7 @@ const {
   Tenant, User, Room, Bed, Hostel, BedAssignment, RentPayment, TenantDocument,
 } = require('../models');
 const { success, created, paginated, error } = require('../utils/response');
-const { getPagination, getSort } = require('../utils/pagination');
+const { getSort } = require('../utils/pagination');
 const { passwordFields, hashPassword } = require('../helpers/password');
 const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
 const { nextCycleAfter } = require('../services/rentCycle');
@@ -77,6 +77,9 @@ const listWhere = async (base, query, models = require('../models')) => {
   const where = { ...base };
   if (query.status) where.status = statusFilter(query.status);
   if (query.roomId) where.room_id = Number(query.roomId);
+  if (query.leaving === '1' || query.leaving === 'true') {
+    where.move_out_date = { [Op.ne]: null };
+  }
   const today = dayjs().format('YYYY-MM-DD');
   if (query.payment === 'due') where.next_rent_due_date = { [Op.lt]: today };
   if (query.payment === 'clear') {
@@ -115,14 +118,18 @@ const listWhere = async (base, query, models = require('../models')) => {
   return where;
 };
 
+const LIST_ATTRIBUTES = [
+  'id', 'user_id', 'hostel_id', 'room_id', 'bed_id', 'bio_id', 'full_name', 'photo',
+  'move_in_date', 'move_out_date', 'next_rent_due_date', 'status',
+  'aadhar', 'pan', 'passport', 'driving_license', 'voter_id',
+];
+const { naturalSql } = require('../services/roomSort');
+
 const tenantOrder = (query) => (query.sortBy
   ? getSort(query, ['created_at', 'move_in_date'])
   : [
-    [literal('CASE WHEN `room`.`floor` IS NULL THEN 1 ELSE 0 END'), 'ASC'],
-    [literal('`room`.`floor`'), 'ASC'],
-    [literal('CAST(`room`.`room_number` AS UNSIGNED)'), 'ASC'],
-    [literal('`room`.`room_number`'), 'ASC'],
-    [literal('`bed`.`bed_number`'), 'ASC'],
+    ...naturalSql('`room`.`room_number`'),
+    ...naturalSql('`bed`.`bed_number`'),
   ]);
 
 const roomIncludeFor = (RoomModel, query) => {
@@ -150,8 +157,10 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   const acked = new Set();
   const readerPin = new Map();
   let hasFace = null;
+  const passMeta = new Map();
   const notePass = (key, pass) => {
     if (pass.pin) readerPin.set(key, String(pass.pin));
+    if (pass.id) passMeta.set(key, { id: pass.id, exemption_used: Boolean(pass.exemption_used) });
     if (pass.sync_state === 'acked') acked.add(key);
     if (pass.access === 'open' && pass.sync_state === 'acked') open.add(key);
     else if (pass.access && pass.access !== 'open') held.add(key);
@@ -159,7 +168,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   if (GatePassModel) {
     const passes = await GatePassModel.findAll({
       where: { person_type: 'resident', person_id: { [Op.in]: ids } },
-      attributes: ['person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id'],
+      attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used'],
     });
     passes.forEach((pass) => {
       notePass(`${pass.hostel_id}:${pass.person_id}`, pass);
@@ -173,35 +182,39 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       byHostel.get(hid).push(row.id);
     });
     hasFace = new Set();
-    for (const [hid, hIds] of byHostel.entries()) {
+    await Promise.all([...byHostel.entries()].map(async ([hid, hIds]) => {
       const master = require('../models');
+      const ctx = await getModelsForHostel(hid);
       const devices = await master.GateDevice.findAll({
         where: { hostel_id: hid },
         attributes: ['id'],
       });
       const deviceIds = devices.map((device) => device.id);
-      const passes = deviceIds.length
-        ? await master.GatePass.findAll({
-          where: {
-            person_type: 'resident',
-            person_id: { [Op.in]: hIds },
-            device_id: { [Op.in]: deviceIds },
-          },
-          attributes: ['person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id'],
-        })
-        : [];
+      const [passes, faces] = await Promise.all([
+        deviceIds.length
+          ? master.GatePass.findAll({
+            where: {
+              person_type: 'resident',
+              person_id: { [Op.in]: hIds },
+              device_id: { [Op.in]: deviceIds },
+            },
+            attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used'],
+            raw: true,
+          })
+          : [],
+        ctx.models?.FaceEnrollment
+          ? ctx.models.FaceEnrollment.findAll({
+            where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
+            attributes: ['person_id', 'hostel_id'],
+            raw: true,
+          })
+          : [],
+      ]);
       passes.forEach((pass) => {
         notePass(`${hid}:${pass.person_id}`, pass);
       });
-      const ctx = await getModelsForHostel(hid);
-      if (ctx.models?.FaceEnrollment) {
-        const faces = await ctx.models.FaceEnrollment.findAll({
-          where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
-          attributes: ['person_id', 'hostel_id'],
-        });
-        faces.forEach((f) => hasFace.add(`${hid}:${f.person_id}`));
-      }
-    }
+      faces.forEach((face) => hasFace.add(`${hid}:${face.person_id}`));
+    }));
   }
     const balanceDue = new Set();
     const rentByHostel = new Map();
@@ -211,21 +224,22 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       if (!rentByHostel.has(hid)) rentByHostel.set(hid, []);
       rentByHostel.get(hid).push(row.id);
     });
-    for (const [hid, hIds] of rentByHostel.entries()) {
+    await Promise.all([...rentByHostel.entries()].map(async ([hid, hIds]) => {
       const ctx = await getModelsForHostel(hid);
-      if (!ctx.models?.RentPayment) continue;
+      if (!ctx.models?.RentPayment) return;
       const payments = await ctx.models.RentPayment.findAll({
         where: {
           tenant_id: { [Op.in]: hIds },
           status: { [Op.in]: ['pending', 'partial', 'overdue'] },
         },
         attributes: ['tenant_id', 'hostel_id', 'total_amount', 'paid_amount'],
+        raw: true,
       });
       payments.forEach((payment) => {
         const owing = Number(payment.total_amount || 0) - Number(payment.paid_amount || 0);
         if (owing > 0.009) balanceDue.add(`${hid}:${payment.tenant_id}`);
       });
-    }
+    }));
     return rows.map((row) => {
     const key = `${row.hostel_id || row.hostel?.id}:${row.id}`;
     const pin = readerPin.get(key);
@@ -239,6 +253,11 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       row.gate_access = 'not_created';
     }
     row.grace_days_left = null;
+    const meta = passMeta.get(key);
+    if (meta) {
+      row.gate_pass_id = meta.id;
+      row.exemption_used = meta.exemption_used;
+    }
     if (row.gate_access === 'active' && row.next_rent_due_date) {
       const today = dayjs().startOf('day');
       const due = dayjs(row.next_rent_due_date).startOf('day');
@@ -539,7 +558,9 @@ exports.getAll = async (req, res, next) => {
       return paginated(res, listed.rows, listed);
     }
 
-    const { page, limit, offset } = getPagination(req.query);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+    const offset = (page - 1) * limit;
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
     const { getModelsForHostel } = require('../helpers/hostelContext');
@@ -567,12 +588,17 @@ exports.getAll = async (req, res, next) => {
             roomIncludeFor(ctx.models.Room, req.query),
             { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
           ],
+          attributes: LIST_ATTRIBUTES,
           order: tenantOrder(req.query),
+          subQuery: false,
           ...(pageInSql ? { limit, offset } : {}),
         });
         const userIds = rows.map((row) => row.user_id).filter(Boolean);
         const users = userIds.length
-          ? await master.User.findAll({ where: { id: userIds }, attributes: { exclude: ['password'] } })
+          ? await master.User.findAll({
+            where: { id: userIds },
+            attributes: ['id', 'first_name', 'last_name', 'phone', 'avatar', 'email'],
+          })
           : [];
         const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
         rows.forEach((row) => {
@@ -595,6 +621,12 @@ exports.getAll = async (req, res, next) => {
           if (accessFilter === 'faces') return row.reader_face === true;
           return true;
         });
+        const { compareRoomNumbers } = require('../services/roomSort');
+        stamped.sort((a, b) => {
+          const roomCmp = compareRoomNumbers(a.room?.room_number, b.room?.room_number);
+          if (roomCmp) return roomCmp;
+          return compareRoomNumbers(a.bed?.bed_number, b.bed?.bed_number);
+        });
         const pageRows = stamped.slice(offset, offset + limit);
         return paginated(res, pageRows, { page, limit, total: stamped.length });
       }
@@ -616,7 +648,9 @@ exports.getAll = async (req, res, next) => {
           roomIncludeFor(ctx.models.Room, req.query),
           { model: ctx.models.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
         ],
+        attributes: LIST_ATTRIBUTES,
         order: tenantOrder(req.query),
+        subQuery: false,
         limit,
         offset,
       });
@@ -625,7 +659,7 @@ exports.getAll = async (req, res, next) => {
       const users = userIds.length
         ? await master.User.findAll({
           where: { id: userIds },
-          attributes: { exclude: ['password'] },
+          attributes: ['id', 'first_name', 'last_name', 'phone', 'avatar', 'email'],
         })
         : [];
       const userMap = Object.fromEntries(users.map((u) => [u.id, u]));
@@ -647,12 +681,14 @@ exports.getAll = async (req, res, next) => {
     const { count, rows } = await Tenant.findAndCountAll({
       where,
       include: [
-        { model: User, as: 'user', attributes: { exclude: ['password'] } },
+        { model: User, as: 'user', attributes: ['id', 'first_name', 'last_name', 'phone', 'avatar', 'email'] },
         { model: Hostel, as: 'hostel', attributes: ['id', 'name', 'database_name', 'capacity'] },
         roomIncludeFor(Room, req.query),
         { model: Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
       ],
+      attributes: LIST_ATTRIBUTES,
       order: tenantOrder(req.query),
+      subQuery: false,
       limit,
       offset,
     });

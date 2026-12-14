@@ -132,7 +132,7 @@ const SettingsPage = () => {
     try {
       await api.post('/settings/supervisors', {
         ...formData,
-        hostel_ids: formData.hostel_ids ? formData.hostel_ids.split(',').map((id) => Number(id.trim())) : [],
+        hostelIds: formData.hostel_ids ? formData.hostel_ids.split(',').map((id) => Number(id.trim())).filter(Boolean) : [],
       });
       enqueueSnackbar('Supervisor created successfully', { variant: 'success' });
       supervisorForm.reset();

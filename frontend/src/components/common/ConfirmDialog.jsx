@@ -15,7 +15,7 @@ const ConfirmDialog = ({
   loading = false,
   severity = 'warning',
 }) => (
-  <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+  <Dialog open={open} onClose={loading ? undefined : onCancel} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
     <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       {severity === 'warning' && <WarningAmberIcon color="warning" />}
       {title}

@@ -276,6 +276,7 @@ const branchInvoiceJson = async (located) => {
       sort_order: 0,
     }];
   }
+  json.installments = await require('../services/rentLedger').installmentsFor(located.models, located.payment.id);
   return json;
 };
 
@@ -311,7 +312,7 @@ exports.getById = async (req, res, next) => {
     if (!json.lines?.length) {
       json.lines = await require('../services/rentLines').ensureDefaultLine(payment);
     }
-    return success(res, json);
+    return success(res, { ...json, installments: await require('../services/rentLedger').installmentsFor(require('../models'), payment.id) });
   } catch (err) {
     next(err);
   }
@@ -424,6 +425,9 @@ exports.recordCharge = async (req, res, next) => {
       saved = result.payment;
     }
     await t.commit();
+    if (saved.status === 'paid') {
+      require('../services/notifyService').notifyRentReceipt(saved).catch(() => {});
+    }
     return created(res, saved, 'Payment recorded');
   } catch (err) {
     await t.rollback();
@@ -436,8 +440,8 @@ exports.collectPayment = async (req, res, next) => {
   const located = await locateRentPayment(req, req.params.id);
   if (!located) return error(res, 'Payment not found', 404);
   const tenant = await located.models.Tenant.findByPk(located.payment.tenant_id);
-  if (!tenant || ['inactive', 'moved_out'].includes(tenant.status)) {
-    return error(res, 'Cannot collect payment for a vacated or deleted tenant', 400);
+  if (!tenant) {
+    return error(res, 'Cannot collect payment for a deleted tenant', 400);
   }
   const remaining = Math.max(0, Number(located.payment.total_amount || 0) - Number(located.payment.paid_amount || 0));
   const requested = parseFloat(req.body.paid_amount);
@@ -462,6 +466,9 @@ exports.collectPayment = async (req, res, next) => {
     await t.commit();
     const hostelId = located.hostel?.id || result.payment.hostel_id;
     require('../services/gateSync').syncPerson(hostelId, 'resident', result.payment.tenant_id).catch(() => {});
+    if (result.payment.status === 'paid' && !result.alreadyPaid && !result.duplicate) {
+      require('../services/notifyService').notifyRentReceipt(result.payment).catch(() => {});
+    }
     return success(
       res,
       result.payment,
@@ -558,15 +565,7 @@ exports.updateDueDate = async (req, res, next) => {
   if (!located) return error(res, 'Payment not found', 404);
   const tenant = await located.models.Tenant.findByPk(located.payment.tenant_id);
   if (!tenant || ['inactive', 'moved_out'].includes(tenant.status)) {
-    return error(res, 'Cannot collect payment for a vacated or deleted tenant', 400);
-  }
-  const remaining = Math.max(0, Number(located.payment.total_amount || 0) - Number(located.payment.paid_amount || 0));
-  const requested = parseFloat(req.body.paid_amount);
-  if (!Number.isFinite(requested) || requested <= 0) {
-    return error(res, 'Collected amount must be greater than 0', 400);
-  }
-  if (requested > remaining + 0.01) {
-    return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
+    return error(res, 'Cannot change the due date for a vacated or deleted tenant', 400);
   }
   const t = await located.sequelize.transaction();
   const fail = async (message, status = 400) => {
@@ -641,6 +640,7 @@ exports.updateDueDate = async (req, res, next) => {
  * to the invoice itself for paid invoices that pre-date transaction logging.
  */
 const historyEntriesForHostel = async (ctx, range) => {
+  await require('../services/rentLedger').backfillRentLedger(ctx.models);
   const hostelFilter = ctx.isolated ? {} : { hostel_id: ctx.hostel.id };
   const txns = await ctx.models.FinanceTransaction.findAll({
     where: {
@@ -736,6 +736,7 @@ exports.getHistory = async (req, res, next) => {
       return historyResponse(res, range, entries);
     }
     const hostelWhere = req.query.hostelId ? { hostel_id: Number(req.query.hostelId) } : {};
+    await require('../services/rentLedger').backfillRentLedger(require('../models'));
 
     const txns = await FinanceTransaction.findAll({
       where: {
@@ -747,56 +748,26 @@ exports.getHistory = async (req, res, next) => {
       order: [['transaction_date', 'DESC'], ['id', 'DESC']],
     });
     const txnPaymentIds = [...new Set(txns.map((ft) => ft.reference_id).filter(Boolean))];
-
-    const paidInRange = await RentPayment.findAll({
-      where: { ...hostelWhere, paid_amount: { [Op.gt]: 0 }, paid_date: { [Op.between]: range } },
-      attributes: ['id'],
-    });
-    const candidateIds = paidInRange.map((p) => p.id).filter((pid) => !txnPaymentIds.includes(pid));
-    const logged = candidateIds.length
-      ? await FinanceTransaction.findAll({
-        where: { reference_type: 'rent_payment', reference_id: { [Op.in]: candidateIds } },
-        attributes: ['reference_id'],
-      })
-      : [];
-    const loggedIds = new Set(logged.map((ft) => ft.reference_id));
-    const legacyIds = candidateIds.filter((pid) => !loggedIds.has(pid));
-
-    const allIds = [...txnPaymentIds, ...legacyIds];
-    const payments = allIds.length
-      ? await RentPayment.findAll({ where: { id: { [Op.in]: allIds } }, include: LIST_INCLUDES() })
+    const payments = txnPaymentIds.length
+      ? await RentPayment.findAll({ where: { id: { [Op.in]: txnPaymentIds } }, include: LIST_INCLUDES() })
       : [];
     const byId = new Map(payments.map((p) => [p.id, p]));
 
-    const entries = [
-      ...txns.map((ft) => {
-        const p = byId.get(ft.reference_id);
-        const desc = ft.description || '';
-        const methodMatch = /\(([^)]+)\)/.exec(desc);
-        const refMatch = / - Ref (.+)$/.exec(desc);
-        return {
-          id: `t${ft.id}`,
-          date: ft.transaction_date,
-          amount: Number(ft.amount) || 0,
-          method: (methodMatch && METHOD_BY_LABEL[methodMatch[1]]) || p?.payment_method || 'cash',
-          reference: refMatch ? refMatch[1] : (p?.payment_reference || ''),
-          type: desc.startsWith('Registration') ? 'Registration' : 'Rent',
-          ...invoiceInfo(p),
-        };
-      }),
-      ...legacyIds.map((pid) => {
-        const p = byId.get(pid);
-        return {
-          id: `p${pid}`,
-          date: p?.paid_date,
-          amount: Number(p?.paid_amount) || 0,
-          method: p?.payment_method || 'cash',
-          reference: p?.payment_reference || '',
-          type: 'Rent',
-          ...invoiceInfo(p),
-        };
-      }),
-    ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const entries = txns.map((ft) => {
+      const p = byId.get(ft.reference_id);
+      const desc = ft.description || '';
+      const methodMatch = /\(([^)]+)\)/.exec(desc);
+      const refMatch = / - Ref (.+)$/.exec(desc);
+      return {
+        id: `t${ft.id}`,
+        date: ft.transaction_date,
+        amount: Number(ft.amount) || 0,
+        method: (methodMatch && METHOD_BY_LABEL[methodMatch[1]]) || p?.payment_method || 'cash',
+        reference: refMatch ? refMatch[1] : (p?.payment_reference || ''),
+        type: desc.startsWith('Registration') ? 'Registration' : 'Rent',
+        ...invoiceInfo(p),
+      };
+    }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
     const byMethod = Object.fromEntries(PAYMENT_METHODS.map((m) => [m, { amount: 0, count: 0 }]));
     entries.forEach((entry) => {

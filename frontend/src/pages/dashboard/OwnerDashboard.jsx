@@ -266,7 +266,9 @@ const OwnerDashboard = () => {
           value={formatCurrency(periodCollected)}
           hint={collectedDelta == null
             ? periodCaption
-            : `${collectedDelta >= 0 ? '+' : ''}${formatCurrency(collectedDelta)} vs last month`}
+            : lastMonthCollected === 0
+              ? 'Nothing collected last month'
+              : `${collectedDelta >= 0 ? '+' : ''}${formatCurrency(collectedDelta)} vs last month`}
           icon={PaymentsIcon}
           color="success"
           to="/revenue"
@@ -275,7 +277,7 @@ const OwnerDashboard = () => {
         <KpiCard
           label="Still due"
           value={formatCurrency(outstanding)}
-          hint={`${(stats.pendingCount || 0) + (stats.partialCount || 0) + (stats.overdueCount || 0)} open invoices`}
+          hint={`${stats.openInvoiceCount || 0} open invoices · every unpaid month`}
           icon={PaymentsIcon}
           color="warning"
           to="/rent"
@@ -283,7 +285,7 @@ const OwnerDashboard = () => {
         <KpiCard
           label="Overdue"
           value={formatCurrency(overdueAmount)}
-          hint={`${stats.overdueCount || 0} tenant${stats.overdueCount === 1 ? '' : 's'} past due`}
+          hint={`${stats.overdueCount || 0} tenant${stats.overdueCount === 1 ? '' : 's'} past the 3-day grace${stats.overdueInvoiceCount ? ` · ${stats.overdueInvoiceCount} invoices` : ''}`}
           icon={WarningAmberIcon}
           color="error"
           to="/rent"

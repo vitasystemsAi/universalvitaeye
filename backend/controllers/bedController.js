@@ -12,7 +12,7 @@ exports.getByRoom = async (req, res, next) => {
         where: { room_id: req.params.roomId },
         include: [
           { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
-          { model: ctx.models.Tenant, as: 'currentTenant', attributes: ['id', 'full_name', 'phone'], required: false },
+          { model: ctx.models.Tenant, as: 'currentTenant', attributes: ['id', 'full_name'], required: false },
         ],
       });
       if (beds.length) return success(res, beds);

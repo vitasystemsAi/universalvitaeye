@@ -1,6 +1,6 @@
 /* BKG-017 / BIC-087 — installable shell. Never cache API or KYC. Native stores are later. */
-const CACHE = 'vitastay-shell-v1';
-const SHELL = ['/search', '/manifest.webmanifest', '/images/logo.png'];
+const CACHE = 'vitastay-shell-v2';
+const SHELL = ['/', '/manifest.webmanifest', '/images/logo.png'];
 
 const shouldBypass = (url) => {
   const path = url.pathname || '';
@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match('/search').then((hit) => hit || caches.match(request)))
+      fetch(request).catch(() => caches.match('/').then((hit) => hit || caches.match(request)))
     );
     return;
   }

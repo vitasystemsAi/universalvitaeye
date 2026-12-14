@@ -17,7 +17,7 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { displayEmail, formatCurrency } from '../../utils/constants';
+import { displayEmail, formatCurrency, withDemo } from '../../utils/constants';
 import { bindPhone } from '../../utils/phoneInput';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import RoomBlueprintDialog from './RoomBlueprintDialog';
@@ -402,7 +402,7 @@ const TenantFormPage = () => {
         });
       } catch (err) {
         enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-        navigate('/tenants');
+        navigate(withDemo('/tenants'));
       } finally {
         setLoading(false);
       }
@@ -423,6 +423,10 @@ const TenantFormPage = () => {
   const onSubmit = async (formData) => {
     if (!isEdit && overpaid) {
       enqueueSnackbar('Total paid amount cannot exceed rent + deposit', { variant: 'error' });
+      return;
+    }
+    if (!isEdit && formData.create_login && (!formData.email || !formData.password || String(formData.password).length < 6)) {
+      enqueueSnackbar('A login needs an email and a password of at least 6 characters', { variant: 'error' });
       return;
     }
     if (!formData.hostel_id && hostels[0]) {
@@ -463,7 +467,7 @@ const TenantFormPage = () => {
         if (create_login) payload.append('password', password);
         const splits = (paymentRows || [])
           .filter((p) => Number(p.amount) > 0)
-          .map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference }));
+          .map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference, allocate_to: p.allocate_to || 'rent' }));
         payload.append('payments', JSON.stringify(splits));
       }
 
@@ -484,7 +488,7 @@ const TenantFormPage = () => {
       if (isEdit) {
         await api.put(`/tenants/${id}`, payload, { params: tenantScope });
         enqueueSnackbar('Tenant updated successfully', { variant: 'success' });
-        navigate('/tenants');
+        navigate(withDemo('/tenants'));
       } else {
         const { data } = await api.post('/tenants', payload);
         enqueueSnackbar('Tenant created successfully', { variant: 'success' });
@@ -1473,7 +1477,7 @@ const TenantFormPage = () => {
             )}
 
             <Box sx={{ display: 'flex', gap: 2 }}>
-              <Button variant="outlined" onClick={() => navigate('/tenants')}>Cancel</Button>
+              <Button variant="outlined" onClick={() => navigate(withDemo('/tenants'))}>Cancel</Button>
               <Button type="submit" variant="contained" disabled={submitting || (!isEdit && overpaid)}>
                 {submitting ? <CircularProgress size={24} /> : isEdit ? 'Update Tenant' : 'Create Tenant & Generate Bill'}
               </Button>
@@ -1534,7 +1538,7 @@ const TenantFormPage = () => {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => navigate('/tenants')}>Done</Button>
+          <Button onClick={() => navigate(withDemo('/tenants'))}>Done</Button>
           {createdTenant?.registration_payment && (
             <Button variant="contained" startIcon={<PrintIcon />} onClick={printBill}>Print Bill</Button>
           )}

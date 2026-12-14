@@ -31,8 +31,8 @@ const ExpenseListPage = () => {
 
   const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
     defaultValues: {
-      hostel_id: '', category: 'utilities', amount: 0, description: '',
-      expense_date: dayjs().format('YYYY-MM-DD'), vendor_name: '', payment_method: 'cash',
+      hostel_id: '', category: 'electricity', amount: 0, description: '',
+      expense_date: dayjs().format('YYYY-MM-DD'), vendor: '', payment_method: 'cash',
     },
   });
 
@@ -62,8 +62,8 @@ const ExpenseListPage = () => {
 
   const openCreate = () => {
     reset({
-      hostel_id: hostels[0]?.id || '', category: 'utilities', amount: 0, description: '',
-      expense_date: dayjs().format('YYYY-MM-DD'), vendor_name: '', payment_method: 'cash',
+      hostel_id: hostels[0]?.id || '', category: 'electricity', amount: 0, description: '',
+      expense_date: dayjs().format('YYYY-MM-DD'), vendor: '', payment_method: 'cash',
     });
     setDialogOpen(true);
   };
@@ -103,7 +103,7 @@ const ExpenseListPage = () => {
     { field: 'description', headerName: 'Description' },
     { field: 'amount', headerName: 'Amount', renderCell: ({ value }) => formatCurrency(value) },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    { field: 'vendor_name', headerName: 'Vendor', renderCell: ({ row, value }) => value || row.vendor || '—' },
+    { field: 'vendor', headerName: 'Vendor', renderCell: ({ row, value }) => value || row.vendor_name || '—' },
   ];
 
   return (
@@ -180,7 +180,7 @@ const ExpenseListPage = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Vendor" {...register('vendor_name')} />
+                <TextField fullWidth label="Vendor" {...register('vendor')} />
               </Grid>
               <Grid item xs={12}>
                 <TextField fullWidth label="Description" multiline rows={2} {...register('description', { required: true })} />

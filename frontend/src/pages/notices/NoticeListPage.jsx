@@ -150,7 +150,11 @@ const NoticeListPage = () => {
                 <TextField fullWidth label="Content" multiline rows={4} {...register('content', { required: true })} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Type" {...register('type')} />
+                <TextField select fullWidth label="Type" defaultValue="general" {...register('type')}>
+                  {['announcement', 'emergency', 'event', 'festival', 'general'].map((type) => (
+                    <MenuItem key={type} value={type}>{type}</MenuItem>
+                  ))}
+                </TextField>
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Controller

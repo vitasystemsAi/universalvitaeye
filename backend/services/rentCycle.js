@@ -199,6 +199,7 @@ const runRentCycle = ({ force = false } = {}) => {
     await sendDueRentNotices(masterDb).catch((err) => logger.warn(`Rent reminders skipped: ${err.message}`));
 
     const branches = await masterDb.Hostel.findAll({ attributes: ['id', 'database_name'] });
+    let branchErr = null;
     for (const hostel of branches.filter((h) => h.database_name)) {
       try {
         const conn = await getHostelConnection(hostel.database_name);
@@ -206,14 +207,19 @@ const runRentCycle = ({ force = false } = {}) => {
         fees += await applyLateFeesForDatabase(conn.models);
         await sendDueRentNotices(conn.models).catch((err) => logger.warn(`Rent reminders skipped for ${hostel.database_name}: ${err.message}`));
       } catch (err) {
+        branchErr = err;
         logger.warn(`Rent cycle skipped for ${hostel.database_name}: ${err.message}`);
       }
     }
     if (total) logger.info(`Rent cycle: raised ${total} monthly invoice(s)`);
     if (fees) logger.info(`Rent cycle: applied late fee on ${fees} invoice(s)`);
     await require('./gateSync').syncAll().catch((err) => logger.warn(`Gate sync after rent cycle skipped: ${err.message}`));
+    await require('./jobHealth').note('rent_cycle', branchErr);
     return total;
-  })().finally(() => {
+  })().catch(async (err) => {
+    await require('./jobHealth').note('rent_cycle', err);
+    throw err;
+  }).finally(() => {
     running = null;
     lastRunAt = Date.now();
   });

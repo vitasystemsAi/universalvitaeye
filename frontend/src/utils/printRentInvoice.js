@@ -82,7 +82,9 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const discount = parseFloat(payment.discount_amount || 0);
   const extension = parseFloat(payment.extension_charge || 0);
   const extensionDays = Number(payment.extension_days) || 0;
-  const splits = Array.isArray(payment.splits) ? payment.splits : [];
+  const splits = Array.isArray(payment.installments) && payment.installments.length
+    ? payment.installments
+    : (Array.isArray(payment.splits) ? payment.splits : []);
   const hostelName = payment.hostel?.name || 'Vita Stay Hostel';
   const hostelAddress = [payment.hostel?.address, payment.hostel?.city, payment.hostel?.state, payment.hostel?.pincode]
     .filter(Boolean)
@@ -407,22 +409,22 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
 
       <div>
         <div class="totals">
-          ${isReceipt ? `
+          ${isReceipt && balance <= 0 ? `
           <div class="row grand"><span>Amount Received</span><span>${formatCurrency(receivedAmount)}</span></div>` : `
-          <div class="row"><span>Sub Total</span><span>${formatCurrency(total)}</span></div>
-          <div class="row paid"><span>Paid</span><span>${formatCurrency(paid)}</span></div>
-          <div class="row due"><span>Balance Due</span><span>${formatCurrency(balance)}</span></div>
-          <div class="row grand"><span>Total Amount</span><span>${formatCurrency(total)}</span></div>`}
+          <div class="row"><span>Invoice Total</span><span>${formatCurrency(total)}</span></div>
+          <div class="row paid"><span>Received</span><span>${formatCurrency(paid)}</span></div>
+          <div class="row due"><span>Balance Due</span><span>${formatCurrency(balance)}</span></div>`}
         </div>
 
-        ${splits.length > 1 ? `
+        ${splits.length ? `
         <div class="breakdown">
-          <div class="label">Payment Breakdown</div>
+          <div class="label">Payments received</div>
           <table>
-            <thead><tr><th>Mode</th><th>Reference</th><th class="amount">Amount</th></tr></thead>
+            <thead><tr><th>Date</th><th>Mode</th><th>Reference</th><th class="amount">Amount</th></tr></thead>
             <tbody>
               ${splits.map((s) => `
               <tr>
+                <td>${e(s.date ? dayjs(s.date).format('DD/MM/YYYY') : '—')}</td>
                 <td>${e(methodLabel(s.method))}</td>
                 <td>${e(s.reference || '—')}</td>
                 <td class="amount">${formatCurrency(s.amount)}</td>

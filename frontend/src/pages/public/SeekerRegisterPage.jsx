@@ -31,6 +31,7 @@ const SeekerRegisterPage = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [devNote, setDevNote] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [form, setForm] = useState({
     first_name: '',

@@ -1,6 +1,8 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import authService from '../../services/authService';
 import authStorage from '../../utils/authStorage';
+import { clearDemoSession } from '../../utils/demoSession';
+import api from '../../services/api';
 
 const loadStoredAuth = () => {
   const token = authStorage.getAccessToken();
@@ -8,7 +10,7 @@ const loadStoredAuth = () => {
   return {
     token,
     user,
-    isAuthenticated: !!token,
+    isAuthenticated: Boolean(token && user),
   };
 };
 
@@ -44,6 +46,8 @@ export const logout = createAsyncThunk(
     } catch {
       // Continue logout even if API fails
     }
+    clearDemoSession();
+    delete api.defaults.headers.common.Authorization;
     return null;
   }
 );

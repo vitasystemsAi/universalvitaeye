@@ -199,6 +199,97 @@ const notifyComplaintResolved = async (complaint) => {
   }
 };
 
+/** During the 3-day gate grace, warn about the hold date instead of repeating the due-date reminder. */
+const rentNoticeKind = (daysPastDue, graceDays = 3) => {
+  if (daysPastDue >= 0 && daysPastDue <= graceDays) return 'gate_grace';
+  return 'rent_due';
+};
+
+const notifyGateGrace = async ({ user, invoice, hostelName, prefs, payBy }) => {
+  if (!user?.id) return false;
+  const kind = 'gate_grace';
+  if (await alreadySent({
+    userId: user.id, type: 'rent', kind, entityId: invoice.id,
+  })) return false;
+
+  const dueDate = dayjs(invoice.due_date).format('DD MMM YYYY');
+  const payByLabel = dayjs(payBy).format('DD MMM YYYY');
+  const balance = Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0));
+  const amount = balance.toFixed(2);
+  const data = { kind, entity_id: invoice.id, rent_payment_id: invoice.id, pay_by: payBy };
+
+  await insertInApp({
+    userId: user.id,
+    title: 'Pay before the gate holds',
+    message: `₹${amount} was due ${dueDate}. The gate stays open until ${payByLabel}.`,
+    type: 'rent',
+    data,
+  });
+  if (prefs.email_enabled && prefs.rent_due_email && user.email) {
+    queueEmail({
+      to: user.email,
+      template: 'gateGrace',
+      vars: { name: displayName(user), hostel: hostelName, amount, dueDate, payBy: payByLabel },
+    });
+  }
+  if (prefs.sms_enabled) {
+    queueSms({
+      to: user.phone,
+      text: `Vita Stay: ₹${amount} is in the grace period. Pay by ${payByLabel} or the gate will hold your face.`,
+    });
+  }
+  return true;
+};
+
+const notifyRentReceipt = async (payment) => {
+  try {
+    if (!payment || payment.status !== 'paid') return false;
+    const master = require('../models');
+    const hostelRow = await master.Hostel.findByPk(payment.hostel_id, { attributes: ['id', 'name', 'database_name'] });
+    const { opsFor } = require('./gateSync');
+    const ops = await opsFor(hostelRow);
+    const tenant = payment.tenant?.user_id
+      ? payment.tenant
+      : await ops.Tenant.findByPk(payment.tenant_id);
+    if (!tenant?.user_id) return false;
+    const user = await master.User.findByPk(tenant.user_id);
+    if (!user) return false;
+    if (await alreadySent({
+      userId: user.id, type: 'rent', kind: 'rent_receipt', entityId: payment.id, hours: 48,
+    })) return false;
+    const prefs = await getNotificationSettings(payment.hostel_id);
+    const month = payment.month_year
+      ? dayjs(`${payment.month_year}-01`).format('MMM YYYY')
+      : dayjs(payment.paid_date || undefined).format('MMM YYYY');
+    const amount = Number(payment.paid_amount || 0).toFixed(2);
+    const receiptNumber = payment.receipt_number || payment.invoice_number || '';
+    await insertInApp({
+      userId: user.id,
+      title: 'Rent received',
+      message: `₹${amount} received${receiptNumber ? ` · ${receiptNumber}` : ''}.`,
+      type: 'rent',
+      data: { kind: 'rent_receipt', entity_id: payment.id, rent_payment_id: payment.id },
+    });
+    if (prefs.email_enabled && user.email) {
+      queueEmail({
+        to: user.email,
+        template: 'rentReceipt',
+        vars: { name: displayName(user), hostel: hostelRow?.name || '', month, amount, receiptNumber },
+      });
+    }
+    if (prefs.sms_enabled) {
+      queueSms({
+        to: user.phone,
+        text: `Vita Stay: received ₹${amount} for ${month}.${receiptNumber ? ` Receipt ${receiptNumber}.` : ''}`,
+      });
+    }
+    return true;
+  } catch (err) {
+    logger.warn(`Rent receipt notice skipped: ${err.message}`);
+    return false;
+  }
+};
+
 const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
   if (!user?.id) return false;
   const kind = 'rent_due';
@@ -271,14 +362,25 @@ const sendDueRentNotices = async (db) => {
     const prefs = prefsByHostel.get(hostelId);
     const due = dayjs(invoice.due_date).startOf('day');
     const daysUntil = due.diff(today, 'day');
-    if (daysUntil > prefs.rent_reminder_days) continue;
+    const daysPastDue = today.diff(due, 'day');
+    const { GATE_GRACE_DAYS } = require('./gateRules');
+    if (daysPastDue < 0 && daysUntil > prefs.rent_reminder_days) continue;
 
     const tenant = invoice.tenant;
     if (!tenant?.user_id) continue;
     const user = await master.User.findByPk(tenant.user_id);
     if (!user) continue;
     const hostel = await master.Hostel.findByPk(hostelId, { attributes: ['name'] });
-    const did = await notifyRentDue({ user, invoice, hostelName: hostel?.name || '', prefs });
+    const hostelName = hostel?.name || '';
+    const did = rentNoticeKind(daysPastDue, GATE_GRACE_DAYS) === 'gate_grace'
+      ? await notifyGateGrace({
+        user,
+        invoice,
+        hostelName,
+        prefs,
+        payBy: due.add(GATE_GRACE_DAYS, 'day').format('YYYY-MM-DD'),
+      })
+      : await notifyRentDue({ user, invoice, hostelName, prefs });
     if (did) sent += 1;
   }
   if (sent) logger.info(`Rent reminders queued for ${sent} invoice(s)`);
@@ -637,6 +739,9 @@ module.exports = {
   notifyComplaintAssigned,
   notifyComplaintResolved,
   notifyRentDue,
+  notifyRentReceipt,
+  notifyGateGrace,
+  rentNoticeKind,
   notifyBookingHoldExpired,
   notifyBookingRefunded,
   notifyBookingPaymentFailed,

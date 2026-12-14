@@ -125,14 +125,14 @@ const RoomListPage = () => {
   const [deleteFloorOpen, setDeleteFloorOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [acFilter, setAcFilter] = useState('');
-  const [sortBy, setSortBy] = useState('floor');
+  const [sortBy, setSortBy] = useState('room_number');
   const [sortOrder, setSortOrder] = useState('asc');
   const [upcomingVacates, setUpcomingVacates] = useState([]);
   const [occupancy, setOccupancy] = useState(null);
 
   useEffect(() => {
     if (tab !== 'available') return;
-    api.get('/tenants', { params: { status: 'active', limit: 500 } })
+    api.get('/tenants', { params: { status: 'active', leaving: 1, limit: 200 } })
       .then(({ data }) => {
         const list = extractPaginated(data).data || [];
         setUpcomingVacates(list.filter((t) => Boolean(t.move_out_date)));

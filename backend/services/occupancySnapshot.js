@@ -23,8 +23,8 @@ const computeHostelStats = async (hostelOrId) => {
   const todayStart = dayjs().startOf('day').toDate();
 
   const rooms = await db.Room.findAll({
-    where: { hostel_id: hostelId },
-    attributes: ['id', 'status'],
+    where: { hostel_id: hostelId, is_active: { [Op.ne]: false } },
+    attributes: ['id', 'status', 'rent'],
   });
   const roomIds = rooms.map((row) => row.id);
 
@@ -52,10 +52,14 @@ const computeHostelStats = async (hostelOrId) => {
 
   const openRent = { hostel_id: hostelId, status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
   const today = dayjs().format('YYYY-MM-DD');
+  // Same rule as the rent due tracker: unpaid and more than 3 days past due_date.
+  const overdueWhere = { ...openRent, due_date: { [Op.lt]: dayjs().subtract(3, 'day').format('YYYY-MM-DD') } };
+  const vacancyLoss = rooms
+    .filter((room) => !filledRooms.has(room.id))
+    .reduce((sum, room) => sum + num(room.rent), 0);
 
   const [
     monthlyIncome,
-    pendingRent,
     openComplaints,
     openMaintenance,
     visitorsToday,
@@ -65,7 +69,6 @@ const computeHostelStats = async (hostelOrId) => {
     openRentSums,
     overdueSums,
     statusCounts,
-    vacancyLoss,
     activeTenants,
     checkInsToday,
     checkOutsToday,
@@ -73,9 +76,6 @@ const computeHostelStats = async (hostelOrId) => {
   ] = await Promise.all([
     db.RentPayment.sum('paid_amount', {
       where: { hostel_id: hostelId, status: { [Op.in]: ['paid', 'partial'] }, month_year: monthYear },
-    }),
-    db.RentPayment.sum('total_amount', {
-      where: openRent,
     }),
     db.Complaint.count({
       where: { hostel_id: hostelId, status: { [Op.notIn]: ['resolved', 'closed'] } },
@@ -140,8 +140,9 @@ const computeHostelStats = async (hostelOrId) => {
         [fn('SUM', col('total_amount')), 'billed'],
         [fn('SUM', col('paid_amount')), 'collected'],
         [fn('COUNT', col('id')), 'count'],
+        [fn('COUNT', fn('DISTINCT', col('tenant_id'))), 'tenants'],
       ],
-      where: { hostel_id: hostelId, status: 'overdue' },
+      where: overdueWhere,
       raw: true,
     }),
     db.RentPayment.findAll({
@@ -150,7 +151,6 @@ const computeHostelStats = async (hostelOrId) => {
       group: ['status'],
       raw: true,
     }),
-    db.Room.sum('rent', { where: { hostel_id: hostelId, status: 'vacant' } }).catch(() => 0),
     db.Tenant.count({ where: { hostel_id: hostelId, status: 'active' } }).catch(() => 0),
     db.Tenant.count({ where: { hostel_id: hostelId, move_in_date: today } }).catch(() => 0),
     db.Tenant.count({ where: { hostel_id: hostelId, move_out_date: today } }).catch(() => 0),
@@ -200,10 +200,12 @@ const computeHostelStats = async (hostelOrId) => {
     vacantBeds,
     occupancyRate,
     monthlyIncome: num(monthlyIncome),
-    pendingRent: num(pendingRent),
+    pendingRent: Math.max(0, openBilled - openCollected),
     outstanding: Math.max(0, openBilled - openCollected),
     overdueAmount: Math.max(0, overdueBilled - overdueCollected),
-    overdueCount: openCounts.overdue,
+    overdueCount: num(overdueSums?.[0]?.tenants),
+    overdueInvoiceCount: num(overdueSums?.[0]?.count),
+    openInvoiceCount: openCounts.pending + openCounts.partial + openCounts.overdue,
     pendingCount: openCounts.pending,
     partialCount: openCounts.partial,
     vacancyLoss: num(vacancyLoss),

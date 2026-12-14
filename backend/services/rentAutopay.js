@@ -195,7 +195,7 @@ const processDueDebits = async ({ forceInvoiceId = null } = {}) => {
     const t = await sequelize.transaction();
     try {
       const paymentId = `pay_autopay_${invoice.id}_${Date.now()}`;
-      await applyCollection({
+      const collected = await applyCollection({
         paymentId: invoice.id,
         paidAmount: amount,
         method: 'upi',
@@ -217,6 +217,9 @@ const processDueDebits = async ({ forceInvoiceId = null } = {}) => {
         rent_mandate_next_debit_at: dayjs().add(1, 'month').date(tenant.rent_due_day || 5).format('YYYY-MM-DD'),
       }, { transaction: t });
       await t.commit();
+      if (collected.payment.status === 'paid' && !collected.duplicate && !collected.alreadyPaid) {
+        require('./notifyService').notifyRentReceipt(collected.payment).catch(() => {});
+      }
       success += 1;
     } catch (err) {
       try { await t.rollback(); } catch { /* already done */ }

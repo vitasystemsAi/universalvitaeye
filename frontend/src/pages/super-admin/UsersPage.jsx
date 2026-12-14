@@ -238,16 +238,16 @@ const UsersPage = () => {
                             )}
                           </TableCell>
                           <TableCell>
-                            <StatusChip status={u.is_active ? 'active' : 'inactive'} />
+                            <StatusChip status={u.is_locked ? 'locked' : 'active'} />
                           </TableCell>
                           <TableCell align="right">
                             <Stack direction="row" spacing={1} justifyContent="flex-end">
                               <Button size="small" variant="contained" onClick={() => openReset(u, { name: 'Guest Logins' })}>
                                 Reset Password
                               </Button>
-                              <Tooltip title={u.is_active ? 'Lock account' : 'Unlock account'}>
-                                <IconButton size="small" color={u.is_active ? 'warning' : 'success'} onClick={() => setLockTarget(u)}>
-                                  {u.is_active ? <LockIcon fontSize="small" /> : <LockOpenIcon fontSize="small" />}
+                              <Tooltip title={u.is_locked ? 'Unlock account' : 'Lock account'}>
+                                <IconButton size="small" color={u.is_locked ? 'success' : 'warning'} onClick={() => setLockTarget(u)}>
+                                  {u.is_locked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />}
                                 </IconButton>
                               </Tooltip>
                             </Stack>

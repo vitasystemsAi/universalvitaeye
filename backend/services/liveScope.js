@@ -266,13 +266,11 @@ const listTenants = async (scope, query) => {
   else if (access === 'not_created') rows = rows.filter((row) => row.gate_access === 'not_created');
   else if (access === 'faces') rows = rows.filter((row) => row.reader_face === true);
   if (!query.sortBy) {
+    const { compareRoomNumbers } = require('./roomSort');
     rows.sort((a, b) => {
-      const floorA = a.room?.floor == null ? 9999 : Number(a.room.floor);
-      const floorB = b.room?.floor == null ? 9999 : Number(b.room.floor);
-      if (floorA !== floorB) return floorA - floorB;
-      const roomCmp = String(a.room?.room_number || '').localeCompare(String(b.room?.room_number || ''), undefined, { numeric: true });
+      const roomCmp = compareRoomNumbers(a.room?.room_number, b.room?.room_number);
       if (roomCmp) return roomCmp;
-      return String(a.bed?.bed_number || '').localeCompare(String(b.bed?.bed_number || ''), undefined, { numeric: true });
+      return compareRoomNumbers(a.bed?.bed_number, b.bed?.bed_number);
     });
   }
   return pageOf(rows, query);
@@ -321,6 +319,8 @@ const listRooms = async (scope, query) => {
   if (query.ac === 'non_ac') rows = rows.filter((row) => !row.is_ac);
   const search = String(query.search || '').trim().toLowerCase();
   if (search) rows = rows.filter((row) => String(row.room_number || '').toLowerCase().includes(search));
+  const { compareRoomNumbers } = require('./roomSort');
+  rows.sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
   const page = pageOf(rows, query);
   const beds = allRows.flatMap((room) => room.beds || []);
   let staying = 0;
@@ -391,6 +391,15 @@ const listPlain = async (scope, query, table, searchFields) => {
     read_only: true,
   }));
   if (query.status) rows = rows.filter((row) => row.status === query.status);
+  const day = String(query.day || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const start = new Date(`${day}T00:00:00+05:30`).getTime();
+    const end = start + 24 * 60 * 60 * 1000;
+    rows = rows.filter((row) => {
+      const stamp = new Date(row.in_time || row.created_at).getTime();
+      return stamp >= start && stamp < end;
+    });
+  }
   const search = String(query.search || '').trim().toLowerCase();
   if (search && searchFields.length) {
     rows = rows.filter((row) => searchFields.some((field) => String(row[field] || '').toLowerCase().includes(search)));

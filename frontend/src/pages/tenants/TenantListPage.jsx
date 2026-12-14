@@ -9,7 +9,6 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import SyncIcon from '@mui/icons-material/Sync';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import FileUploadIcon from '@mui/icons-material/FileUpload';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
@@ -33,6 +32,20 @@ const tenantName = (row) => row?.full_name
   || 'Resident';
 
 const rowKey = (row) => `${row.hostel_id || row.hostel?.id || 'pg'}-${row.id}`;
+
+/** Same order as the rooms page: G1, G2, G10, then 101. */
+const roomSortKey = (roomNumber, bedNumber) => {
+  const rank = (value) => {
+    const text = String(value || '').trim();
+    if (!text) return '2|';
+    const match = text.match(/^(\D*)(\d*)/);
+    const group = /^\d/.test(text) ? '1' : '0';
+    const prefix = (match?.[1] || '').toUpperCase();
+    const num = String(Number(match?.[2] || 0)).padStart(6, '0');
+    return `${group}|${prefix}|${num}|${text.toUpperCase()}`;
+  };
+  return `${rank(roomNumber)}|${rank(bedNumber)}`;
+};
 
 const tenantQuery = (row) => {
   const params = new URLSearchParams();
@@ -73,7 +86,7 @@ const TenantListPage = () => {
   const [rows, setRows] = useState([]);
   const { orderBy, order, handleSort, sortedRows } = useTableSort(rows, {
     tenant: (r) => tenantName(r),
-    room: (r) => `${String(r.room?.floor ?? 999).padStart(4, '0')} ${r.room?.room_number || ''} ${r.bed?.bed_number || ''}`,
+    room: (r) => roomSortKey(r.room?.room_number, r.bed?.bed_number),
     type: (r) => (r.stay_type === 'daily' || r.move_out_date ? 'Day Wise' : 'Monthly'),
     timeline: (r) => r.move_in_date || '',
     status: (r) => `${r.status || ''} ${r.gate_access || ''}`,
@@ -137,6 +150,9 @@ const TenantListPage = () => {
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
       setTotalCount(pagination.total);
+      if (statusFilter === 'active,pending' && !search && !hostelFilter && !roomFilter && floorFilter === '') {
+        setStayingCount(pagination.total);
+      }
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -260,9 +276,6 @@ const TenantListPage = () => {
           <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} onClick={deleteSelected} sx={{ borderRadius: 2, textTransform: 'none' }}>
             Select & Delete
           </Button>
-          <Button variant="outlined" startIcon={<FileUploadIcon />} onClick={() => navigate(withDemo('/tenants/new'))} sx={{ borderRadius: 2, textTransform: 'none' }}>
-            Bulk Import
-          </Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate(withDemo('/tenants/new'))} sx={{ borderRadius: 2, textTransform: 'none', bgcolor: '#4F46E5', '&:hover': { bgcolor: '#4338CA' } }}>
             Add Tenant
           </Button>
@@ -340,6 +353,17 @@ const TenantListPage = () => {
           </TextField>
         </Box>
 
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          onPageChange={(_, next) => setPage(next)}
+          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
+          rowsPerPageOptions={[100, 200, 300, 500]}
+          sx={{ borderBottom: '1px solid #E6E8EF', '.MuiTablePagination-toolbar': { minHeight: 44 } }}
+        />
+
         <Table size="small" sx={{ minWidth: 960 }}>
           <TableHead>
             <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', borderBottom: '1px solid #E6E8EF', py: 1.25 } }}>
@@ -358,7 +382,7 @@ const TenantListPage = () => {
                 <TableCell colSpan={7} sx={{ py: 6, textAlign: 'center', color: '#64748B' }}>No residents match these filters</TableCell>
               </TableRow>
             )}
-            {sortedRows.map((row) => {
+            {sortedRows.slice(0, rowsPerPage).map((row) => {
               const name = tenantName(row);
               const phone = row.user?.phone;
               const open = row.gate_access === 'active';
@@ -431,10 +455,10 @@ const TenantListPage = () => {
                           if (!until) return;
                           try {
                             await api.post(`/gate/passes/${row.gate_pass_id}/extend`, { until_date: until.trim() });
-                            toast.success(`Access extended until ${until.trim()}`);
-                            load();
+                            enqueueSnackbar(`Access extended until ${until.trim()}`, { variant: 'success' });
+                            fetchTenants();
                           } catch (err) {
-                            toast.error(err?.response?.data?.message || 'Could not extend restriction');
+                            enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
                           }
                         }}
                       >
@@ -468,7 +492,7 @@ const TenantListPage = () => {
                             color="success"
                             onClick={async () => {
                               try {
-                                const scope = { hostelId: row.hostel_id || row.hostel?.id, source: row._source || 'branch' };
+                                const scope = { hostelId: row.hostel_id || row.hostel?.id, source: row.source || 'branch' };
                                 await api.post(`/tenants/${row.id}/rejoin`, { ...scope, hostel_id: scope.hostelId }, { params: scope });
                                 enqueueSnackbar('Tenant moved in and marked active', { variant: 'success' });
                                 fetchTenants();
@@ -488,7 +512,7 @@ const TenantListPage = () => {
                               if (!window.confirm(`Delete ${tenantName(row)} from archive?`)) return;
                               try {
                                 await api.delete(`/tenants/${row.id}`, {
-                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row._source || 'branch' },
+                                  params: { hostelId: row.hostel_id || row.hostel?.id, source: row.source || 'branch' },
                                 });
                                 enqueueSnackbar('Archived tenant deleted', { variant: 'success' });
                                 fetchTenants();
@@ -518,15 +542,6 @@ const TenantListPage = () => {
             })}
           </TableBody>
         </Table>
-        <TablePagination
-          component="div"
-          count={totalCount}
-          page={page}
-          rowsPerPage={rowsPerPage}
-          onPageChange={(_, next) => setPage(next)}
-          onRowsPerPageChange={(event) => { setRowsPerPage(parseInt(event.target.value, 10)); setPage(0); }}
-          rowsPerPageOptions={[100, 200, 300, 500]}
-        />
       </Paper>
 
       <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />

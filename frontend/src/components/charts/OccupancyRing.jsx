@@ -72,7 +72,7 @@ const OccupancyRing = ({ occupied = 0, vacant = 0, occupiedBeds, vacantBeds, nou
         <Typography variant="caption" color="text.secondary">
           {total} {noun}
           {footnote || ((Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0) > 0
-            ? `${(Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0)} beds`
+            ? ` · ${(Number(occupiedBeds) || 0) + (Number(vacantBeds) || 0)} beds`
             : '')}
         </Typography>
         {lossLabel && (

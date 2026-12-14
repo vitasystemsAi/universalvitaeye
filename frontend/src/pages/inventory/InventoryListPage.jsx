@@ -30,13 +30,13 @@ const InventoryListPage = () => {
 
   const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
     defaultValues: {
-      hostel_id: '', name: '', category: 'furniture', unit: 'pcs',
-      quantity: 0, min_quantity: 5, location: '',
+      hostel_id: '', name: '', category: 'beds', unit: 'pcs',
+      quantity: 0, min_stock: 5, location: '',
     },
   });
 
   const { register: registerAdjust, handleSubmit: handleAdjustSubmit, reset: resetAdjust } = useForm({
-    defaultValues: { quantity: 0, type: 'in', notes: '' },
+    defaultValues: { quantity: 0, type: 'in', remarks: '' },
   });
 
   useEffect(() => {
@@ -112,15 +112,15 @@ const InventoryListPage = () => {
     { field: 'category', headerName: 'Category', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
     { field: 'quantity', headerName: 'Qty', align: 'center' },
     { field: 'unit', headerName: 'Unit', align: 'center' },
-    { field: 'min_quantity', headerName: 'Min Qty', align: 'center', renderCell: ({ row, value }) => value ?? row.min_stock ?? '—' },
+    { field: 'min_stock', headerName: 'Min Qty', align: 'center', renderCell: ({ row, value }) => value ?? row.min_quantity ?? '—' },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     {
       field: 'stock_status',
       headerName: 'Stock',
       renderCell: ({ row }) => (
         <StatusChip
-          status={row.quantity <= (row.min_quantity ?? row.min_stock ?? 0) ? 'overdue' : 'paid'}
-          label={row.quantity <= (row.min_quantity ?? row.min_stock ?? 0) ? 'Low Stock' : 'In Stock'}
+          status={row.quantity <= (row.min_stock ?? row.min_quantity ?? 0) ? 'overdue' : 'paid'}
+          label={row.quantity <= (row.min_stock ?? row.min_quantity ?? 0) ? 'Low Stock' : 'In Stock'}
         />
       ),
     },
@@ -154,7 +154,7 @@ const InventoryListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        onEdit={(row) => { resetAdjust({ quantity: 1, type: 'in', notes: '' }); setAdjustDialog(row); }}
+        onEdit={(row) => { resetAdjust({ quantity: 1, type: 'in', remarks: '' }); setAdjustDialog(row); }}
         onDelete={(row) => setDeleteTarget(row)}
       />
 
@@ -174,7 +174,11 @@ const InventoryListPage = () => {
                 <TextField fullWidth label="Item Name" {...register('name', { required: true })} error={!!errors.name} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Category" {...register('category')} />
+                <TextField select fullWidth label="Category" defaultValue="beds" {...register('category', { required: true })}>
+                  {['beds', 'mattress', 'chairs', 'fans', 'ac', 'tables', 'buckets', 'cleaning', 'other'].map((type) => (
+                    <MenuItem key={type} value={type}>{type.replace(/_/g, ' ')}</MenuItem>
+                  ))}
+                </TextField>
               </Grid>
               <Grid item xs={12} sm={4}>
                 <TextField fullWidth label="Quantity" type="number" {...register('quantity', { valueAsNumber: true })} />
@@ -183,7 +187,7 @@ const InventoryListPage = () => {
                 <TextField fullWidth label="Unit" {...register('unit')} />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField fullWidth label="Min Quantity" type="number" {...register('min_quantity', { valueAsNumber: true })} />
+                <TextField fullWidth label="Min Quantity" type="number" {...register('min_stock', { valueAsNumber: true })} />
               </Grid>
               <Grid item xs={12}>
                 <TextField fullWidth label="Location" {...register('location')} />
@@ -212,7 +216,7 @@ const InventoryListPage = () => {
                 <TextField fullWidth label="Quantity" type="number" {...registerAdjust('quantity', { valueAsNumber: true, required: true })} />
               </Grid>
               <Grid item xs={12}>
-                <TextField fullWidth label="Notes" {...registerAdjust('notes')} />
+                <TextField fullWidth label="Notes" {...registerAdjust('remarks')} />
               </Grid>
             </Grid>
           </DialogContent>

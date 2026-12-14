@@ -95,7 +95,7 @@ export const compressListingPhoto = async (file, { maxEdge = MAX_EDGE, quality =
  */
 export const inspectPanoramaFile = async (file) => {
   if (!file) throw new Error('Choose a 360 photo');
-  if (!ALLOWED.includes(file.type)) {
+  if (!ALLOWED.includes(photoType(file))) {
     throw new Error('Use JPEG, PNG, or WebP. GIF and HEIC are not allowed.');
   }
   if (file.size > PANO_MAX_BYTES) {

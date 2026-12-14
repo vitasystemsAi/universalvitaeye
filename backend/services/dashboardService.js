@@ -40,7 +40,7 @@ const getOwnerDashboard = async (ownerId) => {
       stats: {
         totalHostels: 0, occupiedRooms: 0, vacantRooms: 0, occupiedBeds: 0, vacantBeds: 0,
         monthlyIncome: 0, pendingRent: 0, outstanding: 0, overdueAmount: 0,
-        overdueCount: 0, pendingCount: 0, partialCount: 0, vacancyLoss: 0, activeTenants: 0,
+        overdueCount: 0, overdueInvoiceCount: 0, openInvoiceCount: 0, pendingCount: 0, partialCount: 0, vacancyLoss: 0, activeTenants: 0,
         checkInsToday: 0, checkOutsToday: 0, complaints: 0, maintenance: 0, visitorsToday: 0, occupancyRate: 0,
       },
       charts: { monthlyIncome: [], monthlyBilled: [], monthlyExpenses: [], occupancyRate: [], expenses: [], expensesByMonth: [] },
@@ -64,6 +64,8 @@ const getOwnerDashboard = async (ownerId) => {
   const outstanding = perHostel.reduce((sum, row) => sum + (row.outstanding || 0), 0);
   const overdueAmount = perHostel.reduce((sum, row) => sum + (row.overdueAmount || 0), 0);
   const overdueCount = perHostel.reduce((sum, row) => sum + (row.overdueCount || 0), 0);
+  const overdueInvoiceCount = perHostel.reduce((sum, row) => sum + (row.overdueInvoiceCount || 0), 0);
+  const openInvoiceCount = perHostel.reduce((sum, row) => sum + (row.openInvoiceCount || 0), 0);
   const pendingCount = perHostel.reduce((sum, row) => sum + (row.pendingCount || 0), 0);
   const partialCount = perHostel.reduce((sum, row) => sum + (row.partialCount || 0), 0);
   const vacancyLoss = perHostel.reduce((sum, row) => sum + (row.vacancyLoss || 0), 0);
@@ -106,6 +108,8 @@ const getOwnerDashboard = async (ownerId) => {
       outstanding,
       overdueAmount,
       overdueCount,
+      overdueInvoiceCount,
+      openInvoiceCount,
       pendingCount,
       partialCount,
       vacancyLoss,

@@ -246,6 +246,9 @@ const captureOrder = async ({
     await order.update({ refund_amount: excess }, { transaction: t });
     await t.commit();
     require('./gateSync').syncPerson(result.payment.hostel_id, 'resident', result.payment.tenant_id).catch(() => {});
+    if (result.payment.status === 'paid' && !result.duplicate && !result.alreadyPaid) {
+      require('./notifyService').notifyRentReceipt(result.payment).catch(() => {});
+    }
     if (excess > 0.009) {
       await refundGatewayPayment(order, {
         amountRupees: excess,

@@ -138,8 +138,8 @@ const PublicListingLayout = () => {
                 <Button component={RouterLink} to="/search" size="small" variant="contained" sx={{ display: { xs: 'none', sm: 'inline-flex' }, fontWeight: 700, whiteSpace: 'nowrap' }}>
                   Find a room
                 </Button>
-                <Button component={RouterLink} to="/register-hostel" color="inherit" variant="outlined" size="small" sx={{ display: { xs: 'inline-flex', md: 'none' }, fontWeight: 700, whiteSpace: 'nowrap', borderColor: 'rgba(255,255,255,0.4)' }}>
-                  List PG
+                <Button component={RouterLink} to="/auth/login" color="inherit" variant="outlined" size="small" sx={{ display: { xs: 'inline-flex', md: 'none' }, fontWeight: 700, whiteSpace: 'nowrap', borderColor: 'rgba(255,255,255,0.4)' }}>
+                  PG login
                 </Button>
               </>
             )}

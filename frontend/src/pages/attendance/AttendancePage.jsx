@@ -19,7 +19,7 @@ const AttendancePage = () => {
   const [hostels, setHostels] = useState([]);
   const [staffList, setStaffList] = useState([]);
   const { orderBy, order, handleSort, sortedRows: sortedStaff } = useTableSort(staffList, {
-    name: (s) => `${s.user?.first_name || ''} ${s.user?.last_name || ''}`.trim(),
+    name: (s) => s.full_name || `${s.user?.first_name || ''} ${s.user?.last_name || ''}`.trim(),
     designation: (s) => s.designation || '',
     status: (s) => getAttendanceStatus(s.id),
   });
@@ -40,8 +40,9 @@ const AttendancePage = () => {
         const list = extractPaginated(data).data;
         setHostels(list);
         if (list.length > 0) setValue('hostel_id', String(list[0].id));
+        else setLoading(false);
       })
-      .catch(() => {});
+      .catch(() => setLoading(false));
   }, [setValue]);
 
   useEffect(() => {
@@ -50,7 +51,7 @@ const AttendancePage = () => {
       setLoading(true);
       try {
         const [staffRes, attendanceRes] = await Promise.all([
-          api.get('/staff', { params: { hostelId, limit: 100 } }),
+          api.get('/staff', { params: { hostelId, limit: 500 } }),
           api.get('/staff/attendance', { params: { hostelId, date } }),
         ]);
         setStaffList(extractPaginated(staffRes.data).data);
@@ -136,7 +137,7 @@ const AttendancePage = () => {
                     const status = getAttendanceStatus(staff.id);
                     return (
                       <TableRow key={staff.id} hover>
-                        <TableCell>{staff.user?.first_name} {staff.user?.last_name}</TableCell>
+                        <TableCell>{staff.full_name || `${staff.user?.first_name || ''} ${staff.user?.last_name || ''}`.trim() || 'Staff'}</TableCell>
                         <TableCell>{staff.designation?.replace(/_/g, ' ')}</TableCell>
                         <TableCell><StatusChip status={status} /></TableCell>
                         <TableCell align="right">

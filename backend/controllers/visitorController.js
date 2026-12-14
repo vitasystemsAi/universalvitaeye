@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const { Visitor, Tenant, Hostel, Room, User } = require('../models');
 const createCrudController = require('../utils/crudController');
 const { success } = require('../utils/response');
@@ -28,6 +29,25 @@ const { applyTenantScope, assertTenantOwnsRecord, getTenantProfile } = require('
 const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
 const { paginated, error } = require('../utils/response');
 
+const dayWindow = (query) => {
+  const day = String(query.day || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const start = new Date(`${day}T00:00:00+05:30`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return { start, end };
+};
+
+const dayWhere = (query) => {
+  const window = dayWindow(query);
+  if (!window) return {};
+  return {
+    [Op.or]: [
+      { in_time: { [Op.gte]: window.start, [Op.lt]: window.end } },
+      { in_time: null, created_at: { [Op.gte]: window.start, [Op.lt]: window.end } },
+    ],
+  };
+};
+
 exports.getAll = async (req, res, next) => {
   try {
     const { liveHostelsFor, listPlain } = require('../services/liveScope');
@@ -47,10 +67,11 @@ exports.getAll = async (req, res, next) => {
         where.tenant_id = profile?.id || 0;
       }
       if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'phone', 'purpose']));
+      Object.assign(where, dayWhere(req.query));
       return {
         where,
         include: [
-          { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name', 'phone'], required: false },
+          { model: ctx.models.Tenant, as: 'tenant', attributes: ['id', 'full_name'], required: false },
           { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
           { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false },
         ],
@@ -124,6 +145,8 @@ exports.create = async (req, res, next) => {
     if (!body.phone && body.visitor_phone) body.phone = body.visitor_phone;
     const phoneProblem = require('../utils/phone').phoneError(body.phone, 'Phone');
     if (phoneProblem) return error(res, phoneProblem, 400);
+    if (!body.in_time && body.expected_in_time) body.in_time = body.expected_in_time;
+    if (!tenantId) return error(res, 'Choose the resident this visitor is coming to see', 422);
     if (!body.id_proof_type && body.visitor_id_type) body.id_proof_type = body.visitor_id_type;
     if (!body.id_proof_number && body.visitor_id_number) body.id_proof_number = body.visitor_id_number;
     delete body.otp_hash;
