@@ -14,8 +14,8 @@ describe('BKG-017 PWA website-first contract', () => {
 
   test('manifest is installable and opens guest search, not a store binary', () => {
     expect(manifest.display).toBe('standalone');
-    expect(manifest.start_url).toBe('/search');
-    expect(manifest.theme_color).toBe('#002D62');
+    expect(manifest.start_url).toBe('/');
+    expect(manifest.theme_color).toBe('#0B1D3A');
     expect(manifest.icons.length).toBeGreaterThan(0);
   });
 

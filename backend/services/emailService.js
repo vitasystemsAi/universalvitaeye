@@ -85,11 +85,11 @@ const templates = {
       <p><a href="${esc(appUrl)}/rent" style="color: #00A896;">View the receipt in the tenant portal</a></p>
     `),
   }),
-  gateGrace: ({ name, hostel, amount, dueDate, payBy, appUrl }) => ({
-    subject: `Pay by ${payBy} to keep gate access`,
+  gateGrace: ({ name, hostel, amount, dueDate, payBy, invoiceNumber, appUrl }) => ({
+    subject: `Rent due ${dueDate} · pay by ${payBy} to keep gate access`,
     html: wrapHtml('Gate access', `
       <p>Hi ${esc(name) || 'there'},</p>
-      <p>₹${esc(amount)} was due on <strong>${esc(dueDate)}</strong>${hostel ? ` at ${esc(hostel)}` : ''}.</p>
+      <p>₹${esc(amount)} was due on <strong>${esc(dueDate)}</strong>${hostel ? ` at ${esc(hostel)}` : ''}${invoiceNumber ? ` · Invoice ${esc(invoiceNumber)}` : ''}.</p>
       <p>The gate stays open through <strong>${esc(payBy)}</strong>. After that an unpaid balance puts your face on hold.</p>
       <p><a href="${esc(appUrl)}/rent" style="color: #00A896;">Pay in the tenant portal</a></p>
     `),

@@ -229,7 +229,7 @@ const notifyGateGrace = async ({ user, invoice, hostelName, prefs, payBy }) => {
     queueEmail({
       to: user.email,
       template: 'gateGrace',
-      vars: { name: displayName(user), hostel: hostelName, amount, dueDate, payBy: payByLabel },
+      vars: { name: displayName(user), hostel: hostelName, amount, dueDate, payBy: payByLabel, invoiceNumber: invoice.invoice_number },
     });
   }
   if (prefs.sms_enabled) {

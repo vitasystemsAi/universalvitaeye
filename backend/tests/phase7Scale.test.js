@@ -48,7 +48,7 @@ describe('PH-7 scale gate', () => {
 
   test('PWA is the phone app; there is no native Android/iOS tree; one API', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(front, 'public/manifest.webmanifest'), 'utf8'));
-    expect(manifest.start_url).toBe('/search');
+    expect(manifest.start_url).toBe('/');
     expect(manifest.display).toBe('standalone');
     const sw = fs.readFileSync(path.join(front, 'public/sw.js'), 'utf8');
     expect(sw).toMatch(/shouldBypass/);
