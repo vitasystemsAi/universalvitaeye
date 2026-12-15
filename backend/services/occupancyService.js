@@ -88,8 +88,29 @@ const attachHoldsToRooms = async (hostelId, roomJson = []) => {
   return roomJson;
 };
 
+/** Close an active assignment when that tenant is no longer actually on the bed. */
+const releaseStaleAssignments = async (models, bedId, transaction) => {
+  if (!models?.BedAssignment || !bedId) return 0;
+  const rows = await models.BedAssignment.findAll({
+    where: { bed_id: bedId, status: 'active' },
+    transaction,
+  });
+  let released = 0;
+  for (const row of rows) {
+    const tenant = await models.Tenant.findByPk(row.tenant_id, { transaction });
+    const holdsBed = tenant
+      && !['inactive', 'moved_out'].includes(tenant.status)
+      && Number(tenant.bed_id) === Number(bedId);
+    if (holdsBed) continue;
+    await row.update({ status: 'vacated', vacated_at: new Date() }, { transaction });
+    released += 1;
+  }
+  return released;
+};
+
 const recordAssignment = async (ctx, transaction, values) => {
   if (!ctx.models.BedAssignment) return;
+  await releaseStaleAssignments(ctx.models, values.bed_id, transaction);
   const savepoint = await ctx.sequelize.transaction({ transaction });
   try {
     await ctx.models.BedAssignment.create(values, { transaction: savepoint });
@@ -493,6 +514,7 @@ module.exports = {
   OCCUPIED,
   RESERVED,
   MAINTENANCE,
+  releaseStaleAssignments,
   occupyBed,
   attachHoldsToRooms,
   vacateBed,

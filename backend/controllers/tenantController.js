@@ -952,6 +952,16 @@ exports.create = async (req, res, next) => {
         return error(res, `Bed ${bed.bed_number} is no longer available. Please pick another bed.`, 409);
       }
       room_id = bed.room_id;
+      await require('../services/occupancyService').releaseStaleAssignments(db, bed.id, hostelTx);
+      const stillHeld = await db.BedAssignment.findOne({
+        where: { bed_id: bed.id, status: 'active' },
+        transaction: hostelTx,
+      });
+      if (stillHeld) {
+        await t.rollback();
+        if (ctx.isolated) await hostelTx.rollback();
+        return error(res, `Bed ${bed.bed_number} is no longer available. Please pick another bed.`, 409);
+      }
       await bed.update({ status: 'occupied' }, { transaction: hostelTx });
       await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id }, transaction: hostelTx });
     }
@@ -1198,14 +1208,15 @@ exports.update = async (req, res, next) => {
         if (!stillOccupied && tenant.room_id) {
           await db.Room.update({ status: 'vacant' }, { where: { id: tenant.room_id }, transaction: hostelTx });
         }
-        await db.BedAssignment.update({
-          status: 'transferred',
-          vacated_at: new Date(),
-        }, {
-          where: { tenant_id: tenant.id, bed_id: tenant.bed_id, status: 'active' },
-          transaction: hostelTx,
-        });
       }
+      await db.BedAssignment.update({
+        status: 'transferred',
+        vacated_at: new Date(),
+      }, {
+        where: { tenant_id: tenant.id, status: 'active' },
+        transaction: hostelTx,
+      });
+      await require('../services/occupancyService').releaseStaleAssignments(db, bed.id, hostelTx);
       await bed.update({ status: 'occupied' }, { transaction: hostelTx });
       await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id }, transaction: hostelTx });
       await db.BedAssignment.create({
@@ -1449,11 +1460,11 @@ exports.deactivate = async (req, res, next) => {
         await bed.update({ status: 'vacant' }, { transaction: t });
         vacatedBed = { id: bed.id, bed_number: bed.bed_number };
       }
-      await db.BedAssignment.update(
-        { status: 'vacated', vacated_at: new Date() },
-        { where: { tenant_id: tenant.id, status: 'active' }, transaction: t },
-      );
     }
+    await db.BedAssignment.update(
+      { status: 'vacated', vacated_at: new Date() },
+      { where: { tenant_id: tenant.id, status: 'active' }, transaction: t },
+    );
 
     await tenant.update({
       status: 'inactive',

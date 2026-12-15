@@ -573,6 +573,7 @@ const isUniqueViolation = (err) => {
 
 const recordAssignment = async (ctx, transaction, values) => {
   if (!ctx.models.BedAssignment) return;
+  await require('../services/occupancyService').releaseStaleAssignments(ctx.models, values.bed_id, transaction);
   const savepoint = await ctx.sequelize.transaction({ transaction });
   try {
     await ctx.models.BedAssignment.create(values, { transaction: savepoint });
