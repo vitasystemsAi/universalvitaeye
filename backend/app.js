@@ -88,7 +88,7 @@ app.use('/api/payments/webhook', (req, res, next) => {
   req.on('error', next);
 }, paymentWebhookRoutes);
 app.use(xss());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', strict: false }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 const uploadsDir = path.join(__dirname, 'uploads');

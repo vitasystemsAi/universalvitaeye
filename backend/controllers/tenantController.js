@@ -1547,25 +1547,38 @@ exports.rejoin = async (req, res, next) => {
     const maxBio = await db.Tenant.max('bio_id', { where: { hostel_id: tenant.hostel_id } });
     const nextBioId = (Number(maxBio) || 0) + 1;
     const lastAssignment = await db.BedAssignment.findOne({
-      where: { tenant_id: tenant.id, status: 'vacated' },
-      order: [['vacated_at', 'DESC']],
+      where: { tenant_id: tenant.id, status: { [Op.in]: ['vacated', 'transferred'] } },
+      order: [['vacated_at', 'DESC'], ['id', 'DESC']],
     });
     let restoredBed = null;
     if (lastAssignment) {
       const bed = await db.Bed.findByPk(lastAssignment.bed_id);
       const taken = bed
-        ? await db.Tenant.findOne({ where: { bed_id: bed.id, status: { [Op.notIn]: INACTIVE_STATUSES } } })
+        ? await db.Tenant.findOne({
+          where: {
+            bed_id: bed.id,
+            id: { [Op.ne]: tenant.id },
+            status: { [Op.notIn]: INACTIVE_STATUSES },
+          },
+        })
         : null;
       if (bed && bed.status === 'vacant' && !taken) {
-        await bed.update({ status: 'occupied' });
-        if (bed.room_id) await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id } });
-        await db.BedAssignment.create({
-          bed_id: bed.id,
-          tenant_id: tenant.id,
-          status: 'active',
-          assigned_at: new Date(),
+        const { releaseStaleAssignments } = require('../services/occupancyService');
+        await releaseStaleAssignments(db, bed.id);
+        const stillHeld = await db.BedAssignment.findOne({
+          where: { bed_id: bed.id, status: 'active' },
         });
-        restoredBed = { id: bed.id, room_id: bed.room_id, bed_number: bed.bed_number };
+        if (!stillHeld) {
+          await bed.update({ status: 'occupied' });
+          if (bed.room_id) await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id } });
+          await db.BedAssignment.create({
+            bed_id: bed.id,
+            tenant_id: tenant.id,
+            status: 'active',
+            assigned_at: new Date(),
+          });
+          restoredBed = { id: bed.id, room_id: bed.room_id, bed_number: bed.bed_number };
+        }
       }
     }
 
@@ -1573,8 +1586,9 @@ exports.rejoin = async (req, res, next) => {
       status: 'active',
       bio_id: tenant.bio_id || nextBioId,
       move_out_date: null,
-      move_in_date: req.body?.move_in_date || dayjs().format('YYYY-MM-DD'),
-      ...(restoredBed ? { bed_id: restoredBed.id, room_id: restoredBed.room_id } : {}),
+      move_in_date: req.body?.move_in_date || tenant.move_in_date || dayjs().format('YYYY-MM-DD'),
+      bed_id: restoredBed ? restoredBed.id : null,
+      room_id: restoredBed ? restoredBed.room_id : null,
     });
 
     if (tenant.user_id) {

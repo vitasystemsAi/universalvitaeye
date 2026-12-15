@@ -209,7 +209,7 @@ const TenantDeskPage = () => {
                 sx={{ textTransform: 'none', borderRadius: 2 }}
                 onClick={async () => {
                   try {
-                    await api.post(`/tenants/${tenant.id}/rejoin`, null, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
+                    await api.post(`/tenants/${tenant.id}/rejoin`, {}, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
                     enqueueSnackbar('Tenant rejoined and moved to active tenants', { variant: 'success' });
                     load();
                   } catch (err) {
