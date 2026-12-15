@@ -154,6 +154,27 @@ export async function assertCameraReachable(url: URL): Promise<void> {
   throw AppError.validation([{ path: 'streamUrl', message: result.message ?? 'The camera did not answer' }], result.message ?? 'The camera did not answer');
 }
 
+/** Office WireGuard address. Streams are published on the AWS MediaMTX, not on this PC. */
+const OFFICE_WG_HOST = '10.0.50.3';
+const MEDIA_MTX_HOST = '10.0.50.1';
+
+/**
+ * Cam12/cam13 are relayed to MediaMTX on 10.0.50.1:8554.
+ * A saved URL that still points at the office PC (10.0.50.3) is read from that relay.
+ */
+export function pinRelayHost(rawUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  if (url.protocol !== 'rtsp:' && url.protocol !== 'rtsps:') return rawUrl;
+  if (url.hostname !== OFFICE_WG_HOST || url.port !== '8554') return rawUrl;
+  url.hostname = MEDIA_MTX_HOST;
+  return url.toString();
+}
+
 /** The office PC's own address, opened from inside Docker through the host. */
 export function streamUrlFromHere(rawUrl: string, hostLanIp: string): string {
   if (!hostLanIp) return rawUrl;

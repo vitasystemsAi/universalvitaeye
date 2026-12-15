@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertCameraUrlAllowed, ipAllowed, parseCidrs, withCredentials } from './network';
+import { assertCameraUrlAllowed, ipAllowed, parseCidrs, pinRelayHost, withCredentials } from './network';
 
 const lan = parseCidrs('10.0.0.0/8, 192.168.0.0/16, 127.0.0.1/32');
 
@@ -17,6 +17,15 @@ describe('ipAllowed', () => {
   it('unwraps IPv4-mapped IPv6 addresses', () => {
     expect(ipAllowed('::ffff:192.168.1.5', lan)).toBe(true);
     expect(ipAllowed('::ffff:8.8.8.8', lan)).toBe(false);
+  });
+});
+
+describe('pinRelayHost', () => {
+  it('keeps cam12 and cam13 on the AWS MediaMTX address', () => {
+    expect(pinRelayHost('rtsp://10.0.50.3:8554/cam12')).toBe('rtsp://10.0.50.1:8554/cam12');
+    expect(pinRelayHost('rtsp://10.0.50.3:8554/cam13')).toBe('rtsp://10.0.50.1:8554/cam13');
+    expect(pinRelayHost('rtsp://10.0.50.1:8554/cam12')).toBe('rtsp://10.0.50.1:8554/cam12');
+    expect(pinRelayHost('rtsp://192.168.0.12:554/video/live')).toBe('rtsp://192.168.0.12:554/video/live');
   });
 });
 

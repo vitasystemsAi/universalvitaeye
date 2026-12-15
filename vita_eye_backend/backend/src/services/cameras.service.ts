@@ -6,7 +6,7 @@ import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
 import { env } from '../config/env';
-import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, streamUrlFromHere, withCredentials } from '../utils/network';
+import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, pinRelayHost, streamUrlFromHere, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
 import { snapshotStream, testStream } from './ai.client';
 import { audit } from './audit.service';
@@ -35,7 +35,7 @@ export function presentCamera(c: Camera) {
     cameraType: c.cameraType,
     location: c.location,
     site: c.site,
-    streamReference: c.streamReference,
+    streamReference: c.streamReference ? pinRelayHost(c.streamReference) : c.streamReference,
     hasCredentials: Boolean(c.getDataValue('encryptedCredentials')),
     status: c.status,
     isActive: c.isActive,
@@ -140,7 +140,7 @@ export async function createCamera(ctx: AuthContext, input: CameraInput & { came
   let streamReference: string | null = null;
   if (NETWORK_TYPES.has(input.cameraType)) {
     const nets = urlNetworks(input.cameraType);
-    streamReference = (await assertCameraUrlAllowed(input.streamUrl!, input.cameraType, nets.allowed, nets.blocked)).toString();
+    streamReference = pinRelayHost((await assertCameraUrlAllowed(input.streamUrl!, input.cameraType, nets.allowed, nets.blocked)).toString());
     await reachable(new URL(streamReference));
   } else if (input.cameraType === 'USB') {
     streamReference = usbDeviceReference(input.streamUrl);
@@ -197,7 +197,7 @@ export async function updateCamera(ctx: AuthContext, id: string, input: CameraIn
   if (NETWORK_TYPES.has(cam.cameraType)) {
     if (input.streamUrl) {
       const nets = urlNetworks(cam.cameraType);
-      changes.streamReference = (await assertCameraUrlAllowed(input.streamUrl, cam.cameraType, nets.allowed, nets.blocked)).toString();
+      changes.streamReference = pinRelayHost((await assertCameraUrlAllowed(input.streamUrl, cam.cameraType, nets.allowed, nets.blocked)).toString());
       await reachable(new URL(changes.streamReference));
     }
     if (input.clearCredentials) changes.encryptedCredentials = null;
@@ -292,8 +292,9 @@ export async function testDraftConnection(
   ip: string | null,
 ) {
   const nets = urlNetworks(input.cameraType);
-  await assertCameraUrlAllowed(input.streamUrl, input.cameraType, nets.allowed, nets.blocked);
-  const reach = await reachable(new URL(input.streamUrl));
+  const streamUrl = pinRelayHost(input.streamUrl);
+  await assertCameraUrlAllowed(streamUrl, input.cameraType, nets.allowed, nets.blocked);
+  const reach = await reachable(new URL(streamUrl));
   if (reach.offsite) {
     return { ok: true, tested: false, message: reach.message };
   }
@@ -304,7 +305,7 @@ export async function testDraftConnection(
     const cam = await load(ctx, input.cameraId);
     if (cam.encryptedCredentials) creds = JSON.parse(cipher.decryptString(cam.encryptedCredentials, credentialsAad(cam.id))) as { username?: string; password?: string };
   }
-  const result = await testStream(streamUrlFromHere(withCredentials(input.streamUrl, creds), env.HOST_LAN_IP));
+  const result = await testStream(streamUrlFromHere(withCredentials(streamUrl, creds), env.HOST_LAN_IP));
   await audit({
     organizationId: ctx.organizationId,
     userId: ctx.userId,

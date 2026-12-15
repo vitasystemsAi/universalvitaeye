@@ -13,13 +13,13 @@ $Cameras = @(
     Name = 'VitaEye-Cam12'
     Source = 'rtsp://admin:Skyin@123@192.168.0.12:554/video/live?channel=1&subtype=1'
     SourceAlt = 'rtsp://admin:Skyin@123@192.168.0.12:554/cam/realmonitor?channel=1&subtype=0'
-    Publish = 'rtsp://127.0.0.1:8554/cam12'
+    Publish = 'rtsp://10.0.50.1:8554/cam12'
   }
   @{
     Name = 'VitaEye-Cam13'
     Source = 'rtsp://admin:Skyin@123@192.168.0.13:554/video/live?channel=1&subtype=1'
     SourceAlt = 'rtsp://admin:Skyin@123@192.168.0.13:554/cam/realmonitor?channel=1&subtype=0'
-    Publish = 'rtsp://127.0.0.1:8554/cam13'
+    Publish = 'rtsp://10.0.50.1:8554/cam13'
   }
 )
 
@@ -138,8 +138,8 @@ Start-ScheduledTask -TaskName 'VitaEye-Stack'
 Write-Host "Installed. Cameras and Vita Eye start at boot. The browser opens at login for $who."
 Write-Host "App URL: $AppUrl"
 Write-Host "Compose directory: $VitaEyeDir"
-Write-Host "In Vita Eye use rtsp://10.0.50.3:8554/cam12 and rtsp://10.0.50.3:8554/cam13"
-Write-Host "10.0.50.1 is the AWS server. 10.0.50.3 is this office PC on WireGuard."
+Write-Host "In Vita Eye use rtsp://10.0.50.1:8554/cam12 and rtsp://10.0.50.1:8554/cam13"
+Write-Host "Those paths stay on 10.0.50.1 (MediaMTX on the AWS server). Do not switch them to 10.0.50.3."
 Start-Sleep -Seconds 8
 Get-ScheduledTask -TaskName 'VitaEye-Stack', 'VitaEye-Cam12', 'VitaEye-Cam13', 'VitaEye-Open' |
   Select-Object TaskName, State | Format-Table -AutoSize
