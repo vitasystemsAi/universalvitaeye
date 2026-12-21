@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha, IconButton,
@@ -105,28 +106,28 @@ const BedStrip = ({ room }) => {
 const RoomListPage = () => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const [tab, setTab] = useState('active');
+  const [tab, setTab] = usePersistentState('tab', 'active');
   const [rows, setRows] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(() => Number(sessionStorage.getItem('rooms-page')) || 0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', () => Number(sessionStorage.getItem('rooms-page')) || 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const [tabCounts, setTabCounts] = useState({ active: 0, inactive: 0 });
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = usePersistentState('search', '');
   const [searchKey, setSearchKey] = useState(0);
-  const [hostelFilter, setHostelFilter] = useState('');
-  const [floorFilter, setFloorFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [availability, setAvailability] = useState('');
+  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
+  const [floorFilter, setFloorFilter] = usePersistentState('floorFilter', '');
+  const [typeFilter, setTypeFilter] = usePersistentState('typeFilter', '');
+  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', '');
+  const [availability, setAvailability] = usePersistentState('availability', '');
   const [toggleTarget, setToggleTarget] = useState(null);
   const [deleteRoomTarget, setDeleteRoomTarget] = useState(null);
   const [deleteFloorOpen, setDeleteFloorOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [acFilter, setAcFilter] = useState('');
-  const [sortBy, setSortBy] = useState('room_number');
-  const [sortOrder, setSortOrder] = useState('asc');
+  const [acFilter, setAcFilter] = usePersistentState('acFilter', '');
+  const [sortBy, setSortBy] = usePersistentState('sortBy', 'room_number');
+  const [sortOrder, setSortOrder] = usePersistentState('sortOrder', 'asc');
   const [upcomingVacates, setUpcomingVacates] = useState([]);
   const [occupancy, setOccupancy] = useState(null);
 

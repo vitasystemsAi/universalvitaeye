@@ -10,6 +10,7 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import useAuth from '../../hooks/useAuth';
 import { gateSoundEnabled } from '../../components/gate/GateSoundButton';
 import { brand } from '../../styles/theme';
+import { usePersistentState } from '../../hooks/usePersistentState';
 
 const beep = () => {
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -50,17 +51,17 @@ const GatePage = () => {
   const { user } = useAuth();
   const canEdit = user?.role !== 'staff';
   const [hostels, setHostels] = useState([]);
-  const [hostelId, setHostelId] = useState('');
+  const [hostelId, setHostelId] = usePersistentState('hostelId', '');
   const [desk, setDesk] = useState(null);
   const [name, setName] = useState('Main gate');
   const [serial, setSerial] = useState('');
   const [busy, setBusy] = useState(false);
-  const [gateTab, setGateTab] = useState(0);
+  const [gateTab, setGateTab] = usePersistentState('gateTab', 0);
   const [liveAlerts, setLiveAlerts] = useState([]);
   const [alertsOpen, setAlertsOpen] = useState(true);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [rosterQuery, setRosterQuery] = useState('');
-  const [rosterFilter, setRosterFilter] = useState('all');
+  const [rosterQuery, setRosterQuery] = usePersistentState('rosterQuery', '');
+  const [rosterFilter, setRosterFilter] = usePersistentState('rosterFilter', 'all');
   const [issueProgress, setIssueProgress] = useState(null);
   const seenScan = useRef(0);
   const load = useCallback(async (id) => {

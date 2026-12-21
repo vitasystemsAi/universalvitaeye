@@ -38,6 +38,7 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import DateField from '../../components/common/DateField';
 import api, { extractData, getErrorMessage } from '../../services/api';
+import { usePersistentState } from '../../hooks/usePersistentState';
 
 const LEVEL_STYLES = {
   fatal: { bg: '#FEF2F2', color: '#991B1B', label: 'Fatal' },
@@ -65,22 +66,22 @@ const ApplicationLogsPage = () => {
   const [logs, setLogs] = useState([]);
   const [summary, setSummary] = useState({ total_matching: 0, unresolved: 0, backend: 0, frontend: 0, today: 0 });
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', 25);
   const [total, setTotal] = useState(0);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [level, setLevel] = useState('');
-  const [source, setSource] = useState('');
-  const [resolved, setResolved] = useState('');
-  const [statusCode, setStatusCode] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [search, setSearch] = usePersistentState('search', '');
+  const [level, setLevel] = usePersistentState('level', '');
+  const [source, setSource] = usePersistentState('source', '');
+  const [resolved, setResolved] = usePersistentState('resolved', '');
+  const [statusCode, setStatusCode] = usePersistentState('statusCode', '');
+  const [dateFrom, setDateFrom] = usePersistentState('dateFrom', '');
+  const [dateTo, setDateTo] = usePersistentState('dateTo', '');
 
   // Sorting
-  const [sortBy, setSortBy] = useState('created_at');
-  const [sortDir, setSortDir] = useState('desc');
+  const [sortBy, setSortBy] = usePersistentState('sortBy', 'created_at');
+  const [sortDir, setSortDir] = usePersistentState('sortDir', 'desc');
 
   // Detail modal
   const [selected, setSelected] = useState(null);

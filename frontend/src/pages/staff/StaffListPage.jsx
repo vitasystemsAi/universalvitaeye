@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions,
   Button, Grid, CircularProgress, Switch, FormControlLabel, Checkbox, FormGroup, Typography, Chip,
@@ -39,10 +40,10 @@ const StaffListPage = () => {
   const [rows, setRows] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
-  const [hostelFilter, setHostelFilter] = useState('');
+  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);

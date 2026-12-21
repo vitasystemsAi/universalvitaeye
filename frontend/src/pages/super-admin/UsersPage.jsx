@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   Typography, Stack, Accordion, AccordionSummary, AccordionDetails, Paper, Table,
@@ -28,10 +29,10 @@ const UsersPage = () => {
   const [guestUsers, setGuestUsers] = useState([]);
   const [hostelOptions, setHostelOptions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [userTab, setUserTab] = useState('all');
-  const [hostelFilter, setHostelFilter] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
+  const [search, setSearch] = usePersistentState('search', '');
+  const [userTab, setUserTab] = usePersistentState('userTab', 'all');
+  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
+  const [roleFilter, setRoleFilter] = usePersistentState('roleFilter', '');
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

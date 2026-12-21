@@ -107,6 +107,32 @@ app.use('/uploads', express.static(uploadsDir, {
 }));
 app.use(apiLimiter);
 
+const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS || 1500);
+app.use((req, res, next) => {
+  if (req.path === '/api/client-logs' || req.path.startsWith('/iclock')) return next();
+  const start = Date.now();
+  res.on('finish', () => {
+    const durationMs = Date.now() - start;
+    if (durationMs >= SLOW_REQUEST_MS) {
+      require('./services/appLogger').recordAppLog({
+        level: 'warn',
+        source: 'backend',
+        method: req.method,
+        url: req.originalUrl,
+        status_code: res.statusCode,
+        error_name: 'SlowRequest',
+        message: `Slow API request (${durationMs} ms): ${req.method} ${req.originalUrl}`,
+        user_id: req.user?.id || null,
+        user_email: req.user?.email || null,
+        user_role: req.user?.role || null,
+        ip_address: req.ip || req.headers?.['x-forwarded-for'] || null,
+        metadata: { duration_ms: durationMs, threshold_ms: SLOW_REQUEST_MS },
+      });
+    }
+  });
+  next();
+});
+
 app.get('/api/health', async (req, res) => {
   try {
     await require('./models').sequelize.authenticate();

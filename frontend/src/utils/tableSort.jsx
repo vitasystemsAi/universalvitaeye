@@ -1,17 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { TableCell, TableSortLabel } from '@mui/material';
+import { usePersistentState } from '../hooks/usePersistentState';
 
-export function useTableSort(rows, accessors = {}, defaultKey = '', defaultDir = 'asc') {
-  const [orderBy, setOrderBy] = useState(defaultKey);
-  const [order, setOrder] = useState(defaultDir);
+export function useTableSort(rows, accessors = {}, defaultKey = '', defaultDir = 'asc', persistKey = 'sort') {
+  const [sortState, setSortState] = usePersistentState(persistKey, {
+    orderBy: defaultKey,
+    order: defaultDir,
+  });
+  const orderBy = sortState?.orderBy ?? defaultKey;
+  const order = sortState?.order === 'desc' ? 'desc' : (sortState?.order === 'asc' ? 'asc' : defaultDir);
 
   const handleSort = (key) => {
-    if (orderBy === key) {
-      setOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setOrderBy(key);
-      setOrder('asc');
-    }
+    setSortState((prev) => {
+      const currentKey = prev?.orderBy ?? defaultKey;
+      const currentDir = prev?.order ?? defaultDir;
+      if (currentKey === key) {
+        return { orderBy: key, order: currentDir === 'asc' ? 'desc' : 'asc' };
+      }
+      return { orderBy: key, order: 'asc' };
+    });
   };
 
   const sortedRows = useMemo(() => {

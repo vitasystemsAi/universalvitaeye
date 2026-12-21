@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Alert, Box, TextField, MenuItem, IconButton, Tooltip, Stack, Tabs, Tab, Chip, Typography, Button,
 } from '@mui/material';
@@ -66,23 +67,23 @@ const RentListPage = () => {
   const { isTenant, isOwner, isSupervisor } = useAuth();
   const canCollect = isOwner || isSupervisor;
 
-  const [tab, setTab] = useState('invoices');
+  const [tab, setTab] = usePersistentState('tab', 'invoices');
   const [hostels, setHostels] = useState([]);
-  const [hostelFilter, setHostelFilter] = useState('');
+  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', '');
   const [busyId, setBusyId] = useState(null);
   const [dueData, setDueData] = useState(null);
   const [dueLoading, setDueLoading] = useState(false);
-  const [search, setSearch] = useState('');
-  const [dateField, setDateField] = useState('due_date');
-  const [datePreset, setDatePreset] = useState('all');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [search, setSearch] = usePersistentState('search', '');
+  const [dateField, setDateField] = usePersistentState('dateField', 'due_date');
+  const [datePreset, setDatePreset] = usePersistentState('datePreset', 'all');
+  const [fromDate, setFromDate] = usePersistentState('fromDate', '');
+  const [toDate, setToDate] = usePersistentState('toDate', '');
   const [dueDateInvoice, setDueDateInvoice] = useState(null);
   const [gateStanding, setGateStanding] = useState(null);
 
@@ -210,8 +211,8 @@ const RentListPage = () => {
   };
 
   const today = dayjs().startOf('day');
-  const [sortBy, setSortBy] = useState('overdue_days');
-  const [sortDir, setSortDir] = useState('desc');
+  const [sortBy, setSortBy] = usePersistentState('sortBy', 'overdue_days');
+  const [sortDir, setSortDir] = usePersistentState('sortDir', 'desc');
 
   const handleSort = (field) => {
     if (sortBy === field) {

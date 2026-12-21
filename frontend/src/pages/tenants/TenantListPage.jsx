@@ -25,6 +25,7 @@ import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, withDemo } from '../../utils/constants';
 import { personPhotoSrc } from '../../utils/demoImages';
 import { useTableSort, SortableCell } from '../../utils/tableSort';
+import { usePersistentState } from '../../hooks/usePersistentState';
 
 const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
 
@@ -96,18 +97,18 @@ const TenantListPage = () => {
   const [bedStats, setBedStats] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const [stayingCount, setStayingCount] = useState(null);
-  const [search, setSearch] = useState('');
-  const [hostelFilter, setHostelFilter] = useState('');
-  const [floorFilter, setFloorFilter] = useState('');
-  const [roomFilter, setRoomFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('active,pending');
-  const [paymentFilter, setPaymentFilter] = useState('');
-  const [accessFilter, setAccessFilter] = useState('');
-  const [acFilter, setAcFilter] = useState('');
+  const [search, setSearch] = usePersistentState('search', '');
+  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
+  const [floorFilter, setFloorFilter] = usePersistentState('floorFilter', '');
+  const [roomFilter, setRoomFilter] = usePersistentState('roomFilter', '');
+  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', 'active,pending');
+  const [paymentFilter, setPaymentFilter] = usePersistentState('paymentFilter', '');
+  const [accessFilter, setAccessFilter] = usePersistentState('accessFilter', '');
+  const [acFilter, setAcFilter] = usePersistentState('acFilter', '');
   const [selected, setSelected] = useState([]);
   const [inactivateTarget, setInactivateTarget] = useState(null);
   const [bedTarget, setBedTarget] = useState(null);

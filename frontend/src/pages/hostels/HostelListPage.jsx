@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Button, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   FormGroup, FormControlLabel, Checkbox, Typography, Tooltip, Switch, Avatar,
@@ -25,11 +26,11 @@ const HostelListPage = () => {
   const { isOwner, isSuperAdmin, isSupervisor } = useAuth();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
+  const [search, setSearch] = usePersistentState('search', '');
+  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', searchParams.get('status') || '');
   const [statusTarget, setStatusTarget] = useState(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [holdTarget, setHoldTarget] = useState(null);

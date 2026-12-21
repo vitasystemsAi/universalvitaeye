@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Typography, Button, Card,
 } from '@mui/material';
@@ -49,10 +50,10 @@ const RevenuePage = () => {
     netRevenue: 0,
   });
   const [hostels, setHostels] = useState([]);
-  const [hostelId, setHostelId] = useState('');
+  const [hostelId, setHostelId] = usePersistentState('hostelId', '');
   const { period, setPeriod, bounds, monthKeys } = usePeriod();
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = usePersistentState('page', 0);
+  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const startDate = bounds.start;
   const endDate = bounds.end;
