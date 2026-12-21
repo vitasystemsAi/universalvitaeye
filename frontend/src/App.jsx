@@ -46,6 +46,7 @@ const RegisterHostelPage = lazy(() => import('./pages/super-admin/RegisterHostel
 const SuperAdminUsersPage = lazy(() => import('./pages/super-admin/UsersPage'));
 const SuperAdminPlansPage = lazy(() => import('./pages/super-admin/PlansPage'));
 const SuperAdminVitaEyePage = lazy(() => import('./pages/super-admin/VitaEyeQueuePage'));
+const SuperAdminLogsPage = lazy(() => import('./pages/super-admin/ApplicationLogsPage'));
 const RoomListPage = lazy(() => import('./pages/rooms/RoomListPage'));
 const RoomFormPage = lazy(() => import('./pages/rooms/RoomFormPage'));
 const RoomViewPage = lazy(() => import('./pages/rooms/RoomViewPage'));
@@ -157,6 +158,7 @@ const deskRoutes = (prefix) => [
   <Route key={`${prefix}/super-admin/users`} path={`${prefix}/super-admin/users`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminUsersPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/super-admin/plans`} path={`${prefix}/super-admin/plans`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminPlansPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/super-admin/vita-eye`} path={`${prefix}/super-admin/vita-eye`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminVitaEyePage /></ProtectedRoute>} />,
+  <Route key={`${prefix}/super-admin/logs`} path={`${prefix}/super-admin/logs`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminLogsPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms`} path={`${prefix}/rooms`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomListPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms/new`} path={`${prefix}/rooms/new`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomFormPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms/:id/edit`} path={`${prefix}/rooms/:id/edit`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomFormPage /></ProtectedRoute>} />,

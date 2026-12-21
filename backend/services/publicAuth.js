@@ -79,16 +79,23 @@ const requestRegisterOtp = async ({ email: rawEmail, phone: rawPhone }) => {
     text: `Vita Stay code ${phoneOtp}. Expires in ${config.otpExpiresMinutes} minutes. Do not share it.`,
   });
 
-  const delivered = Boolean(emailResult?.success) && Boolean(smsResult?.success);
+  const emailSent = Boolean(emailResult?.success);
+  const smsSent = Boolean(smsResult?.success);
+  const delivered = emailSent || smsSent;
   if (config.nodeEnv !== 'production') {
     logger.info(`Seeker OTP for ${email} / ${phone}: email ${emailOtp} phone ${phoneOtp}`);
   }
 
+  let message = 'Email and SMS are not set up on this server. The codes are on the form.';
+  if (emailSent && smsSent) message = 'We sent a code to your email and mobile. Enter either one to verify.';
+  else if (emailSent) message = 'We sent a code to your email. Enter it to verify.';
+  else if (smsSent) message = 'We sent a code to your mobile. Enter it to verify.';
+
   return {
-    message: delivered
-      ? 'We sent a code to your email and mobile.'
-      : 'Email and SMS are not set up on this server. The codes are on the form.',
+    message,
     delivered,
+    email_sent: emailSent,
+    sms_sent: smsSent,
     expires_in_minutes: config.otpExpiresMinutes,
     ...(config.nodeEnv !== 'production' && !delivered
       ? { dev_codes: { email: emailOtp, phone: phoneOtp } }
@@ -127,10 +134,23 @@ const registerSeeker = async ({
     throw fail('This mobile number is already registered.', 409);
   }
 
-  const emailRow = await findLiveOtp({ email, type: 'email_verify', otp: email_otp });
-  const phoneRow = await findLiveOtp({ email, phone, type: 'phone_verify', otp: phone_otp });
-  await emailRow.update({ is_used: true });
-  await phoneRow.update({ is_used: true });
+  const emailOtp = String(email_otp || '').trim();
+  const phoneOtp = String(phone_otp || '').trim();
+  if (!emailOtp && !phoneOtp) {
+    throw fail('Enter the OTP sent to your email or mobile', 400);
+  }
+  const verifiedRows = [];
+  if (emailOtp) {
+    verifiedRows.push(await findLiveOtp({ email, type: 'email_verify', otp: emailOtp }));
+  }
+  if (phoneOtp) {
+    verifiedRows.push(await findLiveOtp({ email, phone, type: 'phone_verify', otp: phoneOtp }));
+  }
+  await Promise.all(verifiedRows.map((row) => row.update({ is_used: true })));
+  await OtpVerification.update(
+    { is_used: true },
+    { where: { email, type: { [Op.in]: ['email_verify', 'phone_verify'] }, is_used: false } },
+  );
 
   const user = await User.create({
     email,

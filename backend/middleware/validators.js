@@ -16,8 +16,16 @@ const seekerRegisterValidation = [
   body('first_name').trim().notEmpty().withMessage('First name is required'),
   body('last_name').trim().notEmpty().withMessage('Last name is required'),
   body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
-  body('email_otp').isLength({ min: 6, max: 6 }).withMessage('Email OTP must be 6 digits'),
-  body('phone_otp').isLength({ min: 6, max: 6 }).withMessage('Mobile OTP must be 6 digits'),
+  body('email_otp').optional({ values: 'falsy' }).isLength({ min: 6, max: 6 }).withMessage('Email OTP must be 6 digits'),
+  body('phone_otp').optional({ values: 'falsy' }).isLength({ min: 6, max: 6 }).withMessage('Mobile OTP must be 6 digits'),
+  body().custom((value) => {
+    const hasEmail = /^\d{6}$/.test(String(value?.email_otp || '').trim());
+    const hasPhone = /^\d{6}$/.test(String(value?.phone_otp || '').trim());
+    if (!hasEmail && !hasPhone) {
+      throw new Error('Enter the 6-digit OTP sent to your email or mobile');
+    }
+    return true;
+  }),
 ];
 
 const forgotPasswordValidation = [

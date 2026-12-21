@@ -77,22 +77,45 @@ const allowRepeatScans = async (device) => {
   );
 };
 
+const commandSlot = (body) => {
+  const text = String(body || '');
+  if (/^DATA (?:UPDATE|DELETE) userauthorize\b/i.test(text)) return 'userauthorize';
+  if (/^DATA (?:UPDATE|DELETE) USERINFO\b/i.test(text)) return 'userinfo';
+  return text.slice(0, 32);
+};
+
+const cancelOppositePendingCommands = async (pass, access) => {
+  const { GateCommand } = master();
+  await GateCommand.update(
+    { state: 'failed' },
+    {
+      where: {
+        pass_id: pass.id,
+        state: 'pending',
+        kind: { [Op.ne]: access },
+      },
+    },
+  );
+};
+
 const queueCommand = async (pass, kind, body) => {
   const { GateCommand } = master();
   const pending = await GateCommand.findOne({ where: { pass_id: pass.id, state: 'pending', body } });
-  const acked = await GateCommand.findOne({
-    where: { pass_id: pass.id, state: 'acked' },
-    order: [['id', 'DESC']],
-  });
   if (pending) {
     if (pending.body !== body || pending.kind !== kind) {
       await pending.update({ body, kind });
     }
-    return;
+    return 'pending';
   }
-  if (acked && acked.body === body) {
-    if (pass.sync_state !== 'acked') await pass.update({ sync_state: 'acked' });
-    return;
+  const slot = commandSlot(body);
+  const recentAcked = await GateCommand.findAll({
+    where: { pass_id: pass.id, state: 'acked' },
+    order: [['id', 'DESC']],
+    limit: 10,
+  });
+  const lastForSlot = recentAcked.find((row) => commandSlot(row.body) === slot);
+  if (lastForSlot && lastForSlot.body === body) {
+    return 'acked';
   }
   await GateCommand.create({
     hostel_id: pass.hostel_id,
@@ -103,28 +126,58 @@ const queueCommand = async (pass, kind, body) => {
     state: 'pending',
   });
   if (pass.sync_state !== 'pending') await pass.update({ sync_state: 'pending' });
+  return 'queued';
+};
+
+const isManualHoldReason = (reason) => {
+  const text = String(reason || '').trim();
+  if (!text) return false;
+  if (/manually restricted/i.test(text)) return true;
+  if (/^Rent due .* unpaid after the 3-day grace/i.test(text)) return false;
+  if (/^Deleted on the reader/i.test(text)) return false;
+  if (/^Removed from the gate/i.test(text)) return false;
+  return true;
+};
+
+const hasActiveExemption = (pass, today = new Date()) => {
+  if (!pass?.exemption_until) return false;
+  const now = dayjs(today).startOf('day');
+  const until = dayjs(pass.exemption_until).startOf('day');
+  return until.isValid() && !now.isAfter(until);
 };
 
 const syncPass = async (pass, decision) => {
   let access = decision.access;
   let reason = access === 'hold' ? decision.reason : null;
+  let clearExemption = false;
   if (access === 'hold' && pass.exemption_until) {
-    const today = dayjs().startOf('day');
-    const until = dayjs(pass.exemption_until).startOf('day');
-    if (until.isValid() && !today.isAfter(until)) {
+    if (hasActiveExemption(pass)) {
       access = 'open';
       reason = null;
+    } else {
+      clearExemption = true;
     }
   }
-  if (/manually restricted/i.test(String(pass.hold_reason || '')) && access !== 'removed') {
+  if (pass.access === 'hold' && isManualHoldReason(pass.hold_reason) && access !== 'removed') {
     access = 'hold';
     reason = pass.hold_reason;
   }
-  if (pass.access !== access || pass.hold_reason !== reason) {
-    await pass.update({ access, hold_reason: reason, sync_state: 'pending' });
+  const updates = {};
+  if (pass.access !== access) updates.access = access;
+  if (pass.hold_reason !== reason) updates.hold_reason = reason;
+  if (clearExemption) updates.exemption_until = null;
+  if (Object.keys(updates).length) {
+    updates.sync_state = 'pending';
+    await pass.update(updates);
   }
+  await cancelOppositePendingCommands(pass, access);
+  let allAcked = true;
   for (const body of userCommands(pass.pin, decision.name, access)) {
-    await queueCommand(pass, access, body);
+    const result = await queueCommand(pass, access, body);
+    if (result !== 'acked') allAcked = false;
+  }
+  if (allAcked && pass.sync_state !== 'acked') {
+    await pass.update({ sync_state: 'acked' });
   }
 };
 
@@ -305,5 +358,9 @@ module.exports = {
   removePass,
   queuePurge,
   allowRepeatScans,
+  cancelOppositePendingCommands,
+  queueCommand,
+  commandSlot,
+  isManualHoldReason,
   scannedAt,
 };

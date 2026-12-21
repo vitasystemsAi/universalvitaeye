@@ -20,6 +20,7 @@ import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import InactivateTenantDialog from './InactivateTenantDialog';
 import ChangeBedDialog from './ChangeBedDialog';
 import CollectStayDialog from './CollectStayDialog';
+import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, withDemo } from '../../utils/constants';
 import { personPhotoSrc } from '../../utils/demoImages';
@@ -111,6 +112,7 @@ const TenantListPage = () => {
   const [inactivateTarget, setInactivateTarget] = useState(null);
   const [bedTarget, setBedTarget] = useState(null);
   const [collectTarget, setCollectTarget] = useState(null);
+  const [extendTarget, setExtendTarget] = useState(null);
   const [moveInTarget, setMoveInTarget] = useState(null);
   const [movingIn, setMovingIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -443,23 +445,21 @@ const TenantListPage = () => {
                     {open && row.grace_days_left !== null && row.grace_days_left !== undefined && (
                       <Chip size="small" label={`Grace: ${row.grace_days_left}d left`} sx={{ ml: 0.5, bgcolor: '#FEF3C7', color: '#B45309', fontWeight: 700 }} />
                     )}
+                    {row.exemption_until && (
+                      <Chip
+                        size="small"
+                        label={`Extended until ${dayjs(row.exemption_until).format('DD/MM/YYYY')}`}
+                        sx={{ ml: 0.5, bgcolor: '#EFF6FF', color: '#1D4ED8', fontWeight: 700 }}
+                      />
+                    )}
                     {!open && row.gate_pass_id && !row.exemption_used && (
                       <Button
                         size="small"
                         variant="text"
                         sx={{ ml: 0.5, fontSize: 11, fontWeight: 700, textTransform: 'none', minWidth: 0, px: 0.75 }}
-                        onClick={async (e) => {
+                        onClick={(e) => {
                           e.stopPropagation();
-                          const def = dayjs().add(3, 'day').format('YYYY-MM-DD');
-                          const until = window.prompt('Extend access restriction until (YYYY-MM-DD, one-time only):', def);
-                          if (!until) return;
-                          try {
-                            await api.post(`/gate/passes/${row.gate_pass_id}/extend`, { until_date: until.trim() });
-                            enqueueSnackbar(`Access extended until ${until.trim()}`, { variant: 'success' });
-                            fetchTenants();
-                          } catch (err) {
-                            enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-                          }
+                          setExtendTarget(row);
                         }}
                       >
                         Extend
@@ -481,7 +481,7 @@ const TenantListPage = () => {
                     <Tooltip title="Change bed">
                       <IconButton size="small" onClick={() => setBedTarget(row)}><MeetingRoomOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
-                    <Tooltip title="Record payment">
+                    <Tooltip title="Collect payment">
                       <IconButton size="small" onClick={() => setCollectTarget(row)}><PaymentsOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     {row.status === 'inactive' || row.status === 'moved_out' ? (
@@ -546,6 +546,14 @@ const TenantListPage = () => {
 
       <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />
       <CollectStayDialog tenant={collectTarget} open={Boolean(collectTarget)} onClose={() => setCollectTarget(null)} onDone={fetchTenants} />
+      <ExtendAccessDialog
+        open={Boolean(extendTarget)}
+        passId={extendTarget?.gate_pass_id}
+        tenantName={extendTarget ? tenantName(extendTarget) : ''}
+        bioId={extendTarget?.bio_id}
+        onClose={() => setExtendTarget(null)}
+        onDone={fetchTenants}
+      />
       <InactivateTenantDialog
         tenant={inactivateTarget}
         onClose={() => setInactivateTarget(null)}

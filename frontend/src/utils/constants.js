@@ -203,6 +203,7 @@ export const ROUTE_ACCESS = {
     '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/super-admin', '/settings', '/profile', '/notifications',
     '/super-admin/plans',
     '/super-admin/vita-eye',
+    '/super-admin/logs',
     '/gate',
   ],
   owner: [
@@ -237,6 +238,7 @@ export const NAV_ITEMS = [
   { label: 'Users', path: '/super-admin/users', icon: 'People', roles: ['super_admin'] },
   { label: 'Owner packages', path: '/super-admin/plans', icon: 'CardMembership', roles: ['super_admin'] },
   { label: 'Vita Eye support', path: '/super-admin/vita-eye', icon: 'SupportAgent', roles: ['super_admin'] },
+  { label: 'Application Logs', path: '/super-admin/logs', icon: 'ReportProblem', roles: ['super_admin'] },
   { label: 'Rooms', path: '/rooms', icon: 'MeetingRoom', roles: ['owner', 'supervisor'] },
   { label: 'Tenants', path: '/tenants', icon: 'People', roles: ['owner', 'supervisor'] },
   { label: 'Rent', path: '/rent', icon: 'Payments', roles: ['owner', 'supervisor', 'tenant'] },

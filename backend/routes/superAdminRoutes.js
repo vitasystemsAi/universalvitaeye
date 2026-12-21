@@ -54,4 +54,9 @@ router.post('/support/:id/reply', require('../controllers/platformController').r
 
 router.get('/export', superAdminController.exportPgData);
 
+const appLogsController = require('../controllers/appLogsController');
+router.get('/logs', appLogsController.list);
+router.patch('/logs/:id/resolve', appLogsController.resolve);
+router.delete('/logs/cleanup', appLogsController.cleanup);
+
 module.exports = router;

@@ -208,8 +208,7 @@ exports.cdata = async (req, res) => {
 const lastServedCommand = new Map();
 
 const nextCommand = (deviceId, rows) => {
-  const rank = (kind) => (kind === 'open' ? 0 : kind === 'hold' ? 1 : 2);
-  const ordered = [...rows].sort((a, b) => rank(a.kind) - rank(b.kind) || a.id - b.id);
+  const ordered = [...rows].sort((a, b) => a.id - b.id);
   const last = lastServedCommand.get(deviceId);
   const next = ordered.find((row) => last == null || row.id > last) || ordered[0];
   lastServedCommand.set(deviceId, next.id);

@@ -1540,7 +1540,14 @@ const TenantFormPage = () => {
         <DialogActions>
           <Button onClick={() => navigate(withDemo('/tenants'))}>Done</Button>
           {createdTenant?.registration_payment && (
-            <Button variant="contained" startIcon={<PrintIcon />} onClick={printBill}>Print Bill</Button>
+            <Button
+              variant="contained"
+              startIcon={<PrintIcon />}
+              disabled={!(Number(createdTenant.registration_payment.paid_amount) > 0)}
+              onClick={printBill}
+            >
+              Print Bill
+            </Button>
           )}
         </DialogActions>
       </Dialog>

@@ -169,8 +169,11 @@ const SeekerRegisterPage = () => {
       ) : (
         <>
           {devNote && <Alert severity="info" sx={{ mb: 2, borderRadius: 2 }}>{devNote}</Alert>}
-          <TextField required fullWidth label="Email code" value={form.email_otp} onChange={set('email_otp')} inputProps={{ maxLength: 6 }} sx={{ ...seekerFieldSx, mb: 2 }} />
-          <TextField required fullWidth label="Mobile code" value={form.phone_otp} onChange={set('phone_otp')} inputProps={{ maxLength: 6 }} sx={{ ...seekerFieldSx, mb: 2 }} />
+          <Typography variant="body2" sx={{ color: alpha(brand.navy, 0.75), mb: 2 }}>
+            Enter <strong>either</strong> the email code <strong>or</strong> the mobile code to verify your account.
+          </Typography>
+          <TextField fullWidth label="Email code (optional if mobile code entered)" value={form.email_otp} onChange={set('email_otp')} inputProps={{ maxLength: 6 }} sx={{ ...seekerFieldSx, mb: 2 }} />
+          <TextField fullWidth label="Mobile code (optional if email code entered)" value={form.phone_otp} onChange={set('phone_otp')} inputProps={{ maxLength: 6 }} sx={{ ...seekerFieldSx, mb: 2 }} />
           <FormControlLabel
             sx={{ alignItems: 'flex-start', mb: 2, ml: 0 }}
             control={

@@ -6,9 +6,11 @@ import { SnackbarProvider } from 'notistack';
 import App from './App';
 import store from './redux/store';
 import { registerPwa } from './pwa';
+import { installClientErrorLogger } from './utils/clientErrorLogger';
 import './styles/global.css';
 
 registerPwa();
+installClientErrorLogger();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -136,10 +136,16 @@ const CollectRentPage = () => {
                 variant="outlined"
                 startIcon={<PrintIcon />}
                 sx={{ mt: 2.5 }}
+                disabled={!(Number(payment?.paid_amount) > 0) || payment?.status === 'cancelled'}
                 onClick={() => printRentInvoice(payment)}
               >
                 Print Invoice
               </Button>
+              {!(Number(payment?.paid_amount) > 0) && (
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+                  Record a payment before printing the invoice.
+                </Typography>
+              )}
             </CardContent>
           </Card>
         </Grid>

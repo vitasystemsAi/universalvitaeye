@@ -504,7 +504,10 @@ const openInvoiceWindow = (payment, autoPrint) => {
 /**
  * Opens a printable rent invoice window with hostel name and payment details.
  */
-export const printRentInvoice = (payment) => openInvoiceWindow(payment, true);
+export const printRentInvoice = (payment) => {
+  if (!payment || !(Number(payment.paid_amount) > 0) || payment.status === 'cancelled') return;
+  openInvoiceWindow(payment, true);
+};
 
 /** Open invoice in a new window for viewing (no auto-print). */
 export const viewRentInvoice = (payment) => openInvoiceWindow(payment, false);

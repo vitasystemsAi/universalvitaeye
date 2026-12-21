@@ -436,6 +436,142 @@ exports.recordCharge = async (req, res, next) => {
   }
 };
 
+exports.collectStay = async (req, res, next) => {
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const { foreignHostel } = require('../helpers/hostelAccess');
+  const hostelId = Number(req.body.hostel_id || req.body.hostelId);
+  const tenantId = Number(req.body.tenant_id || req.body.tenantId);
+  if (!hostelId || !tenantId) return error(res, 'Select a hostel and tenant', 400);
+  if (await foreignHostel(req, hostelId)) return error(res, 'Tenant not found', 404);
+
+  const rentDueInput = req.body.rent_due && typeof req.body.rent_due === 'object' ? req.body.rent_due : null;
+  const newPaymentInput = req.body.new_payment && typeof req.body.new_payment === 'object' ? req.body.new_payment : null;
+
+  const rentPaid = rentDueInput && rentDueInput.paid_amount !== '' && rentDueInput.paid_amount != null
+    ? round2(rentDueInput.paid_amount)
+    : 0;
+  const newAmount = newPaymentInput && newPaymentInput.amount !== '' && newPaymentInput.amount != null
+    ? round2(newPaymentInput.amount)
+    : 0;
+
+  if (rentPaid < 0 || newAmount < 0) {
+    return error(res, 'Amounts cannot be negative', 400);
+  }
+  if (!(rentPaid > 0) && !(newAmount > 0)) {
+    return error(res, 'Enter a rent due amount or a new payment amount', 400);
+  }
+  if (rentPaid > 0 && !Number(rentDueInput.payment_id)) {
+    return error(res, 'Select the rent due invoice to collect', 400);
+  }
+  const newPaid = newAmount > 0
+    ? (newPaymentInput.paid_amount === undefined || newPaymentInput.paid_amount === ''
+      ? newAmount
+      : round2(newPaymentInput.paid_amount))
+    : 0;
+  if (newPaid < 0 || newPaid - newAmount > 0.009) {
+    return error(res, 'New payment paid amount cannot exceed the charge amount', 400);
+  }
+
+  const ctx = await getModelsForHostel(hostelId);
+  if (!ctx.hostel) return error(res, 'Hostel not found', 404);
+  const tenant = await ctx.models.Tenant.findByPk(tenantId);
+  if (!tenant) return error(res, 'Tenant not found', 404);
+
+  const t = await ctx.sequelize.transaction();
+  try {
+    let rentResult = null;
+    let newResult = null;
+
+    if (rentPaid > 0) {
+      const target = await ctx.models.RentPayment.findOne({
+        where: { id: Number(rentDueInput.payment_id), tenant_id: tenant.id, hostel_id: ctx.hostel.id },
+        transaction: t,
+      });
+      if (!target) {
+        await t.rollback();
+        return error(res, 'Rent due invoice not found for this tenant', 404);
+      }
+      if (target.status === 'cancelled' || target.status === 'paid') {
+        await t.rollback();
+        return error(res, `Selected invoice is already ${target.status}`, 400);
+      }
+      const remaining = Math.max(0, round2(target.total_amount) - round2(target.paid_amount));
+      if (rentPaid > remaining + 0.01) {
+        await t.rollback();
+        return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
+      }
+      rentResult = await applyCollection({
+        paymentId: target.id,
+        paidAmount: rentPaid,
+        method: rentDueInput.payment_method,
+        reference: rentDueInput.payment_reference,
+        collectedBy: req.user.id,
+        paidDate: rentDueInput.paid_date,
+        transaction: t,
+        models: ctx.models,
+      });
+    }
+
+    if (newAmount > 0) {
+      const charge = await ctx.models.RentPayment.create({
+        tenant_id: tenant.id,
+        hostel_id: ctx.hostel.id,
+        room_id: tenant.room_id,
+        amount: newAmount,
+        total_amount: newAmount,
+        paid_amount: 0,
+        due_date: dayjs().format('YYYY-MM-DD'),
+        month_year: dayjs().format('YYYY-MM'),
+        status: 'pending',
+        notes: String(newPaymentInput.notes || 'Additional charge').slice(0, 500),
+        receipt_number: generateReceiptNumber(),
+        invoice_number: generateInvoiceNumber(),
+      }, { transaction: t });
+
+      if (newPaid > 0) {
+        newResult = await applyCollection({
+          paymentId: charge.id,
+          paidAmount: newPaid,
+          method: newPaymentInput.payment_method,
+          reference: newPaymentInput.payment_reference,
+          collectedBy: req.user.id,
+          paidDate: newPaymentInput.paid_date,
+          transaction: t,
+          models: ctx.models,
+        });
+      } else {
+        newResult = { payment: charge, alreadyPaid: false, duplicate: false };
+      }
+    }
+
+    await t.commit();
+
+    require('../services/gateSync').syncPerson(ctx.hostel.id, 'resident', tenant.id).catch(() => {});
+    const notifyService = require('../services/notifyService');
+    if (rentResult?.payment?.status === 'paid' && !rentResult.alreadyPaid && !rentResult.duplicate) {
+      notifyService.notifyRentReceipt(rentResult.payment).catch(() => {});
+    }
+    if (newResult?.payment?.status === 'paid' && !newResult.alreadyPaid && !newResult.duplicate) {
+      notifyService.notifyRentReceipt(newResult.payment).catch(() => {});
+    }
+
+    const message = rentResult && newResult
+      ? 'Rent due collected and new payment recorded'
+      : rentResult
+        ? 'Rent due collected successfully'
+        : 'New payment recorded successfully';
+
+    return success(res, {
+      rent_payment: rentResult?.payment || null,
+      new_payment: newResult?.payment || null,
+    }, message);
+  } catch (err) {
+    await t.rollback();
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    next(err);
+  }
+};
+
 exports.collectPayment = async (req, res, next) => {
   const located = await locateRentPayment(req, req.params.id);
   if (!located) return error(res, 'Payment not found', 404);

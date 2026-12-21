@@ -1,5 +1,7 @@
 const dayjs = require('dayjs');
 const { rentStanding, userCommand, parseAttlog, GATE_GRACE_DAYS, OPEN_TZ, HOLD_TZ } = require('../services/gateRules');
+const { commandSlot, isManualHoldReason } = require('../services/gateSync');
+const { tenantStanding, standingsByMobile, mobileDigits } = require('../services/eyeStanding');
 
 const invoice = (due, status, total, paid) => ({
   status,
@@ -62,5 +64,32 @@ describe('eSSL gate rent rule', () => {
 
   test('dayjs is the clock the grace uses', () => {
     expect(dayjs('2026-11-09').isValid()).toBe(true);
+  });
+
+  test('commandSlot separates USERINFO and userauthorize pairs cleanly', () => {
+    expect(commandSlot('DATA UPDATE USERINFO PIN=1001\tName=Amit\tPri=0\tPasswd=\tCard=\tGrp=0\tTZ=0000000000000000\tVerify=-1')).toBe('userinfo');
+    expect(commandSlot('DATA DELETE USERINFO PIN=1001')).toBe('userinfo');
+    expect(commandSlot('DATA DELETE userauthorize Pin=1001')).toBe('userauthorize');
+    expect(commandSlot('DATA UPDATE userauthorize Pin=1001\tAuthorizeTimezoneId=1\tAuthorizeDoorId=1')).toBe('userauthorize');
+  });
+
+  test('isManualHoldReason preserves custom manual holds and ignores automatic rent holds', () => {
+    expect(isManualHoldReason('Manually restricted by management')).toBe(true);
+    expect(isManualHoldReason('Pending discipline review')).toBe(true);
+    expect(isManualHoldReason('Rent due 2026-11-05 is unpaid after the 3-day grace')).toBe(false);
+    expect(isManualHoldReason('Deleted on the reader')).toBe(false);
+    expect(isManualHoldReason('Removed from the gate')).toBe(false);
+    expect(isManualHoldReason(null)).toBe(false);
+  });
+
+  test('Vita Eye standing prioritizes SUSPENDED over ACTIVE for the same 10-digit mobile', () => {
+    expect(mobileDigits('+91 98765-43210')).toBe('9876543210');
+    const held = tenantStanding('active', [{ access: 'hold', hold_reason: 'Rent due 2026-11-05 is unpaid after the 3-day grace' }]);
+    expect(held.status).toBe('SUSPENDED');
+    const merged = standingsByMobile([
+      { mobile: '9876543210', status: 'ACTIVE', reason: null },
+      { mobile: '9876543210', status: 'SUSPENDED', reason: 'Unpaid' },
+    ]);
+    expect(merged).toEqual([{ mobile: '9876543210', status: 'SUSPENDED', reason: 'Unpaid' }]);
   });
 });

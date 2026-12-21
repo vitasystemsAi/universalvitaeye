@@ -312,10 +312,17 @@ const TenantViewDialog = ({ tenant, onClose, onEdit, onCheckedIn }) => {
                                 <VisibilityIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
-                            <Tooltip title="Print invoice">
-                              <IconButton size="small" color="primary" onClick={() => printRentInvoice(invoicePayload(p))}>
-                                <PrintIcon fontSize="small" />
-                              </IconButton>
+                            <Tooltip title={Number(p.paid_amount) > 0 && p.status !== 'cancelled' ? 'Print invoice' : 'Record a payment before printing'}>
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  color="primary"
+                                  disabled={!(Number(p.paid_amount) > 0) || p.status === 'cancelled'}
+                                  onClick={() => printRentInvoice(invoicePayload(p))}
+                                >
+                                  <PrintIcon fontSize="small" />
+                                </IconButton>
+                              </span>
                             </Tooltip>
                           </TableCell>
                         </TableRow>

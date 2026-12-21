@@ -21,6 +21,7 @@ router.post('/export/excel', authorize('owner', 'supervisor'), rentController.ex
 router.get('/', authorize('owner', 'supervisor', 'tenant'), rentController.getAll);
 router.get('/:id', authorize('owner', 'supervisor', 'tenant'), rentController.getById);
 router.post('/charges', authorize('owner', 'supervisor'), rentController.recordCharge);
+router.post('/collect-stay', authorize('owner', 'supervisor'), rentController.collectStay);
 router.post('/', authorize('owner', 'supervisor'), rentPaymentValidation, validate, rentController.create);
 router.post('/:id/collect', authorize('owner', 'supervisor'), rentController.collectPayment);
 router.put('/:id/lines', authorize('owner', 'supervisor'), rentController.setLines);

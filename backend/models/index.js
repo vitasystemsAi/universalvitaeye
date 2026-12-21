@@ -27,7 +27,7 @@ const models = [
   'Staff', 'StaffAttendance', 'StaffLeave', 'RentPayment', 'RentPaymentLine', 'RentMandateDebit', 'DepositLedger', 'PreventivePlan', 'RoomAsset', 'ExpenseBudget', 'Vendor', 'CouponCode', 'CouponRedemption', 'Expense',
   'FinanceTransaction', 'Visitor', 'Complaint', 'ComplaintTimeline', 'Maintenance',
   'Notice', 'InventoryItem', 'InventoryTransaction', 'Document', 'Notification',
-  'Setting', 'AuditLog', 'SupervisorHostel', 'PropertyMedia',
+  'Setting', 'AuditLog', 'ApplicationLog', 'SupervisorHostel', 'PropertyMedia',
   'PaymentOrder', 'PaymentEvent', 'OccupancySnapshot', 'ListingProjection', 'ListingAvailability',
   'Booking', 'BookingRefund', 'SeekerKyc', 'RentAgreement', 'ListingReview', 'ListingReport', 'SosEvent',
   'ListingEvent', 'Wishlist',

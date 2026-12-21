@@ -23,6 +23,7 @@ import { personPhotoSrc } from '../../utils/demoImages';
 import InactivateTenantDialog from './InactivateTenantDialog';
 import ChangeBedDialog from './ChangeBedDialog';
 import CollectStayDialog from './CollectStayDialog';
+import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 
 const cardSx = { p: 2, border: '1px solid #E6E8EF', borderRadius: 3, bgcolor: '#fff', height: '100%' };
 const labelSx = { fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', color: '#94A3B8', textTransform: 'uppercase' };
@@ -72,6 +73,7 @@ const TenantDeskPage = () => {
   const [inactivate, setInactivate] = useState(false);
   const [changeBed, setChangeBed] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
   const [openDay, setOpenDay] = useState('');
   const [visibleDays, setVisibleDays] = useState(5);
   const [syncing, setSyncing] = useState(false);
@@ -424,7 +426,13 @@ const TenantDeskPage = () => {
                 if (!passId) return enableAccess();
                 try {
                   await api.post(`/gate/passes/${passId}/access`, { access: 'open' });
-                  enqueueSnackbar('Face access allowed on reader', { variant: 'success' });
+                  const overdue = log?.standing?.state === 'hold';
+                  enqueueSnackbar(
+                    overdue
+                      ? 'Face access allowed temporarily (overdue rent will re-restrict on next sync unless extended or paid)'
+                      : 'Face access allowed on reader',
+                    { variant: overdue ? 'warning' : 'success' },
+                  );
                   load();
                 } catch (err) {
                   enqueueSnackbar(getErrorMessage(err) || 'Could not allow access', { variant: 'error' });
@@ -466,15 +474,67 @@ const TenantDeskPage = () => {
             >
               Restrict Access
             </Button>
+            {!accessOpen && (log?.pass?.id || tenant?.gate_pass_id) && !log?.pass?.exemption_used && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="primary"
+                onClick={() => setExtendOpen(true)}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  transition: 'transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease',
+                  '&:active': { transform: 'scale(0.97)' },
+                }}
+              >
+                Extend
+              </Button>
+            )}
           </Box>
         </Box>
         {!accessOpen && log?.reason && (
           <Typography sx={{ mt: 1, color: '#B45309', fontSize: 13 }}>{log.reason}</Typography>
         )}
+        {log?.pass?.exemption_until && (() => {
+          const until = dayjs(log.pass.exemption_until).startOf('day');
+          const today = dayjs().startOf('day');
+          const daysLeft = until.diff(today, 'day');
+          const expired = daysLeft < 0;
+          return (
+            <Box
+              sx={{
+                mt: 1.5,
+                p: 1.5,
+                borderRadius: 2,
+                bgcolor: expired ? '#FEF2F2' : '#EFF6FF',
+                border: `1px solid ${expired ? '#FECACA' : '#BFDBFE'}`,
+              }}
+            >
+              <Typography sx={{ fontSize: 13, fontWeight: 700, color: expired ? '#B91C1C' : '#1D4ED8' }}>
+                {expired
+                  ? `One-time extension expired on ${until.format('DD/MM/YYYY')}`
+                  : `Gate access extended until ${until.format('DD/MM/YYYY')}`}
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: expired ? '#991B1B' : '#1E40AF', mt: 0.25 }}>
+                {expired
+                  ? 'Extension window has ended. Regular rent restriction rules apply.'
+                  : `${daysLeft === 0 ? 'Ends today' : `${daysLeft} day(s) remaining`} · Bio ID ${log.pass.pin || tenant?.bio_id || '—'} · Reader status: ${log.pass.sync_state === 'acked' ? 'Confirmed' : 'Pending sync'}`}
+              </Typography>
+            </Box>
+          );
+        })()}
       </Paper>
 
       <ChangeBedDialog tenant={changeBed ? tenant : null} open={changeBed} onClose={() => setChangeBed(false)} onDone={load} />
       <CollectStayDialog tenant={tenant} payments={payments} open={collectOpen} onClose={() => setCollectOpen(false)} onDone={load} />
+      <ExtendAccessDialog
+        open={extendOpen}
+        passId={log?.pass?.id || tenant?.gate_pass_id}
+        tenantName={tenant?.full_name}
+        bioId={log?.pass?.pin || tenant?.bio_id}
+        onClose={() => setExtendOpen(false)}
+        onDone={load}
+      />
       <InactivateTenantDialog
         tenant={inactivate ? tenant : null}
         onClose={() => setInactivate(false)}

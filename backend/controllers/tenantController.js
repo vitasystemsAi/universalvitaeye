@@ -80,10 +80,28 @@ const listWhere = async (base, query, models = require('../models')) => {
   if (query.leaving === '1' || query.leaving === 'true') {
     where.move_out_date = { [Op.ne]: null };
   }
-  const today = dayjs().format('YYYY-MM-DD');
-  if (query.payment === 'due') where.next_rent_due_date = { [Op.lt]: today };
-  if (query.payment === 'clear') {
-    where[Op.and] = [{ [Op.or]: [{ next_rent_due_date: null }, { next_rent_due_date: { [Op.gte]: today } }] }];
+  if (query.payment === 'due' || query.payment === 'clear') {
+    const invWhere = { status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
+    if (base.hostel_id) invWhere.hostel_id = base.hostel_id;
+    else if (query.hostelId) invWhere.hostel_id = Number(query.hostelId);
+    const openPayments = models.RentPayment
+      ? await models.RentPayment.findAll({
+        where: invWhere,
+        attributes: ['tenant_id', 'total_amount', 'paid_amount'],
+        raw: true,
+      })
+      : [];
+    const owingIds = [...new Set(
+      openPayments
+        .filter((p) => Number(p.total_amount || 0) - Number(p.paid_amount || 0) > 0.009)
+        .map((p) => Number(p.tenant_id))
+        .filter(Boolean),
+    )];
+    if (query.payment === 'due') {
+      where[Op.and] = [...(where[Op.and] || []), { id: { [Op.in]: owingIds.length ? owingIds : [0] } }];
+    } else if (owingIds.length) {
+      where[Op.and] = [...(where[Op.and] || []), { id: { [Op.notIn]: owingIds } }];
+    }
   }
   const q = String(query.search || '').trim().slice(0, 80);
   if (q) {
@@ -160,7 +178,13 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   const passMeta = new Map();
   const notePass = (key, pass) => {
     if (pass.pin) readerPin.set(key, String(pass.pin));
-    if (pass.id) passMeta.set(key, { id: pass.id, exemption_used: Boolean(pass.exemption_used) });
+    if (pass.id) {
+      passMeta.set(key, {
+        id: pass.id,
+        exemption_used: Boolean(pass.exemption_used),
+        exemption_until: pass.exemption_until || null,
+      });
+    }
     if (pass.sync_state === 'acked') acked.add(key);
     if (pass.access === 'open' && pass.sync_state === 'acked') open.add(key);
     else if (pass.access && pass.access !== 'open') held.add(key);
@@ -168,7 +192,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   if (GatePassModel) {
     const passes = await GatePassModel.findAll({
       where: { person_type: 'resident', person_id: { [Op.in]: ids } },
-      attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used'],
+      attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used', 'exemption_until'],
     });
     passes.forEach((pass) => {
       notePass(`${pass.hostel_id}:${pass.person_id}`, pass);
@@ -198,7 +222,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
               person_id: { [Op.in]: hIds },
               device_id: { [Op.in]: deviceIds },
             },
-            attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used'],
+            attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used', 'exemption_until'],
             raw: true,
           })
           : [],
@@ -217,6 +241,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     }));
   }
     const balanceDue = new Set();
+    const earliestDueByKey = new Map();
     const rentByHostel = new Map();
     rows.forEach((row) => {
       const hid = row.hostel_id || row.hostel?.id;
@@ -232,12 +257,21 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
           tenant_id: { [Op.in]: hIds },
           status: { [Op.in]: ['pending', 'partial', 'overdue'] },
         },
-        attributes: ['tenant_id', 'hostel_id', 'total_amount', 'paid_amount'],
+        attributes: ['tenant_id', 'hostel_id', 'due_date', 'total_amount', 'paid_amount'],
         raw: true,
       });
       payments.forEach((payment) => {
         const owing = Number(payment.total_amount || 0) - Number(payment.paid_amount || 0);
-        if (owing > 0.009) balanceDue.add(`${hid}:${payment.tenant_id}`);
+        if (owing > 0.009) {
+          const key = `${hid}:${payment.tenant_id}`;
+          balanceDue.add(key);
+          if (payment.due_date) {
+            const prev = earliestDueByKey.get(key);
+            if (!prev || String(payment.due_date) < String(prev)) {
+              earliestDueByKey.set(key, payment.due_date);
+            }
+          }
+        }
       });
     }));
     return rows.map((row) => {
@@ -257,10 +291,12 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     if (meta) {
       row.gate_pass_id = meta.id;
       row.exemption_used = meta.exemption_used;
+      row.exemption_until = meta.exemption_until || null;
     }
-    if (row.gate_access === 'active' && row.next_rent_due_date) {
+    const graceDueDate = earliestDueByKey.get(key) || row.next_rent_due_date;
+    if (row.gate_access === 'active' && graceDueDate) {
       const today = dayjs().startOf('day');
-      const due = dayjs(row.next_rent_due_date).startOf('day');
+      const due = dayjs(graceDueDate).startOf('day');
       if (due.isValid() && !today.isBefore(due)) {
         const diff = today.diff(due, 'day');
         if (diff <= 3) row.grace_days_left = 3 - diff;

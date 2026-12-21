@@ -328,15 +328,40 @@ exports.faceLogs = async (req, res, next) => {
 
 exports.extend = async (req, res, next) => {
   try {
+    const dayjs = require('dayjs');
     const pass = await GatePass.findByPk(req.params.id);
     if (!pass) return error(res, 'Gate pass not found', 404);
     if (pass.exemption_used) {
       return error(res, 'One-time exemption has already been used for this tenant', 422);
     }
-    const until = String(req.body?.until_date || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) {
-      return error(res, 'until_date (YYYY-MM-DD) is required', 422);
+
+    const rawDays = req.body?.days;
+    const rawUntil = String(req.body?.until_date || '').trim();
+    const today = dayjs().startOf('day');
+    let until = '';
+    let days = null;
+
+    if (rawUntil) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawUntil) || !dayjs(rawUntil).isValid()) {
+        return error(res, 'Enter a valid date (YYYY-MM-DD)', 422);
+      }
+      const parsed = dayjs(rawUntil).startOf('day');
+      if (parsed.isBefore(today)) {
+        return error(res, 'Extension date cannot be in the past', 422);
+      }
+      until = parsed.format('YYYY-MM-DD');
+      days = parsed.diff(today, 'day');
+    } else if (rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== '') {
+      const parsedDays = Number(rawDays);
+      if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 90) {
+        return error(res, 'Enter a valid number of days (1 to 90)', 422);
+      }
+      days = parsedDays;
+      until = today.add(parsedDays, 'day').format('YYYY-MM-DD');
+    } else {
+      return error(res, 'Enter either number of days or an extension date', 422);
     }
+
     const before = { access: pass.access, exemption_until: pass.exemption_until, hold_reason: pass.hold_reason };
     await pass.update({
       exemption_until: until,
@@ -345,18 +370,31 @@ exports.extend = async (req, res, next) => {
       hold_reason: null,
       sync_state: 'pending',
     });
+
+    const { cancelOppositePendingCommands, queueCommand, standingFor } = require('../services/gateSync');
+    const { userCommands } = require('../services/gateRules');
+    const hostel = await Hostel.findByPk(pass.hostel_id);
+    let displayName = 'Resident';
+    if (hostel) {
+      const ops = await opsFor(hostel);
+      const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
+      if (decision?.name) displayName = decision.name;
+    }
+    await cancelOppositePendingCommands(pass, 'open');
+    for (const body of userCommands(pass.pin, displayName, 'open')) {
+      await queueCommand(pass, 'open', body);
+    }
+
     await createAuditLog({
       userId: req.user.id,
       action: 'GATE_EXTEND',
       entityType: 'gate_pass',
       entityId: pass.id,
       oldValues: before,
-      newValues: { access: 'open', exemption_until: until, reason: 'One-time rent exemption' },
+      newValues: { access: 'open', exemption_until: until, days, pin: pass.pin, reason: 'One-time rent exemption' },
       req,
     });
-    const { syncPerson } = require('../services/gateSync');
-    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
-    return success(res, { pass: await pass.reload() }, 'Restriction extended');
+    return success(res, { pass: await pass.reload(), days, until_date: until }, `Access extended until ${dayjs(until).format('DD/MM/YYYY')} and sent to reader`);
   } catch (err) {
     return next(err);
   }
@@ -374,14 +412,15 @@ exports.setAccess = async (req, res, next) => {
     const reason = access === 'hold'
       ? (note || 'Manually restricted by management')
       : null;
-    const before = { access: pass.access, hold_reason: pass.hold_reason };
+    const before = { access: pass.access, hold_reason: pass.hold_reason, exemption_until: pass.exemption_until };
     await pass.update({
       access,
       hold_reason: reason,
+      ...(access === 'hold' ? { exemption_until: null } : {}),
       sync_state: 'pending',
     });
-    const { opsFor, standingFor } = require('../services/gateSync');
-    const { Hostel, GateCommand } = require('../models');
+    const { opsFor, standingFor, cancelOppositePendingCommands, queueCommand } = require('../services/gateSync');
+    const { Hostel } = require('../models');
     const { userCommands } = require('../services/gateRules');
     const hostel = await Hostel.findByPk(pass.hostel_id);
     let displayName = 'Resident';
@@ -390,15 +429,9 @@ exports.setAccess = async (req, res, next) => {
       const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
       if (decision?.name) displayName = decision.name;
     }
+    await cancelOppositePendingCommands(pass, access);
     for (const body of userCommands(pass.pin, displayName, access)) {
-      await GateCommand.create({
-        hostel_id: pass.hostel_id,
-        device_id: pass.device_id,
-        pass_id: pass.id,
-        kind: access,
-        body,
-        state: 'pending',
-      });
+      await queueCommand(pass, access, body);
     }
     await createAuditLog({
       userId: req.user.id,

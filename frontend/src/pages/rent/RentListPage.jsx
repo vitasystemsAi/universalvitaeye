@@ -496,12 +496,13 @@ const RentListPage = () => {
               </Button>
             );
           }
+          const canPrint = Number(row.paid_amount) > 0 && row.status !== 'cancelled';
           return (
             <Button
               size="small"
               variant="outlined"
               startIcon={<PrintIcon />}
-              disabled={busyId === `${row.id}-print`}
+              disabled={!canPrint || busyId === `${row.id}-print`}
               onClick={() => handleInvoiceAction(row, 'print')}
             >
               Print

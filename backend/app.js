@@ -123,6 +123,16 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+const rateLimit = require('express-rate-limit');
+const clientLogLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many log reports' },
+});
+app.post('/api/client-logs', clientLogLimiter, require('./controllers/appLogsController').ingestClientLog);
+
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/hostels', hostelRoutes);

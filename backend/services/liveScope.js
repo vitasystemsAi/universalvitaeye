@@ -253,12 +253,25 @@ const listTenants = async (scope, query) => {
   }
   if (query.ac === 'ac') rows = rows.filter((row) => row.room?.is_ac);
   if (query.ac === 'non_ac') rows = rows.filter((row) => row.room && !row.room.is_ac);
-  const today = new Date().toISOString().slice(0, 10);
-  if (query.payment === 'due') {
-    rows = rows.filter((row) => row.next_rent_due_date && String(row.next_rent_due_date).slice(0, 10) < today);
-  }
-  if (query.payment === 'clear') {
-    rows = rows.filter((row) => !row.next_rent_due_date || String(row.next_rent_due_date).slice(0, 10) >= today);
+  if (query.payment === 'due' || query.payment === 'clear') {
+    const owingByHostel = new Map();
+    for (const hostel of hostels) {
+      const db = String(hostel.database_name || '');
+      if (!SAFE_DB.test(db)) continue;
+      const openRows = await scope.remote.sequelize.query(
+        `SELECT DISTINCT tenant_id
+         FROM \`${db}\`.rent_payments
+         WHERE status IN ('pending', 'partial', 'overdue')
+           AND (COALESCE(total_amount, 0) - COALESCE(paid_amount, 0)) > 0.009`,
+        { type: QueryTypes.SELECT },
+      ).catch(() => []);
+      owingByHostel.set(hostel.id, new Set(openRows.map((r) => Number(r.tenant_id))));
+    }
+    if (query.payment === 'due') {
+      rows = rows.filter((row) => owingByHostel.get(row.hostel_id)?.has(Number(row.id)));
+    } else {
+      rows = rows.filter((row) => !owingByHostel.get(row.hostel_id)?.has(Number(row.id)));
+    }
   }
   const access = String(query.access || '').trim().toLowerCase();
   if (access === 'active') rows = rows.filter((row) => row.gate_access === 'active');

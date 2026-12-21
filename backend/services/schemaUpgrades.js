@@ -1,6 +1,7 @@
 const { DataTypes } = require('sequelize');
 const logger = require('../config/logger');
 const { ensurePropertyMediaTable } = require('../database/migrate-property-media');
+const { ensureApplicationLogsTable } = require('../database/migrate-application-logs');
 const { ensurePaymentOrderTables } = require('../database/migrate-payment-orders');
 const { ensureOccupancySnapshotTable } = require('../database/migrate-occupancy-snapshots');
 const { remapLegacyBrandEmails } = require('../database/migrate-brand-emails');
@@ -395,6 +396,11 @@ const runSchemaUpgrades = async () => {
     await ensureDailyStaySchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
   } catch (err) {
     logger.warn(`daily stay schema upgrade skipped: ${err.message}`);
+  }
+  try {
+    await ensureApplicationLogsTable(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
+  } catch (err) {
+    logger.warn(`application_logs schema upgrade skipped: ${err.message}`);
   }
   try {
     await ensureOwnerPayoutSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
