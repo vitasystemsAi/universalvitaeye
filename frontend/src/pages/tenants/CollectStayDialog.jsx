@@ -16,11 +16,13 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import PrintIcon from '@mui/icons-material/Print';
 import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { METHOD_LABELS } from '../rent/rentUtils';
 import DateField from '../../components/common/DateField';
+import { printRentInvoice } from '../../utils/printRentInvoice';
 
 const balanceOf = (row) => Math.max(0, Math.round((Number(row.total_amount || 0) - Number(row.paid_amount || 0)) * 100) / 100);
 
@@ -43,6 +45,12 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
   const totalDue = useMemo(
     () => Math.round(openInvoices.reduce((sum, row) => sum + balanceOf(row), 0) * 100) / 100,
     [openInvoices],
+  );
+  const latestPaidInvoice = useMemo(
+    () => (loaded || [])
+      .filter((row) => row.status !== 'cancelled' && Number(row.paid_amount || 0) > 0)
+      .sort((a, b) => String(b.paid_date || b.due_date || '').localeCompare(String(a.paid_date || a.due_date || '')) || Number(b.id) - Number(a.id))[0] || null,
+    [loaded],
   );
 
   // Section 1: Rent Due
@@ -184,7 +192,27 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
             {openInvoices.length > 0 ? (
               <Chip size="small" color="error" label={`Due ${formatCurrency(totalDue)}`} />
             ) : (
-              <Chip size="small" color="success" label="No pending due" />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Chip size="small" color="success" label="No pending due" />
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<PrintIcon fontSize="small" />}
+                  disabled={!latestPaidInvoice}
+                  onClick={() => {
+                    if (!latestPaidInvoice) return;
+                    printRentInvoice({
+                      ...latestPaidInvoice,
+                      tenant: latestPaidInvoice.tenant || tenant,
+                      hostel: latestPaidInvoice.hostel || tenant?.hostel,
+                      room: latestPaidInvoice.room || tenant?.room,
+                      bed: latestPaidInvoice.bed || tenant?.bed,
+                    });
+                  }}
+                >
+                  Print Invoice
+                </Button>
+              </Box>
             )}
           </Box>
 
