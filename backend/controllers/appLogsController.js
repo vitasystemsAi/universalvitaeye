@@ -86,8 +86,13 @@ exports.list = async (req, res, next) => {
       ApplicationLog.count({ where: { created_at: { [Op.gte]: todayStart } } }),
     ]);
 
+    const normalizedLogs = rows.map((row) => {
+      const json = row.toJSON();
+      return { ...json, created_at: json.created_at || json.createdAt || null };
+    });
+
     return success(res, {
-      logs: rows,
+      logs: normalizedLogs,
       summary: {
         total_matching: count,
         unresolved: unresolvedCount,

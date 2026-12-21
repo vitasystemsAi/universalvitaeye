@@ -88,6 +88,7 @@ module.exports = (sequelize, DataTypes) => {
     tableName: 'application_logs',
     underscored: true,
     timestamps: true,
+    createdAt: 'created_at',
     updatedAt: false,
     paranoid: false,
     indexes: [

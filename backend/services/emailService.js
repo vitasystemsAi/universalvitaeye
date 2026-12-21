@@ -20,7 +20,7 @@ const getTransporter = () => {
 };
 
 const sendEmail = async ({ to, subject, html, text }) => {
-  if (/@nologin\.vitastay\.local$/i.test(String(to || '').trim())) {
+  if (/(?:@|\.)vitastay\.local$/i.test(String(to || '').trim())) {
     logger.info(`Email skipped (placeholder address): ${subject} -> ${to}`);
     return { success: false, skipped: true, reason: 'placeholder_email' };
   }
