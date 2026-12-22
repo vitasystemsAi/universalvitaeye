@@ -17,8 +17,8 @@ const LegalPage = () => {
     setPage(null);
     setError('');
     api.get(`/platform/pages/${slug}`)
-      .then((res) => {
-        if (!cancelled) setPage(extractData(res));
+      .then(({ data }) => {
+        if (!cancelled) setPage(extractData(data));
       })
       .catch((err) => {
         if (!cancelled) setError(getErrorMessage(err));

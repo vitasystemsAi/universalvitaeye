@@ -386,6 +386,8 @@ const HostelFormPage = () => {
                   render={({ field }) => (
                     <Autocomplete
                       freeSolo
+                      openOnFocus
+                      forcePopupIcon={areas.length > 0}
                       options={areas}
                       value={field.value || ''}
                       onChange={(_, value) => field.onChange(value || '')}
@@ -398,7 +400,7 @@ const HostelFormPage = () => {
                           {...params}
                           fullWidth
                           label="Area"
-                          helperText={areas.length ? 'Official post offices for this pincode. A typed area is kept.' : 'Enter the pincode to load official areas'}
+                          helperText={areas.length ? `Official post offices (${areas.length}) for this pincode. A typed area is kept.` : 'Enter the pincode to load official areas'}
                         />
                       )}
                     />

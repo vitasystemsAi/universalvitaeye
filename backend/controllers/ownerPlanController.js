@@ -119,3 +119,15 @@ exports.assign = async (req, res, next) => {
     return fail(res, err, next);
   }
 };
+
+exports.subscriptions = async (req, res, next) => {
+  try {
+    const data = await billing.listSubscriptions({
+      user: req.user,
+      demo: req.get('x-vita-demo') === '1',
+    });
+    return success(res, data);
+  } catch (err) {
+    return fail(res, err, next);
+  }
+};

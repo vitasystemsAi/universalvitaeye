@@ -43,7 +43,7 @@ const HomePage = () => {
   );
 
   const fact = fromRent != null
-    ? `From ${formatCurrency(fromRent)} a month. ${beds} beds free.`
+    ? `From ${formatCurrency(fromRent)} a month. ${beds} ${beds === 1 ? 'bed' : 'beds'} free.`
     : 'Published rooms show a price and the beds that are free.';
 
   return (

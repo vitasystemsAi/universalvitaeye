@@ -53,6 +53,7 @@ const GatePage = () => {
   const [hostels, setHostels] = useState([]);
   const [hostelId, setHostelId] = usePersistentState('hostelId', '');
   const [desk, setDesk] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [name, setName] = useState('Main gate');
   const [serial, setSerial] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,25 +67,38 @@ const GatePage = () => {
   const seenScan = useRef(0);
   const load = useCallback(async (id) => {
     if (!id) return;
-    const { data } = await api.get('/gate', { params: { hostelId: id } });
-    setDesk(extractData(data));
+    setLoading(true);
+    try {
+      const { data } = await api.get('/gate', { params: { hostelId: id } });
+      setDesk(extractData(data));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     api.get('/gate', { params: hostelId ? { hostelId } : {} })
       .then(({ data }) => {
         if (cancelled) return;
         const payload = extractData(data);
+        const list = payload?.hostels || [];
         setDesk(payload);
-        setHostels(payload?.hostels || []);
-        if (!hostelId && payload?.hostel_id) setHostelId(String(payload.hostel_id));
+        setHostels(list);
+        const valid = list.some((h) => String(h.id) === String(hostelId));
+        if ((!hostelId || (list.length > 0 && !valid)) && payload?.hostel_id) {
+          setHostelId(String(payload.hostel_id));
+        }
       })
       .catch((err) => {
         if (!cancelled) enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [hostelId, enqueueSnackbar]);
+  }, [hostelId, enqueueSnackbar, setHostelId]);
 
   useEffect(() => {
     let stopped = false;
@@ -249,7 +263,7 @@ const GatePage = () => {
         <Tab label="Face Scan Enroll" />
         <Tab label={(
           <Badge color="error" badgeContent={liveAlerts.length} invisible={!liveAlerts.length}>
-            Face Scanned Log
+            {`Face Scanned Log (${(desk?.scans || []).length})`}
           </Badge>
         )} />
       </Tabs>
@@ -447,6 +461,23 @@ const GatePage = () => {
 
       {gateTab === 1 && (
         <Box>
+          <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap', mb: 2 }}>
+            <TextField
+              select
+              size="small"
+              label="PG"
+              value={hostelId}
+              onChange={(event) => setHostelId(event.target.value)}
+              sx={{ minWidth: 260 }}
+            >
+              {hostels.map((hostel) => (
+                <MenuItem key={hostel.id} value={String(hostel.id)}>{hostel.name}</MenuItem>
+              ))}
+            </TextField>
+            <Button size="small" variant="outlined" disabled={loading || !hostelId} onClick={() => load(hostelId)}>
+              Refresh
+            </Button>
+          </Box>
           {alertsOpen && liveAlerts.length > 0 && (
             <Alert severity="error" sx={{ mb: 2 }} onClose={() => setAlertsOpen(false)}>
               <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 0.5 }}>Denied scans</Typography>
@@ -458,7 +489,11 @@ const GatePage = () => {
             </Alert>
           )}
           <Typography variant="h6" sx={{ mt: 1 }}>Recent scans</Typography>
-          {(desk?.scans || []).length === 0 && (
+          {loading ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              Loading scans…
+            </Typography>
+          ) : (desk?.scans || []).length === 0 && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
               No face scans yet. Each tenant and staff scan from a reader will appear here.
             </Typography>

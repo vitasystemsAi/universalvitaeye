@@ -138,7 +138,7 @@ const ListingAnalyticsPage = () => {
                   label={`${rateLabel(funnel.pano_open_rate)} of listing opens`}
                 />
                 <Typography variant="body2" color="text.secondary">
-                  PRD target {target}% of listing opens.
+                  Target: {target}% of listing opens.
                 </Typography>
               </Box>
               <Typography variant="body2" color="text.secondary">

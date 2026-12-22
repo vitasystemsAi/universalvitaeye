@@ -72,6 +72,9 @@ const recordPublicEvent = async ({ idOrSlug, event, tab, mediaId, sessionId }) =
     err.statusCode = 422;
     throw err;
   }
+  if (String(idOrSlug || '').trim().toLowerCase().startsWith('rds-')) {
+    return { recorded: false, reason: 'external_listing' };
+  }
   const hostel = await loadPublishedHostel(idOrSlug);
   if (!hostel) {
     const err = new Error('Listing not found');

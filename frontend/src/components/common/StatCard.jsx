@@ -8,7 +8,7 @@ import KpiCard from './KpiCard';
  * Dashboard KPI wrapper — same visual language as OwnerDashboard KpiCard.
  * Keeps the StatCard API (title/value/subtitle/trend) used across ops pages.
  */
-const StatCard = ({ title, value, subtitle, icon, trend, trendValue, color = 'primary', size = 'default' }) => {
+const StatCard = ({ title, value, subtitle, icon, trend, trendValue, color = 'primary', size = 'default', onClick }) => {
   const isPositive = trend === 'up';
   const compact = size === 'small';
 
@@ -41,7 +41,22 @@ const StatCard = ({ title, value, subtitle, icon, trend, trendValue, color = 'pr
   }
 
   return (
-    <Box sx={{ height: '100%', minHeight: compact ? 108 : 128, '& > *': { minHeight: 'inherit' } }}>
+    <Box
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
+      sx={{
+        height: '100%',
+        minHeight: compact ? 108 : 128,
+        '& > *': { minHeight: 'inherit' },
+        ...(onClick ? {
+          cursor: 'pointer',
+          transition: 'transform 140ms ease',
+          '&:hover': { transform: 'translateY(-1px)' },
+        } : {}),
+      }}
+    >
       <KpiCard label={title} value={value} hint={hint} icon={icon} color={color} />
     </Box>
   );

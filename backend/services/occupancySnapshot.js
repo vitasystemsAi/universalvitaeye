@@ -157,12 +157,15 @@ const computeHostelStats = async (hostelOrId) => {
     db.RentPayment.findAll({
       where: openRent,
       attributes: ['id', 'total_amount', 'paid_amount', 'status', 'month_year', 'due_date'],
-      include: [{
+      include: db.Tenant ? [{
         model: db.Tenant,
         as: 'tenant',
-        attributes: ['id'],
-        include: [{ model: db.User, as: 'user', attributes: ['first_name', 'last_name'] }],
-      }],
+        attributes: ['id', 'full_name'],
+        required: false,
+        ...(db.User && db.Tenant.associations?.user
+          ? { include: [{ model: db.User, as: 'user', attributes: ['first_name', 'last_name'], required: false }] }
+          : {}),
+      }] : [],
       order: [['due_date', 'ASC'], ['id', 'ASC']],
       limit: 8,
     }).catch(() => []),
@@ -182,7 +185,9 @@ const computeHostelStats = async (hostelOrId) => {
     const remaining = Math.max(0, num(plain.total_amount) - num(plain.paid_amount));
     return {
       id: plain.id,
-      tenantName: [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || 'Tenant',
+      tenantName: plain.tenant?.full_name?.trim()
+        || [user.first_name, user.last_name].filter(Boolean).join(' ').trim()
+        || 'Tenant',
       hostelName: hostel.name,
       amount: remaining,
       status: plain.status,

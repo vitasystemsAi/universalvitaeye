@@ -145,7 +145,7 @@ const HostelViewPage = () => {
 
   const loadTenants = async () => {
     try {
-      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 200 } });
+      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 1000 } });
       const { data: list } = extractPaginated(data);
       setTenants(list.filter((tenant) => tenant.status !== 'moved_out'));
     } catch {
@@ -211,7 +211,7 @@ const HostelViewPage = () => {
 
   const loadFreeTenants = async () => {
     try {
-      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 200 } });
+      const { data } = await api.get('/tenants', { params: { hostelId: id, limit: 1000 } });
       const { data: list } = extractPaginated(data);
       setFreeTenants(list.filter((tenant) => !tenant.bed_id && tenant.status !== 'moved_out'));
     } catch (err) {

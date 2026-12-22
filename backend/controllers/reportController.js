@@ -86,7 +86,11 @@ exports.occupancyReport = async (req, res, next) => {
 
 exports.rentCollectionReport = async (req, res, next) => {
   try {
-    const where = { status: 'paid', ...buildDateFilter(req.query, 'paid_date') };
+    const where = {
+      paid_amount: { [Op.gt]: 0 },
+      status: { [Op.in]: ['paid', 'partial'] },
+      ...buildDateFilter(req.query, 'paid_date'),
+    };
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
     if (req.query.monthYear) where.month_year = req.query.monthYear;
     await require('../helpers/hostelAccess').applyHostelScope(req, where);
@@ -171,7 +175,7 @@ exports.financeSummary = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId;
     const monthYear = req.query.monthYear;
-    const incomeWhere = { status: 'paid' };
+    const incomeWhere = { paid_amount: { [Op.gt]: 0 }, status: { [Op.in]: ['paid', 'partial'] } };
     const expenseWhere = {};
     if (hostelId) {
       incomeWhere.hostel_id = hostelId;

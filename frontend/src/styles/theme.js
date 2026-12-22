@@ -385,15 +385,21 @@ const glassStyles = (mode) => ({
   MuiChip: {
     styleOverrides: {
       root: { borderRadius: 8 },
-      colorPrimary: {
+      outlinedPrimary: {
         borderColor: alpha(mode === 'dark' ? brand.tealLight : brand.navy, 0.45),
         color: mode === 'dark' ? brand.tealLight : brand.navy,
       },
-      colorSecondary: {
+      filledPrimary: {
+        color: brand.cream,
+      },
+      outlinedSecondary: {
         borderColor: alpha(brand.teal, 0.5),
         color: mode === 'dark' ? brand.tealLight : brand.tealDark,
       },
-      colorDefault: {
+      filledSecondary: {
+        color: brand.cream,
+      },
+      outlinedDefault: {
         borderColor: mode === 'dark' ? brand.borderOnDark : alpha(brand.navy, 0.25),
         color: mode === 'dark' ? brand.cream : brand.ink,
       },
@@ -533,7 +539,7 @@ export const createAppTheme = (mode = 'light') =>
       },
       warning: {
         main: mode === 'dark' ? '#F3C969' : '#8A5A00',
-        contrastText: brand.ink,
+        contrastText: mode === 'dark' ? brand.ink : brand.cream,
       },
       error: {
         main: mode === 'dark' ? '#F0B4B4' : '#9B2C2C',

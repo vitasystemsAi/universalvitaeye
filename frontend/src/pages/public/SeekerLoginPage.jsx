@@ -61,7 +61,7 @@ const SeekerLoginPage = () => {
         autoComplete="current-password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        sx={{ ...seekerFieldSx, mb: 2.5 }}
+        sx={{ ...seekerFieldSx, mb: 1 }}
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
@@ -77,6 +77,11 @@ const SeekerLoginPage = () => {
           ),
         }}
       />
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
+        <Link component={RouterLink} to="/auth/forgot-password" underline="hover" fontWeight={600} fontSize={14} sx={{ color: brand.greenText }}>
+          Forgot password?
+        </Link>
+      </Box>
       <Button type="submit" fullWidth variant="contained" size="large" disabled={loading} sx={{ fontWeight: 800, py: 1.25 }}>
         {loading ? <CircularProgress size={22} color="inherit" /> : 'Sign in'}
       </Button>

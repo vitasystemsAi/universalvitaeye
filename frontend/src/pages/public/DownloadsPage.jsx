@@ -144,8 +144,8 @@ const DownloadsPage = () => {
           <Typography fontWeight={700}>Use the website on your phone now</Typography>
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          Open Find a PG in Safari or Chrome, then Add to Home Screen. Native Play / App Store / EXE / DMG
-          links appear here when APP-002…006 publish.
+          Open Find a PG in Safari or Chrome, then Add to Home Screen. Native Play Store, App Store,
+          Windows, and Mac app links will appear here once published.
         </Typography>
         <Button component={RouterLink} to="/search" variant="contained" sx={{ fontWeight: 700 }}>
           Find a PG

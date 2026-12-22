@@ -15,6 +15,13 @@ export const seekerListingState = (row) => {
       hint: 'Set the hostel to Active. A lapsed plan stays off search.',
     };
   }
+  if (row?.listing_published === false || row?.listing_published === 0) {
+    return {
+      key: 'draft',
+      label: 'Hidden / Draft',
+      hint: 'Listing is hidden from seekers. Complete the checklist and publish.',
+    };
+  }
   return {
     key: 'live',
     label: 'Live for seekers',

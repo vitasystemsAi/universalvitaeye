@@ -21,7 +21,7 @@ import DateField from '../../components/common/DateField';
 
 const HostelListPage = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   const { isOwner, isSuperAdmin, isSupervisor } = useAuth();
   const [rows, setRows] = useState([]);
@@ -30,7 +30,17 @@ const HostelListPage = () => {
   const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
   const [totalCount, setTotalCount] = useState(0);
   const [search, setSearch] = usePersistentState('search', '');
-  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', searchParams.get('status') || '');
+  const urlStatus = searchParams.get('status');
+  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', urlStatus || '');
+  const activeStatus = urlStatus !== null ? urlStatus : statusFilter;
+
+  useEffect(() => {
+    if (urlStatus !== null && urlStatus !== statusFilter) {
+      setStatusFilter(urlStatus);
+      setPage(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlStatus]);
   const [statusTarget, setStatusTarget] = useState(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [holdTarget, setHoldTarget] = useState(null);
@@ -55,7 +65,7 @@ const HostelListPage = () => {
     try {
       const endpoint = isSuperAdmin ? '/super-admin/hostels' : '/hostels';
       const { data } = await api.get(endpoint, {
-        params: { page: page + 1, limit: rowsPerPage, search: search || undefined, status: statusFilter || undefined },
+        params: { page: page + 1, limit: rowsPerPage, search: search || undefined, status: activeStatus || undefined },
       });
       const { data: list, pagination } = extractPaginated(data);
       setRows(list);
@@ -65,7 +75,7 @@ const HostelListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, search, statusFilter, enqueueSnackbar, isSuperAdmin]);
+  }, [page, rowsPerPage, search, activeStatus, enqueueSnackbar, isSuperAdmin]);
 
   useEffect(() => { fetchHostels(); }, [fetchHostels]);
 
@@ -188,10 +198,10 @@ const HostelListPage = () => {
   const columns = [
     {
       field: 'name',
-      headerName: 'Name',
+      headerName: 'Hostel',
       flex: true,
       renderCell: ({ row, value }) => (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, maxWidth: 240 }}>
           <Avatar
             src={hostelLogoSrc(row)}
             variant="rounded"
@@ -200,26 +210,25 @@ const HostelListPage = () => {
           >
             {String(value || '?').charAt(0).toUpperCase()}
           </Avatar>
-          <Typography noWrap title={value} sx={{ fontWeight: 650, fontSize: '0.9rem' }}>{value}</Typography>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography noWrap title={value} sx={{ fontWeight: 650, fontSize: '0.875rem', lineHeight: 1.25 }}>{value}</Typography>
+            <Typography noWrap variant="caption" color="text.secondary" title={row.database_name ? `DB: ${row.database_name}` : undefined} display="block">
+              {[row.code, row.city].filter(Boolean).join(' · ') || '—'}
+            </Typography>
+          </Box>
         </Box>
       ),
     },
-    { field: 'code', headerName: 'Code' },
-    { field: 'city', headerName: 'City' },
-    { field: 'capacity', headerName: 'Capacity', align: 'center' },
+    { field: 'capacity', headerName: 'Beds', align: 'center' },
     ...(isSuperAdmin ? [{
       field: 'owner',
       headerName: 'Owner',
       renderCell: ({ value }) => (
-        <Typography noWrap sx={{ fontSize: '0.875rem' }}>
+        <Typography noWrap sx={{ fontSize: '0.85rem', maxWidth: 130 }} title={value ? `${value.first_name} ${value.last_name}` : ''}>
           {value ? `${value.first_name} ${value.last_name}` : '—'}
         </Typography>
       ),
-    }, ...(rows.some((row) => row.database_name) ? [{
-      field: 'database_name',
-      headerName: 'Database',
-      renderCell: ({ value }) => value || '—',
-    }] : [])] : []),
+    }] : []),
     {
       field: 'status',
       headerName: 'Status',
@@ -282,15 +291,24 @@ const HostelListPage = () => {
       />
 
       <Box sx={{ display: 'flex', gap: 1.5, mb: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-        <SearchBar placeholder="Search hostels..." onSearch={(v) => { setSearch(v); setPage(0); }} sx={{ flex: 1, minWidth: 200 }} />
+        <SearchBar placeholder="Search hostels..." value={search} onSearch={(v) => { setSearch(v); setPage(0); }} sx={{ flex: 1, minWidth: 200 }} />
         <TextField
           select
           size="small"
           label="Status"
-          value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+          InputLabelProps={{ shrink: true }}
+          value={activeStatus}
+          onChange={(e) => {
+            const nextStatus = e.target.value;
+            setStatusFilter(nextStatus);
+            setPage(0);
+            const nextParams = new URLSearchParams(searchParams);
+            if (nextStatus) nextParams.set('status', nextStatus);
+            else nextParams.delete('status');
+            setSearchParams(nextParams, { replace: true });
+          }}
           sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          SelectProps={{ displayEmpty: true, MenuProps: atmosphereSelectMenuProps }}
         >
           <MenuItem value="">All</MenuItem>
           <MenuItem value="pending_approval">Pending Approval</MenuItem>
@@ -334,7 +352,7 @@ const HostelListPage = () => {
           );
         } : undefined}
         customActions={(row) => {
-          const quiet = { minWidth: 0, px: 0.75, py: 0.15, lineHeight: 1.4 };
+          const quiet = { minWidth: 0, px: 0.5, py: 0.15, lineHeight: 1.35, fontSize: '0.75rem' };
           return (
           <>
             <Button size="small" sx={quiet} onClick={() => navigate(`/hostels/${row.id}/media`)}>

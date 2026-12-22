@@ -30,17 +30,20 @@ const PanoramaViewer = ({ open, url, stillUrl, caption, context, onClose }) => {
   const containerRef = useRef(null);
   const viewerRef = useRef(null);
   const [failed, setFailed] = useState(false);
+  const [stillFailed, setStillFailed] = useState(false);
   const [showStill, setShowStill] = useState(false);
   const [entered, setEntered] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setFailed(false);
+      setStillFailed(false);
       setEntered(false);
       setShowStill(false);
     } else {
       const webgl = hasWebGL();
       setFailed(!webgl);
+      setStillFailed(false);
       setShowStill(prefersReducedMotion());
     }
   }, [open]);
@@ -53,32 +56,48 @@ const PanoramaViewer = ({ open, url, stillUrl, caption, context, onClose }) => {
     }
     if (!containerRef.current) return undefined;
 
-    try {
-      viewerRef.current?.destroy();
-      const viewer = new Viewer({
-        container: containerRef.current,
-        panorama: url,
-        navbar: ['zoom', 'move', 'caption', 'fullscreen'],
-        caption: caption || '360°',
-        loadingTxt: 'Loading 360°…',
-        mousewheel: true,
-        mousemove: true,
-        touchmoveTwoFingers: false,
-        keyboard: 'always',
-      });
-      viewer.addEventListener('panorama-error', () => {
+    let cancelled = false;
+    const probe = new Image();
+    probe.crossOrigin = 'anonymous';
+    probe.onerror = () => {
+      if (!cancelled) {
         setFailed(true);
-      });
-      viewerRef.current = viewer;
-    } catch {
-      setFailed(true);
-    }
+        setStillFailed(stillUrl ? stillUrl === url : true);
+      }
+    };
+    probe.onload = () => {
+      if (cancelled || !containerRef.current) return;
+      try {
+        viewerRef.current?.destroy();
+        const viewer = new Viewer({
+          container: containerRef.current,
+          panorama: url,
+          navbar: ['zoom', 'move', 'caption', 'fullscreen'],
+          caption: caption || '360°',
+          loadingTxt: 'Loading 360°…',
+          mousewheel: true,
+          mousemove: true,
+          touchmoveTwoFingers: false,
+          keyboard: 'always',
+        });
+        viewer.addEventListener('panorama-error', () => {
+          if (!cancelled) setFailed(true);
+        });
+        viewerRef.current = viewer;
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    };
+    probe.src = url;
 
     return () => {
+      cancelled = true;
+      probe.onload = null;
+      probe.onerror = null;
       viewerRef.current?.destroy();
       viewerRef.current = null;
     };
-  }, [open, entered, url, caption, showStill, failed]);
+  }, [open, entered, url, stillUrl, caption, showStill, failed]);
 
   const still = stillUrl || url;
   const heading = [caption, context].filter(Boolean).join(' · ') || '360° view';
@@ -125,22 +144,33 @@ const PanoramaViewer = ({ open, url, stillUrl, caption, context, onClose }) => {
         {failed ? (
           <Box sx={{ p: 2, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
             <Alert severity="warning" sx={{ mb: 2 }}>
-              Couldn’t open 360° view. Here’s the flat image.
+              {stillFailed
+                ? 'Couldn’t load this 360° image right now. The photo file is unavailable.'
+                : 'Couldn’t open 360° view. Here’s the flat image.'}
             </Alert>
-            {still ? (
+            {still && !stillFailed ? (
               <Box
                 component="img"
                 src={still}
                 alt={heading}
+                onError={() => setStillFailed(true)}
                 sx={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
               />
             ) : null}
           </Box>
         ) : showStill ? (
           <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
-            {still ? (
-              <Box component="img" src={still} alt={heading} sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-            ) : null}
+            {still && !stillFailed ? (
+              <Box
+                component="img"
+                src={still}
+                alt={heading}
+                onError={() => setStillFailed(true)}
+                sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+              />
+            ) : (
+              <Alert severity="warning">Image unavailable.</Alert>
+            )}
           </Box>
         ) : (
           <Box ref={containerRef} sx={{ flex: 1, minHeight: 0, touchAction: 'none' }} />

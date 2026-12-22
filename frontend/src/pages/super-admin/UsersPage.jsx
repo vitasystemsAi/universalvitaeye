@@ -40,6 +40,9 @@ const UsersPage = () => {
   const [resetResult, setResetResult] = useState(null);
   const [lockTarget, setLockTarget] = useState(null);
   const [revealedPasswords, setRevealedPasswords] = useState({});
+  const [createOwnerOpen, setCreateOwnerOpen] = useState(false);
+  const [creatingOwner, setCreatingOwner] = useState(false);
+  const [ownerForm, setOwnerForm] = useState({ first_name: '', last_name: '', email: '', password: '', phone: '' });
 
   useEffect(() => {
     api.get('/super-admin/hostels', { params: { limit: 100 } })
@@ -135,6 +138,31 @@ const UsersPage = () => {
     }
   };
 
+  const handleCreateOwner = async () => {
+    if (!ownerForm.first_name.trim() || !ownerForm.last_name.trim() || !ownerForm.email.trim() || !ownerForm.password) {
+      enqueueSnackbar('First name, last name, email, and password are required', { variant: 'warning' });
+      return;
+    }
+    setCreatingOwner(true);
+    try {
+      await api.post('/super-admin/owners', {
+        first_name: ownerForm.first_name.trim(),
+        last_name: ownerForm.last_name.trim(),
+        email: ownerForm.email.trim(),
+        password: ownerForm.password,
+        phone: ownerForm.phone.trim() || undefined,
+      });
+      enqueueSnackbar('Owner account created', { variant: 'success' });
+      setCreateOwnerOpen(false);
+      setOwnerForm({ first_name: '', last_name: '', email: '', password: '', phone: '' });
+      fetchUsers();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setCreatingOwner(false);
+    }
+  };
+
   if (loading) return <LoadingSkeleton variant="table" />;
 
   return (
@@ -143,6 +171,9 @@ const UsersPage = () => {
         title="Users & Password Reset"
         subtitle="Hostel-wise users — ID, name, password control and reset"
       >
+        <Button variant="contained" onClick={() => setCreateOwnerOpen(true)}>
+          Create Owner
+        </Button>
         <Button startIcon={<RefreshIcon />} onClick={fetchUsers} variant="outlined" sx={atmosphereOutlinedBtnSx}>
           Refresh
         </Button>
@@ -156,6 +187,7 @@ const UsersPage = () => {
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
         <SearchBar
           placeholder="Search by ID, name, email, phone..."
+          value={search}
           onSearch={(v) => setSearch(v)}
           sx={{ flex: 1, minWidth: 220 }}
         />
@@ -191,13 +223,21 @@ const UsersPage = () => {
         </TextField>
       </Box>
 
-      {groups.length === 0 && guestUsers.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: 'center' }}>
-          <Typography color="text.secondary">No hostels / users found</Typography>
-        </Paper>
-      ) : (
-        <>
-          {userTab === 'guests' && !hostelFilter && (!roleFilter || roleFilter === 'guest') && (
+      {userTab === 'guests' ? (
+        hostelFilter || (roleFilter && roleFilter !== 'guest') ? (
+          <Paper sx={{ p: 6, textAlign: 'center' }}>
+            <Typography color="text.secondary" sx={{ mb: 1.5 }}>
+              Guest logins are not tied to a hostel or non-guest role. Clear the Hostel or Role filter to view guest accounts.
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => { setHostelFilter(''); setRoleFilter(''); }}
+            >
+              Clear Filters
+            </Button>
+          </Paper>
+        ) : (
             <Accordion defaultExpanded sx={{ mb: 1.5 }}>
               <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                 <Stack direction="row" spacing={2} alignItems="center" sx={{ width: '100%', pr: 2 }} flexWrap="wrap">
@@ -260,8 +300,13 @@ const UsersPage = () => {
                 )}
               </AccordionDetails>
             </Accordion>
-          )}
-          {userTab === 'all' && groups.map((group) => (
+        )
+      ) : groups.length === 0 ? (
+        <Paper sx={{ p: 6, textAlign: 'center' }}>
+          <Typography color="text.secondary">No hostels / users found</Typography>
+        </Paper>
+      ) : (
+        groups.map((group) => (
           <Accordion key={group.hostel.id} defaultExpanded sx={{ mb: 1.5 }}>
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Stack direction="row" spacing={2} alignItems="center" sx={{ width: '100%', pr: 2 }} flexWrap="wrap">
@@ -364,7 +409,7 @@ const UsersPage = () => {
               )}
             </AccordionDetails>
           </Accordion>
-        ))}</>
+        ))
       )}
 
       <Dialog
@@ -447,6 +492,59 @@ const UsersPage = () => {
         onConfirm={handleLockToggle}
         onCancel={() => setLockTarget(null)}
       />
+
+      <Dialog open={createOwnerOpen} onClose={() => { if (!creatingOwner) setCreateOwnerOpen(false); }} maxWidth="xs" fullWidth>
+        <DialogTitle>Create Owner Account</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ mt: 1 }}>
+            <TextField
+              fullWidth
+              size="small"
+              label="First Name"
+              value={ownerForm.first_name}
+              onChange={(e) => setOwnerForm((prev) => ({ ...prev, first_name: e.target.value }))}
+            />
+            <TextField
+              fullWidth
+              size="small"
+              label="Last Name"
+              value={ownerForm.last_name}
+              onChange={(e) => setOwnerForm((prev) => ({ ...prev, last_name: e.target.value }))}
+            />
+            <TextField
+              fullWidth
+              size="small"
+              type="email"
+              label="Email"
+              value={ownerForm.email}
+              onChange={(e) => setOwnerForm((prev) => ({ ...prev, email: e.target.value }))}
+            />
+            <TextField
+              fullWidth
+              size="small"
+              type="password"
+              label="Password"
+              autoComplete="new-password"
+              value={ownerForm.password}
+              onChange={(e) => setOwnerForm((prev) => ({ ...prev, password: e.target.value }))}
+              helperText="Minimum 6 characters"
+            />
+            <TextField
+              fullWidth
+              size="small"
+              label="Phone (optional)"
+              value={ownerForm.phone}
+              onChange={(e) => setOwnerForm((prev) => ({ ...prev, phone: e.target.value }))}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCreateOwnerOpen(false)} disabled={creatingOwner}>Cancel</Button>
+          <Button variant="contained" disabled={creatingOwner} onClick={handleCreateOwner}>
+            {creatingOwner ? <CircularProgress size={20} /> : 'Create Owner'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

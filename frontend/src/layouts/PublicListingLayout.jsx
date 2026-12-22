@@ -77,7 +77,7 @@ const PublicListingLayout = () => {
                 ['Find rooms', '/search'],
                 ['Map', '/map'],
                 ['Saved', '/account/saved'],
-                ['Account', '/community'],
+                ['Community', '/community'],
               ].map(([label, path]) => (
                 <Button
                   key={path}
@@ -194,8 +194,8 @@ const PublicListingLayout = () => {
               </Typography>
             </Box>
             {[
-              ['Rooms', [['Find rooms', '/search'], ['Map', '/map'], ['Saved rooms', '/account/saved']]],
-              ['Residents', [['My stay', '/community'], ['About', '/about'], ['Privacy', '/legal/privacy'], ['Terms', '/legal/terms'], ['Cookies', '/legal/cookies']]],
+              ['Rooms', [['Find rooms', '/search'], ['Map', '/map'], ['Saved rooms', '/account/saved'], ['Download app', '/download']]],
+              ['Residents', [['Community', '/community'], ['About', '/about'], ['Privacy', '/legal/privacy'], ['Vita Eye privacy', '/legal/vita-eye'], ['Terms', '/legal/terms'], ['Cookies', '/legal/cookies']]],
               ['Owners', [['List a PG', user?.role === 'owner' ? '/hostels/new' : '/auth/login']]],
             ].map(([title, links]) => (
               <Box key={title}>
@@ -208,24 +208,26 @@ const PublicListingLayout = () => {
               </Box>
             ))}
           </Box>
-          <Typography
-            component="button"
-            type="button"
-            onClick={openLegalChoice}
-            sx={{
-              mt: 2,
-              p: 0,
-              border: 0,
-              bgcolor: 'transparent',
-              color: alpha(brand.cream, 0.78),
-              font: 'inherit',
-              cursor: 'pointer',
-              textAlign: 'left',
-              '&:hover': { color: brand.cream },
-            }}
-          >
-            Privacy choices
-          </Typography>
+          <Box sx={{ maxWidth: CONTENT_MAX, mx: 'auto', px: { xs: 2, md: 3 }, pb: 'calc(20px + env(safe-area-inset-bottom))' }}>
+            <Typography
+              component="button"
+              type="button"
+              onClick={openLegalChoice}
+              sx={{
+                p: 0,
+                border: 0,
+                bgcolor: 'transparent',
+                color: alpha(brand.cream, 0.78),
+                font: 'inherit',
+                fontSize: '0.875rem',
+                cursor: 'pointer',
+                textAlign: 'left',
+                '&:hover': { color: brand.cream },
+              }}
+            >
+              Privacy choices
+            </Typography>
+          </Box>
         </Box>
       </Box>
     </WishlistProvider>

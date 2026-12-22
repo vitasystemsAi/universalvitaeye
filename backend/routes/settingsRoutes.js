@@ -7,13 +7,13 @@ const { authorize } = require('../middleware/rbac');
 router.use(authenticate);
 
 router.get('/notifications', settingsController.getNotifications);
-router.post('/notifications/test-reminder', authorize('owner'), settingsController.sendTestReminder);
+router.post('/notifications/test-reminder', authorize('owner', 'super_admin'), settingsController.sendTestReminder);
 router.patch('/notifications/:id/read', settingsController.markNotificationRead);
 router.patch('/notifications/read-all', settingsController.markAllRead);
 
-router.get('/', authorize('owner'), settingsController.getSettings);
-router.put('/', authorize('owner'), settingsController.updateSettings);
-router.post('/supervisors', authorize('owner'), settingsController.createSupervisor);
+router.get('/', authorize('owner', 'super_admin'), settingsController.getSettings);
+router.put('/', authorize('owner', 'super_admin'), settingsController.updateSettings);
+router.post('/supervisors', authorize('owner', 'super_admin'), settingsController.createSupervisor);
 router.patch('/users/:id/lock', authorize('owner'), settingsController.lockUser);
 router.post('/users/:id/reset-password', authorize('owner'), settingsController.resetUserPassword);
 

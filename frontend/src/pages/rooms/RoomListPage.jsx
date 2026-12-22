@@ -439,6 +439,7 @@ const RoomListPage = () => {
             <SearchBar
               key={searchKey}
               placeholder="Search room number..."
+              value={search}
               onSearch={(v) => { setSearch(v); setPage(0); }}
               sx={{ '& .MuiOutlinedInput-root': { bgcolor: alpha(brand.navy, 0.04) } }}
             />

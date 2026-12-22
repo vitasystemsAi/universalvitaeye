@@ -13,7 +13,7 @@ const Row = ({ ok, label }) => (
   </Typography>
 );
 
-const VerifiedAdminPanel = ({ hostelId }) => {
+const VerifiedAdminPanel = ({ hostelId, refreshKey = 0 }) => {
   const { isSuperAdmin } = useAuth();
   const { enqueueSnackbar } = useSnackbar();
   const [criteria, setCriteria] = useState(null);
@@ -28,7 +28,7 @@ const VerifiedAdminPanel = ({ hostelId }) => {
     }
   }, [hostelId, isSuperAdmin, enqueueSnackbar]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
 
   if (!isSuperAdmin || !criteria) return null;
 

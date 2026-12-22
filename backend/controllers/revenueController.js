@@ -44,57 +44,51 @@ exports.getRevenue = async (req, res, next) => {
     }
 
     const { page, limit, offset } = getPagination(req.query);
-    let where = {
+    const { listAcross } = require('../helpers/deskDb');
+
+    let rentWhere = {
       paid_amount: { [Op.gt]: 0 },
       status: { [Op.in]: ['paid', 'partial'] },
     };
-
-    if (req.query.hostelId) where.hostel_id = Number(req.query.hostelId);
-    if (req.query.monthYear) where.month_year = req.query.monthYear;
-
+    if (req.query.hostelId) rentWhere.hostel_id = Number(req.query.hostelId);
+    if (req.query.monthYear) rentWhere.month_year = req.query.monthYear;
     if (req.query.date) {
-      where.paid_date = req.query.date;
+      rentWhere.paid_date = req.query.date;
     } else if (req.query.startDate || req.query.endDate) {
-      where.paid_date = {};
-      if (req.query.startDate) where.paid_date[Op.gte] = req.query.startDate;
-      if (req.query.endDate) where.paid_date[Op.lte] = req.query.endDate;
+      rentWhere.paid_date = {};
+      if (req.query.startDate) rentWhere.paid_date[Op.gte] = req.query.startDate;
+      if (req.query.endDate) rentWhere.paid_date[Op.lte] = req.query.endDate;
     }
+    rentWhere = await require('../helpers/hostelAccess').applyHostelScope(req, rentWhere);
+    const hostelScope = rentWhere.hostel_id || null;
 
-    where = await require('../helpers/hostelAccess').applyHostelScope(req, where);
-    const hostelScope = where.hostel_id || null;
-
-    const { count, rows } = await RentPayment.findAndCountAll({
-      where,
+    const allPaid = await listAcross(req, 'RentPayment', (ctx) => ({
+      where: rentWhere,
       include: [
-        { model: Tenant, as: 'tenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name', 'email', 'phone'] }] },
-        { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
-        { model: Room, as: 'room', attributes: ['id', 'room_number'] },
-      ],
+        ctx.models.Tenant ? { model: ctx.models.Tenant, as: 'tenant', required: false } : null,
+        ctx.models.Hostel ? { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false } : null,
+        ctx.models.Room ? { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false } : null,
+      ].filter(Boolean),
       order: getSort(req.query, ['paid_date', 'updated_at', 'created_at']),
-      limit,
-      offset,
-    });
+    }));
+    allPaid.sort((a, b) => String(b.paid_date || b.updated_at || '').localeCompare(String(a.paid_date || a.updated_at || '')));
+
+    const count = allPaid.length;
+    const rows = allPaid.slice(offset, offset + limit);
 
     const today = dayjs().format('YYYY-MM-DD');
     const monthStart = dayjs().startOf('month').format('YYYY-MM-DD');
     const monthEnd = dayjs().endOf('month').format('YYYY-MM-DD');
 
-    const sumPaid = async (extraWhere = {}) => {
-      const [row] = await RentPayment.findAll({
-        where: { ...where, ...extraWhere },
-        attributes: [[fn('COALESCE', fn('SUM', col('paid_amount')), 0), 'total']],
-        raw: true,
-      });
-      return parseFloat(row?.total || 0);
-    };
-
-    const totalIncome = await sumPaid();
-    const thisMonthRevenue = await sumPaid({
-      paid_date: { [Op.between]: [monthStart, monthEnd] },
-    });
-    const todayRevenue = await sumPaid({ paid_date: today });
-    const paidInvoices = await RentPayment.count({ where: { ...where, status: 'paid' } });
-    const partialInvoices = await RentPayment.count({ where: { ...where, status: 'partial' } });
+    const sumPaidRows = (list) => list.reduce((total, r) => total + (parseFloat(r.paid_amount) || 0), 0);
+    const totalIncome = sumPaidRows(allPaid);
+    const thisMonthRevenue = sumPaidRows(allPaid.filter((r) => {
+      const d = String(r.paid_date || '').slice(0, 10);
+      return d >= monthStart && d <= monthEnd;
+    }));
+    const todayRevenue = sumPaidRows(allPaid.filter((r) => String(r.paid_date || '').slice(0, 10) === today));
+    const paidInvoices = allPaid.filter((r) => r.status === 'paid').length;
+    const partialInvoices = allPaid.filter((r) => r.status === 'partial').length;
 
     const expenseWhere = {};
     if (hostelScope) expenseWhere.hostel_id = hostelScope;
@@ -108,12 +102,8 @@ exports.getRevenue = async (req, res, next) => {
 
     let totalExpenditure = 0;
     try {
-      const [expenseRow] = await Expense.findAll({
-        where: expenseWhere,
-        attributes: [[fn('COALESCE', fn('SUM', col('amount')), 0), 'total']],
-        raw: true,
-      });
-      totalExpenditure = parseFloat(expenseRow?.total || 0);
+      const expenseRows = await listAcross(req, 'Expense', () => ({ where: expenseWhere }));
+      totalExpenditure = expenseRows.reduce((total, r) => total + (parseFloat(r.amount) || 0), 0);
     } catch {
       totalExpenditure = 0;
     }
@@ -129,45 +119,40 @@ exports.getRevenue = async (req, res, next) => {
         if (req.query.startDate) refundWhere.transaction_date[Op.gte] = req.query.startDate;
         if (req.query.endDate) refundWhere.transaction_date[Op.lte] = req.query.endDate;
       }
-      const [refundRow] = await FinanceTransaction.findAll({
-        where: refundWhere,
-        attributes: [[fn('COALESCE', fn('SUM', col('amount')), 0), 'total']],
-        raw: true,
-      });
-      bookingRefunds = parseFloat(refundRow?.total || 0);
+      const refundRows = await listAcross(req, 'FinanceTransaction', () => ({ where: refundWhere }));
+      bookingRefunds = refundRows.reduce((total, r) => total + (parseFloat(r.amount) || 0), 0);
     } catch {
       bookingRefunds = 0;
     }
     totalExpenditure += bookingRefunds;
 
     const netRevenue = totalIncome - totalExpenditure;
-    const monthly = await RentPayment.findAll({
-      where,
-      attributes: [
-        'month_year',
-        [fn('COALESCE', fn('SUM', col('paid_amount')), 0), 'total'],
-        [fn('COUNT', col('id')), 'count'],
-      ],
-      group: ['month_year'],
-      order: [['month_year', 'ASC']],
-      raw: true,
+    const monthlyMap = new Map();
+    allPaid.forEach((r) => {
+      const key = r.month_year || (r.paid_date ? String(r.paid_date).slice(0, 7) : 'unknown');
+      const cur = monthlyMap.get(key) || { month_year: key, total: 0, count: 0 };
+      cur.total += parseFloat(r.paid_amount) || 0;
+      cur.count += 1;
+      monthlyMap.set(key, cur);
     });
+    const monthly = [...monthlyMap.values()].sort((a, b) => String(a.month_year).localeCompare(String(b.month_year)));
 
     let ledger = [];
     try {
       const ledgerWhere = { type: 'income', category: 'rent' };
-      if (where.hostel_id) ledgerWhere.hostel_id = where.hostel_id;
+      if (rentWhere.hostel_id) ledgerWhere.hostel_id = rentWhere.hostel_id;
       if (req.query.startDate || req.query.endDate) {
         ledgerWhere.transaction_date = {};
         if (req.query.startDate) ledgerWhere.transaction_date[Op.gte] = req.query.startDate;
         if (req.query.endDate) ledgerWhere.transaction_date[Op.lte] = req.query.endDate;
       }
-      ledger = await FinanceTransaction.findAll({
+      const ledgerRows = await listAcross(req, 'FinanceTransaction', (ctx) => ({
         where: ledgerWhere,
-        include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
+        include: [{ model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false }],
         order: [['transaction_date', 'DESC'], ['id', 'DESC']],
         limit: 50,
-      });
+      }));
+      ledger = ledgerRows.slice(0, 50);
     } catch {
       ledger = [];
     }

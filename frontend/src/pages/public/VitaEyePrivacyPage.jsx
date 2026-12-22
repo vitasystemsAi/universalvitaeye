@@ -29,7 +29,7 @@ const VitaEyePrivacyPage = () => {
     <Box sx={{ maxWidth: 720 }}>
       <Typography variant="h4" fontWeight={750} sx={{ mb: 1 }}>Vita Eye privacy</Typography>
       <Typography color="text.secondary" sx={{ mb: 2 }}>
-        Version {policy?.version || 'pkg-012.v1'}
+        Version {policy?.version && !/^pkg-/i.test(policy.version) ? policy.version : '1.0'}
       </Typography>
       {error ? <Alert severity="error">{error}</Alert> : (
         <Card>

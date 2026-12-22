@@ -1046,7 +1046,12 @@ const SearchPage = () => {
         </Box>
       </Box>
 
-      <Drawer anchor="left" open={filtersOpen} onClose={() => setFiltersOpen(false)}>
+      <Drawer
+        anchor="left"
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        PaperProps={{ sx: { bgcolor: '#fff', color: brand.ink } }}
+      >
         <Box sx={{ width: 300, p: 2 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
             <Typography fontWeight={800}>Filters</Typography>
@@ -1091,7 +1096,13 @@ const SearchPage = () => {
             disabled={!compare.canCompare}
             variant="contained"
             size="small"
-            sx={{ bgcolor: '#fff', color: `${brand.navy} !important`, fontWeight: 800, '&:hover': { bgcolor: brand.mist } }}
+            sx={{
+              bgcolor: '#fff',
+              color: `${brand.navy} !important`,
+              fontWeight: 800,
+              '&:hover': { bgcolor: brand.mist },
+              '&.Mui-disabled': { bgcolor: 'rgba(255,255,255,0.18)', color: 'rgba(255,255,255,0.78) !important' },
+            }}
           >
             Compare
           </Button>

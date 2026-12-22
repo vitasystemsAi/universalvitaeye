@@ -84,7 +84,7 @@ const PlansPage = () => {
     <Box>
       <PageHeader
         title="Owner packages"
-        subtitle="Regular, Silver, and Gold live in master `plans` — not hard-coded rupees. Leave a period empty to keep that checkout off. GST is on the owner invoice, not guest bookings."
+        subtitle="Regular, Silver, and Gold live in the master plans catalog — not hard-coded rupees. Leave a period empty to keep that checkout off. GST is on the owner invoice, not guest bookings."
       />
       <Grid container spacing={2}>
         {plans.map((row) => {
@@ -128,7 +128,7 @@ const PlansPage = () => {
                     value={form.yearly_discount_pct}
                     onChange={(event) => patchForm(row.code, 'yearly_discount_pct', event.target.value)}
                     helperText="Display only — yearly INR is the billed amount"
-                    sx={{ mb: 1.5 }}
+                    sx={{ mb: 2 }}
                   />
                   <TextField
                     fullWidth

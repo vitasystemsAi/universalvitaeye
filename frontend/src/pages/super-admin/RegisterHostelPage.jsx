@@ -268,6 +268,8 @@ const RegisterHostelPage = () => {
                   render={({ field }) => (
                     <Autocomplete
                       freeSolo
+                      openOnFocus
+                      forcePopupIcon={areas.length > 0}
                       options={areas}
                       value={field.value || ''}
                       onChange={(_, value) => field.onChange(value || '')}
@@ -280,7 +282,7 @@ const RegisterHostelPage = () => {
                           {...params}
                           fullWidth
                           label="Area"
-                          helperText={areas.length ? 'Official post offices for this pincode. A typed area is kept.' : 'Enter the pincode to load official areas'}
+                          helperText={areas.length ? `Official post offices (${areas.length}) for this pincode. A typed area is kept.` : 'Enter the pincode to load official areas'}
                         />
                       )}
                     />
@@ -292,7 +294,7 @@ const RegisterHostelPage = () => {
                   name="gender_policy"
                   control={control}
                   render={({ field }) => (
-                    <TextField select fullWidth label="Guest gender" {...field}>
+                    <TextField select fullWidth label="Guest gender" InputLabelProps={{ shrink: true }} {...field}>
                       <MenuItem value="unisex">Unisex / co-ed</MenuItem>
                       <MenuItem value="male">Men</MenuItem>
                       <MenuItem value="female">Women</MenuItem>

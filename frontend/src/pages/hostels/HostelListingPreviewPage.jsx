@@ -11,6 +11,7 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import PanoramaViewer from '../../components/media/PanoramaViewer';
 import DescriptionDraftPanel from '../../components/listings/DescriptionDraftPanel';
 import OwnerKycPanel from '../../components/listings/OwnerKycPanel';
+import SafetyClaimsAdminPanel from '../../components/listings/SafetyClaimsAdminPanel';
 import VerifiedAdminPanel from '../../components/listings/VerifiedAdminPanel';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
@@ -36,6 +37,7 @@ const HostelListingPreviewPage = () => {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
   const [viewing, setViewing] = useState(null);
+  const [kycRefreshKey, setKycRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,8 +143,9 @@ const HostelListingPreviewPage = () => {
         ))}
       </Box>
 
-      {marketplace ? <VerifiedAdminPanel hostelId={id} /> : null}
-      {marketplace ? <OwnerKycPanel hostelId={id} /> : null}
+      {marketplace ? <VerifiedAdminPanel hostelId={id} refreshKey={kycRefreshKey} /> : null}
+      {marketplace ? <OwnerKycPanel hostelId={id} onStatusChange={() => setKycRefreshKey((k) => k + 1)} /> : null}
+      {marketplace ? <SafetyClaimsAdminPanel hostelId={id} /> : null}
       {marketplace ? <DescriptionDraftPanel hostelId={id} /> : null}
 
       <Card sx={{ mt: marketplace ? 2 : 0 }}>
@@ -172,8 +175,29 @@ const HostelListingPreviewPage = () => {
                     component="img"
                     src={getMediaUrl(item.thumb_url || item.url)}
                     alt={item.caption || `${hostel?.name || 'Hostel'} photo`}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.style.display = 'none';
+                      if (e.currentTarget.nextElementSibling) {
+                        e.currentTarget.nextElementSibling.style.display = 'flex';
+                      }
+                    }}
                     sx={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }}
                   />
+                  <Box
+                    sx={{
+                      display: 'none',
+                      width: '100%',
+                      height: 140,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      bgcolor: alpha(brand.navy, 0.05),
+                      color: 'text.secondary',
+                      fontSize: '0.75rem',
+                    }}
+                  >
+                    Image unavailable
+                  </Box>
                   <Box sx={{ px: 1, py: 0.75 }}>
                     <Typography variant="caption" color="text.secondary" noWrap display="block">
                       {item.caption

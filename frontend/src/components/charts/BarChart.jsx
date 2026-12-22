@@ -77,7 +77,7 @@ const BarChart = ({
           maxRotation: 0,
           autoSkip: true,
           font: { size: 11, weight: 500 },
-          callback: horizontal && currency ? formatAxisRupee : undefined,
+          ...(horizontal && currency ? { callback: formatAxisRupee } : {}),
         },
       },
       y: {
@@ -90,7 +90,7 @@ const BarChart = ({
         ticks: {
           color: theme.palette.text.secondary,
           font: { size: 11 },
-          callback: !horizontal && currency ? formatAxisRupee : undefined,
+          ...(!horizontal && currency ? { callback: formatAxisRupee } : {}),
         },
         beginAtZero: true,
         grace: '8%',

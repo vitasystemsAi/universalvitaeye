@@ -30,6 +30,7 @@ router.post('/hostels/:id/safety-claims/reject', safetyClaimsController.reject);
 router.patch('/hostels/:id/features', superAdminController.updateFeatures);
 router.get('/plans', ownerPlanController.catalog);
 router.put('/plans/:code', ownerPlanController.updateCatalog);
+router.get('/subscriptions', ownerPlanController.subscriptions);
 router.post('/hostels/:id/plan', ownerPlanController.assign);
 router.post('/hostels/:id/approve', superAdminController.approveHostel);
 router.post('/hostels/:id/reject', superAdminController.rejectHostel);

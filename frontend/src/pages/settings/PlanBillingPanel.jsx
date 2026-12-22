@@ -2,6 +2,8 @@
  * PKG-006 — Settings → Plan. Copy from docs/17. Downgrade to Regular unpublishes.
  */
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import dayjs from 'dayjs';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, MenuItem, Table, TableBody, TableCell, TableHead,
@@ -23,9 +25,16 @@ const PLAN_COPY = {
 const RANK = { regular: 0, silver: 1, gold: 2 };
 const money = (value) => (value == null ? 'TBD' : formatCurrency(value));
 const periodLabel = (period) => (period === 'year' ? 'Yearly' : period === 'month' ? 'Monthly' : 'Period not set');
+const fmtDate = (value) => (value ? dayjs(value).format('DD/MM/YYYY') : '—');
+const daysRemaining = (value) => {
+  if (!value) return null;
+  return dayjs(value).startOf('day').diff(dayjs().startOf('day'), 'day');
+};
 
 const PlanBillingPanel = () => {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const initialHostelParam = searchParams.get('hostelId');
   const { enqueueSnackbar } = useSnackbar();
   const [hostels, setHostels] = useState([]);
   const [hostelId, setHostelId] = useState('');
@@ -38,17 +47,21 @@ const PlanBillingPanel = () => {
 
   useEffect(() => {
     let cancelled = false;
-    api.get('/hostels', { params: { limit: 50 } })
+    api.get('/hostels', { params: { limit: 100 } })
       .then(({ data }) => {
         if (cancelled) return;
         const { data: list } = extractPaginated(data);
         setHostels(list);
-        if (list[0]?.id) setHostelId(String(list[0].id));
+        if (initialHostelParam && list.some((h) => String(h.id) === String(initialHostelParam))) {
+          setHostelId(String(initialHostelParam));
+        } else if (list[0]?.id) {
+          setHostelId(String(list[0].id));
+        }
       })
       .catch((err) => enqueueSnackbar(getErrorMessage(err), { variant: 'error' }))
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [enqueueSnackbar]);
+  }, [enqueueSnackbar, initialHostelParam]);
 
   useEffect(() => {
     if (!hostelId) return undefined;
@@ -191,6 +204,41 @@ const PlanBillingPanel = () => {
                 ? ` · ${payload.plan_status === 'comp' ? 'Comp until' : 'Paid until'} ${String(payload.plan_expires_at).slice(0, 10)}`
                 : ' · Complimentary or unpaid starter'}
             </Typography>
+            <Grid container spacing={1.5} sx={{ mt: 1.25 }}>
+              {[
+                { label: 'Start Date', value: fmtDate(payload.plan_starts_at) },
+                { label: payload.plan_status === 'comp' ? 'Comp Until' : 'End / Paid Until', value: fmtDate(payload.plan_expires_at) },
+                { label: 'Grace Ends', value: fmtDate(payload.plan_grace_ends_at) },
+                {
+                  label: 'Days Left',
+                  value: (() => {
+                    const days = daysRemaining(payload.plan_expires_at);
+                    if (days == null) return '—';
+                    if (days < 0) return `Expired (${Math.abs(days)}d ago)`;
+                    if (days === 0) return 'Expires today';
+                    return `${days} day${days === 1 ? '' : 's'}`;
+                  })(),
+                  color: (() => {
+                    const days = daysRemaining(payload.plan_expires_at);
+                    if (days == null) return 'default';
+                    if (days < 0) return 'error';
+                    if (days <= 14) return 'warning';
+                    return 'success';
+                  })(),
+                },
+              ].map((item) => (
+                <Grid item xs={6} sm={3} key={item.label}>
+                  <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: 'rgba(11,29,58,0.03)', border: '1px solid', borderColor: 'divider' }}>
+                    <Typography variant="caption" color="text.secondary" display="block">{item.label}</Typography>
+                    {item.color ? (
+                      <Chip size="small" color={item.color} label={item.value} sx={{ mt: 0.5 }} />
+                    ) : (
+                      <Typography variant="body2" fontWeight={700} sx={{ mt: 0.25 }}>{item.value}</Typography>
+                    )}
+                  </Box>
+                </Grid>
+              ))}
+            </Grid>
             {payload.plan_status === 'grace' && (
               <Typography variant="body2" color="warning.main" sx={{ mt: 1 }}>
                 Renewal is in grace. Pay this package to stay live. After grace the PG drops to Regular.
@@ -306,6 +354,38 @@ const PlanBillingPanel = () => {
               <TableCell align="right">{formatCurrency(row.gst_amount)} ({row.gst_pct}%)</TableCell>
               <TableCell align="right">{formatCurrency(row.total)}</TableCell>
               <TableCell>{row.status}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+
+      <Typography fontWeight={700} sx={{ mt: 3, mb: 1 }}>Subscription history</Typography>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>Package</TableCell>
+            <TableCell>Period</TableCell>
+            <TableCell>Status</TableCell>
+            <TableCell>Start Date</TableCell>
+            <TableCell>End Date</TableCell>
+            <TableCell>Grace Ends</TableCell>
+            <TableCell align="right">Amount (incl. GST)</TableCell>
+            <TableCell>Notes / Reason</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {(payload?.subscriptions || []).length === 0 ? (
+            <TableRow><TableCell colSpan={8}>No subscription history recorded yet.</TableCell></TableRow>
+          ) : payload.subscriptions.map((row) => (
+            <TableRow key={row.id}>
+              <TableCell sx={{ fontWeight: 600 }}>{String(row.plan || '').toUpperCase()}</TableCell>
+              <TableCell>{periodLabel(row.period)}</TableCell>
+              <TableCell><Chip size="small" variant="outlined" label={row.status} /></TableCell>
+              <TableCell>{fmtDate(row.starts_at)}</TableCell>
+              <TableCell>{fmtDate(row.expires_at)}</TableCell>
+              <TableCell>{fmtDate(row.grace_ends_at)}</TableCell>
+              <TableCell align="right">{row.amount_inc_gst != null ? formatCurrency(row.amount_inc_gst) : 'Comp'}</TableCell>
+              <TableCell>{row.notes || '—'}</TableCell>
             </TableRow>
           ))}
         </TableBody>

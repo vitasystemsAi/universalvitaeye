@@ -202,8 +202,10 @@ export const ROUTE_ACCESS = {
   super_admin: [
     '/dashboard', '/hostels', '/booking-requests', '/listing-analytics', '/super-admin', '/settings', '/profile', '/notifications',
     '/super-admin/plans',
+    '/super-admin/subscriptions',
     '/super-admin/vita-eye',
     '/super-admin/logs',
+    '/super-admin/operations',
     '/gate',
   ],
   owner: [
@@ -237,8 +239,10 @@ export const NAV_ITEMS = [
   { label: 'Register Hostel', path: '/super-admin/register-hostel', icon: 'Business', roles: ['super_admin'] },
   { label: 'Users', path: '/super-admin/users', icon: 'People', roles: ['super_admin'] },
   { label: 'Owner packages', path: '/super-admin/plans', icon: 'CardMembership', roles: ['super_admin'] },
+  { label: 'Subscriptions', path: '/super-admin/subscriptions', icon: 'Receipt', roles: ['super_admin'] },
   { label: 'Vita Eye support', path: '/super-admin/vita-eye', icon: 'SupportAgent', roles: ['super_admin'] },
   { label: 'Application Logs', path: '/super-admin/logs', icon: 'ReportProblem', roles: ['super_admin'] },
+  { label: 'Moderation & CMS', path: '/super-admin/operations', icon: 'Assessment', roles: ['super_admin'] },
   { label: 'Rooms', path: '/rooms', icon: 'MeetingRoom', roles: ['owner', 'supervisor'] },
   { label: 'Tenants', path: '/tenants', icon: 'People', roles: ['owner', 'supervisor'] },
   { label: 'Rent', path: '/rent', icon: 'Payments', roles: ['owner', 'supervisor', 'tenant'] },
@@ -254,7 +258,7 @@ export const NAV_ITEMS = [
   { label: 'Inventory', path: '/inventory', icon: 'Inventory', roles: ['owner', 'supervisor'] },
   { label: 'Gate', path: '/gate', icon: 'SensorDoor', roles: ['super_admin', 'owner', 'supervisor', 'staff'] },
   { label: 'Reports', path: '/reports', icon: 'Assessment', roles: ['owner', 'supervisor'] },
-  { label: 'Settings', path: '/settings', icon: 'Settings', roles: ['owner'] },
+  { label: 'Settings', path: '/settings', icon: 'Settings', roles: ['super_admin', 'owner'] },
   { label: 'Profile', path: '/profile', icon: 'Person', roles: ['super_admin', 'owner', 'supervisor', 'tenant', 'staff'] },
 ];
 

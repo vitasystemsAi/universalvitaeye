@@ -713,11 +713,18 @@ const changePlan = async ({ hostel, user, plan, period, confirmUnpublish, req })
 const getHostelPlan = async ({ hostel, user }) => {
   assertOwnerOf(user, hostel);
   const catalog = await listCatalog({ activeOnly: user.role !== 'super_admin' });
-  const invoices = await OwnerInvoice.findAll({
-    where: { hostel_id: hostel.id },
-    order: [['id', 'DESC']],
-    limit: 12,
-  });
+  const [invoices, subscriptions] = await Promise.all([
+    OwnerInvoice.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['id', 'DESC']],
+      limit: 12,
+    }),
+    OwnerSubscription.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['id', 'DESC']],
+      limit: 20,
+    }),
+  ]);
   return {
     ...hostelPlanPayload(hostel, catalog),
     invoices: invoices.map((row) => ({
@@ -734,7 +741,97 @@ const getHostelPlan = async ({ hostel, user }) => {
       period_start: row.period_start,
       period_end: row.period_end,
     })),
+    subscriptions: subscriptions.map((row) => ({
+      id: row.id,
+      plan: row.plan_code,
+      period: row.period,
+      status: row.status,
+      starts_at: row.starts_at,
+      expires_at: row.expires_at,
+      grace_ends_at: row.grace_ends_at,
+      amount_ex_gst: row.amount_ex_gst != null ? Number(row.amount_ex_gst) : null,
+      gst_pct: row.gst_pct != null ? Number(row.gst_pct) : null,
+      gst_amount: row.gst_amount != null ? Number(row.gst_amount) : null,
+      amount_inc_gst: row.amount_inc_gst != null ? Number(row.amount_inc_gst) : null,
+      notes: row.notes || null,
+      created_at: row.created_at || row.createdAt || null,
+    })),
   };
+};
+
+const listSubscriptions = async ({ user, demo = false } = {}) => {
+  if (user?.role !== 'super_admin') httpError(403, 'Forbidden');
+  const where = {};
+  if (!demo) {
+    where[Op.and] = [
+      { [Op.or]: [{ code: null }, { code: { [Op.notLike]: 'VSDEM%' } }] },
+      { [Op.or]: [{ code: null }, { code: { [Op.ne]: 'NPH001' } }] },
+      { [Op.or]: [{ name: null }, { name: { [Op.notLike]: '%Vita Stay Premium Hostel%' } }] },
+    ];
+  }
+  const [hostels, historyRows] = await Promise.all([
+    Hostel.findAll({
+      where,
+      include: [{ model: User, as: 'owner', attributes: ['id', 'first_name', 'last_name', 'email', 'phone'] }],
+      order: [['name', 'ASC']],
+    }),
+    OwnerSubscription.findAll({
+      include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name', 'code'] }],
+      order: [['id', 'DESC']],
+      limit: 100,
+    }),
+  ]);
+  const today = dayjs().startOf('day');
+  const items = hostels.map((h) => {
+    const status = statusOf(h);
+    const expires = h.plan_expires_at ? dayjs(h.plan_expires_at).startOf('day') : null;
+    const daysLeft = expires ? expires.diff(today, 'day') : null;
+    return {
+      hostel_id: h.id,
+      name: h.name,
+      code: h.code,
+      city: h.city,
+      hostel_status: h.status,
+      listing_published: Boolean(h.listing_published),
+      owner: h.owner ? {
+        id: h.owner.id,
+        name: `${h.owner.first_name || ''} ${h.owner.last_name || ''}`.trim(),
+        email: h.owner.email,
+        phone: h.owner.phone,
+      } : null,
+      plan: planOf(h),
+      plan_period: h.plan_period || null,
+      plan_status: status,
+      plan_starts_at: h.plan_starts_at || null,
+      plan_expires_at: h.plan_expires_at || null,
+      plan_grace_ends_at: h.plan_grace_ends_at || null,
+      days_left: daysLeft,
+    };
+  });
+  const summary = {
+    total: items.length,
+    active: items.filter((r) => r.plan_status === 'active').length,
+    comp: items.filter((r) => r.plan_status === 'comp').length,
+    grace: items.filter((r) => r.plan_status === 'grace').length,
+    lapsed: items.filter((r) => r.plan_status === 'lapsed').length,
+    expiring_soon: items.filter((r) => r.days_left != null && r.days_left >= 0 && r.days_left <= 14).length,
+  };
+  const history = historyRows.map((row) => ({
+    id: row.id,
+    hostel_id: row.hostel_id,
+    hostel_name: row.hostel?.name || `Hostel #${row.hostel_id}`,
+    hostel_code: row.hostel?.code || null,
+    plan: row.plan_code,
+    period: row.period,
+    status: row.status,
+    starts_at: row.starts_at,
+    expires_at: row.expires_at,
+    grace_ends_at: row.grace_ends_at,
+    amount_inc_gst: row.amount_inc_gst != null ? Number(row.amount_inc_gst) : null,
+    notes: row.notes || null,
+    created_at: row.created_at || row.createdAt || null,
+  }));
+  return { summary, items, history };
 };
 
 const updateCatalogPlan = async ({ user, code, body }) => {
@@ -797,6 +894,7 @@ module.exports = {
   lapseToRegular,
   processPlanRenewals,
   getHostelPlan,
+  listSubscriptions,
   changePlan,
   updateCatalogPlan,
   entitlementsOf,

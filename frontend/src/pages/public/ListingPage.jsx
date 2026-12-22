@@ -37,6 +37,7 @@ import { listingThumbSrc } from '../../components/media/mediaHelpers';
 import { demoImage, useStandIn } from '../../utils/demoImages';
 import PhotoLightbox from '../../components/media/PhotoLightbox';
 import PanoramaViewer from '../../components/media/PanoramaViewer';
+import ListingTrustPanel from '../../components/listings/ListingTrustPanel';
 import WalkthroughVideoPlayer from '../../components/media/WalkthroughVideoPlayer';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import useAuth from '../../hooks/useAuth';
@@ -706,8 +707,8 @@ const ListingPage = () => {
                           {row.is_ac ? ' AC' : ''}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
-                          {full ? 'Full' : `${vacant} beds left`}
-                          {row.beds_total ? ` · ${row.beds_total} beds` : ''}
+                          {full ? 'Full' : `${vacant} ${vacant === 1 ? 'bed' : 'beds'} left`}
+                          {row.beds_total ? ` · ${row.beds_total} ${row.beds_total === 1 ? 'bed' : 'beds'}` : ''}
                         </Typography>
                         {full && !preview && (
                           <Box sx={{ mt: 0.75 }}>
@@ -766,6 +767,7 @@ const ListingPage = () => {
               }}
             />
           </Box>
+          {!preview && <ListingTrustPanel idOrSlug={idOrSlug} hostelName={localized.name} />}
         </Box>
 
         {/* Sticky booking panel */}

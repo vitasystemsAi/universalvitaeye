@@ -237,20 +237,19 @@ const ApplicationLogsPage = () => {
       <PageHeader
         title="Application Logs"
         subtitle="Track backend API errors and client-side browser crashes to diagnose when, where, and why issues occur."
-        actions={(
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            <Button variant="outlined" size="small" startIcon={<DownloadOutlinedIcon />} disabled={!logs.length} onClick={exportCsv}>
-              Export CSV
-            </Button>
-            <Button variant="outlined" size="small" color="error" startIcon={<DeleteSweepOutlinedIcon />} onClick={cleanupOld}>
-              Clean 30d+
-            </Button>
-            <Button variant="contained" size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
-              Refresh
-            </Button>
-          </Stack>
-        )}
-      />
+      >
+        <Stack direction="row" spacing={1} flexWrap="wrap">
+          <Button variant="outlined" size="small" startIcon={<DownloadOutlinedIcon />} disabled={!logs.length} onClick={exportCsv}>
+            Export CSV
+          </Button>
+          <Button variant="outlined" size="small" color="error" startIcon={<DeleteSweepOutlinedIcon />} onClick={cleanupOld}>
+            Clean 30d+
+          </Button>
+          <Button variant="contained" size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
+            Refresh
+          </Button>
+        </Stack>
+      </PageHeader>
 
       <Grid container spacing={2} sx={{ mb: 2 }}>
         {kpis.map((item) => (
@@ -328,7 +327,7 @@ const ApplicationLogsPage = () => {
 
       <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
         <TableContainer>
-          <Table size="small">
+          <Table size="small" sx={{ '& td, & th': { px: 1 } }}>
             <TableHead>
               <TableRow>
                 <TableCell>
@@ -397,7 +396,7 @@ const ApplicationLogsPage = () => {
                       <Chip size="small" variant="outlined" label={row.source === 'frontend' ? 'Frontend' : 'Backend'} />
                     </TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>{row.status_code || '—'}</TableCell>
-                    <TableCell sx={{ maxWidth: 220 }}>
+                    <TableCell sx={{ maxWidth: 180 }}>
                       <Typography variant="caption" fontWeight={700} color="primary.main" sx={{ mr: 0.5 }}>
                         {row.method || 'UI'}
                       </Typography>
@@ -405,7 +404,7 @@ const ApplicationLogsPage = () => {
                         {row.url || '—'}
                       </Typography>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 320 }}>
+                    <TableCell sx={{ maxWidth: 230 }}>
                       <Typography variant="caption" fontWeight={700} color="text.secondary" display="block">
                         {row.error_name || 'Error'}
                       </Typography>

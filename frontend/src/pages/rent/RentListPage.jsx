@@ -390,6 +390,7 @@ const RentListPage = () => {
       <FilterToolbar>
         <SearchBar
           placeholder="Search tenant, phone, room, invoice no..."
+          value={search}
           onSearch={(v) => { setSearch(v.trim()); setPage(0); }}
           sx={{ flex: '1 1 220px', minWidth: 200, maxWidth: 360 }}
         />

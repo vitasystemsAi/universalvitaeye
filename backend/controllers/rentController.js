@@ -50,7 +50,7 @@ const invoiceInfo = (p) => ({
   tenant_name: p?.tenant?.full_name?.trim()
     || `${p?.tenant?.user?.first_name || ''} ${p?.tenant?.user?.last_name || ''}`.trim()
     || '—',
-  tenant_phone: p?.tenant?.user?.phone || '',
+  tenant_phone: p?.tenant?.phone || p?.tenant?.user?.phone || '',
   hostel_name: p?.hostel?.name || '—',
   room_number: p?.room?.room_number || '—',
 });
@@ -136,7 +136,8 @@ exports.getAll = async (req, res, next) => {
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     if (ownedIds && req.user?.role !== 'tenant') return listOwnedRent(req, res, ownedIds);
 
-    await runRentCycle().catch(() => {});
+    // Run rent cycle in the background so list requests don't block on N+1 invoice generation.
+    runRentCycle().catch(() => {});
     const { page, limit, offset } = getPagination(req.query);
     let where = {};
     if (req.query.hostelId) where.hostel_id = req.query.hostelId;
@@ -933,11 +934,22 @@ exports.getHistory = async (req, res, next) => {
  */
 exports.getDueTracker = async (req, res, next) => {
   try {
-    await runRentCycle().catch(() => {});
+    // Run rent cycle in the background so list requests don't block on N+1 invoice generation.
+    runRentCycle().catch(() => {});
     const where = { status: { [Op.in]: UNPAID_STATUSES } };
     if (req.query.hostelId) where.hostel_id = Number(req.query.hostelId);
+    await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
-    const rows = await RentPayment.findAll({ where, include: LIST_INCLUDES(), order: [['due_date', 'ASC']] });
+    const rows = await require('../helpers/deskDb').listAcross(req, 'RentPayment', (ctx) => ({
+      where,
+      include: [
+        ctx.models.Tenant ? { model: ctx.models.Tenant, as: 'tenant', required: false } : null,
+        ctx.models.Hostel ? { model: ctx.models.Hostel, as: 'hostel', attributes: ['id', 'name'], required: false } : null,
+        ctx.models.Room ? { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false } : null,
+      ].filter(Boolean),
+      order: [['due_date', 'ASC']],
+    }));
+    rows.sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')));
     const today = dayjs().startOf('day');
     const buckets = { reminder: [], pending: [], overdue: [] };
     const byTenant = new Map();
@@ -965,6 +977,7 @@ exports.getDueTracker = async (req, res, next) => {
 
       buckets[bucket].push({
         id: p.id,
+        hostel_id: p.hostel_id,
         tenant_id: p.tenant_id,
         due_date: p.due_date,
         original_due_date: p.original_due_date,

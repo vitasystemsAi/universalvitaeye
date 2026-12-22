@@ -136,6 +136,7 @@ const SuperAdminDashboard = () => {
                 select
                 size="small"
                 label="Format"
+                InputLabelProps={{ shrink: true }}
                 value={exportFormat}
                 onChange={(e) => setExportFormat(e.target.value)}
                 sx={{ minWidth: 110 }}
@@ -164,14 +165,14 @@ const SuperAdminDashboard = () => {
           mb: 2,
         }}
       >
-        <StatCard title="Total Hostels" value={stats.totalHostels || 0} icon={BusinessIcon} color="primary" />
-        <StatCard title="Active Hostels" value={stats.activeHostels || 0} icon={CheckCircleIcon} color="success" />
-        <StatCard title="Pending Approval" value={stats.pendingApprovalHostels || 0} icon={HourglassTopIcon} color="warning" />
-        <StatCard title="On Hold" value={stats.onHoldHostels || 0} icon={PauseCircleIcon} color="warning" />
-        <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" />
-        <StatCard title="Users" value={stats.totalUsers || 0} icon={PeopleIcon} color="primary" />
-        <StatCard title="Active Tenants" value={stats.totalTenants || 0} icon={HotelIcon} color="success" />
-        <StatCard title="Pending Rent" value={formatCurrency(stats.pendingRent)} icon={PaymentsIcon} color="warning" />
+        <StatCard title="Total Hostels" value={stats.totalHostels || 0} icon={BusinessIcon} color="primary" onClick={() => navigate('/hostels')} />
+        <StatCard title="Active Hostels" value={stats.activeHostels || 0} icon={CheckCircleIcon} color="success" onClick={() => navigate('/hostels?status=active')} />
+        <StatCard title="Pending Approval" value={stats.pendingApprovalHostels || 0} icon={HourglassTopIcon} color="warning" onClick={() => navigate('/hostels?status=pending_approval')} />
+        <StatCard title="On Hold" value={stats.onHoldHostels || 0} icon={PauseCircleIcon} color="warning" onClick={() => navigate('/hostels?status=on_hold')} />
+        <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" onClick={() => navigate('/super-admin/users')} />
+        <StatCard title="Users" value={stats.totalUsers || 0} icon={PeopleIcon} color="primary" onClick={() => navigate('/super-admin/users')} />
+        <StatCard title="Active Tenants" value={stats.totalTenants || 0} icon={HotelIcon} color="success" onClick={() => navigate('/super-admin/users')} />
+        <StatCard title="Pending Rent" value={formatCurrency(stats.pendingRent)} icon={PaymentsIcon} color="warning" onClick={() => navigate('/listing-analytics')} />
       </Box>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, flexWrap: 'wrap' }}>
@@ -193,8 +194,17 @@ const SuperAdminDashboard = () => {
         <Button variant="outlined" onClick={() => navigate('/super-admin/plans')} sx={atmosphereOutlinedBtnSx}>
           Owner packages
         </Button>
+        <Button variant="outlined" onClick={() => navigate('/super-admin/subscriptions')} sx={atmosphereOutlinedBtnSx}>
+          Subscriptions
+        </Button>
         <Button variant="outlined" onClick={() => navigate('/super-admin/vita-eye')} sx={atmosphereOutlinedBtnSx}>
           Vita Eye support
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/super-admin/operations')} sx={atmosphereOutlinedBtnSx}>
+          Moderation & CMS
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/super-admin/logs')} sx={atmosphereOutlinedBtnSx}>
+          Application Logs
         </Button>
       </Stack>
 
