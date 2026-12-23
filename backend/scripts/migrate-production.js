@@ -102,6 +102,7 @@ const STEPS = [
   { file: 'migrate-vita-eye-match.js', fn: 'ensureVitaEyeMatchSchema', scope: 'all' },
   { file: 'migrate-bio-id.js', fn: 'ensureBioIdOnDb', scope: 'all' },
   { file: 'migrate-gate-exemption.js', fn: 'ensureExemptionOnDb', scope: 'all' },
+  { file: 'migrate-application-logs.js', fn: 'ensureApplicationLogsTable', scope: 'all' },
   { file: 'migrate-legacy-media.js', scope: 'main', cli: true, args: ['--apply'], transforms: true },
 ];
 
@@ -120,6 +121,17 @@ const loaded = STEPS.filter((step) => step.fn).map((step) => ({
   ...step,
   run: require(path.join(databaseDir, step.file))[step.fn],
 }));
+
+const missingExports = loaded.filter((step) => typeof step.run !== 'function').map((step) => `${step.file}#${step.fn}`);
+if (missingExports.length) {
+  console.error(`migrate-production.js is out of date. Missing exports: ${missingExports.join(', ')}.`);
+  process.exit(1);
+}
+
+if (process.argv.includes('--check')) {
+  console.log(`migrate-production.js check OK (${STEPS.length} steps match ${onDisk.length} files).`);
+  process.exit(0);
+}
 
 const applyStep = async (label, sequelize, step) => {
   const log = (msg) => console.log(`  [${label}] ${msg}`);

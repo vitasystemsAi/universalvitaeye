@@ -25,3 +25,4 @@ Skyin_Face_Data/
 *.bak
 pgms_backup*.json
 frontend/test-results/
+*.pem
