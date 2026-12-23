@@ -24,7 +24,8 @@
  *   TENANT_KYC_KEY, then SEEKER_KYC_KEY, then
  *   sha256(JWT_SECRET + ":tenant-kyc-files-v1").
  */
-require('./loadEnv');
+const isCheck = process.argv.includes('--check');
+if (!isCheck) require('./loadEnv');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -117,6 +118,11 @@ if (onDisk.join('\n') !== listed.join('\n')) {
   process.exit(1);
 }
 
+if (isCheck) {
+  console.log(`migrate-production.js check OK (${STEPS.length} steps match ${onDisk.length} files).`);
+  process.exit(0);
+}
+
 const loaded = STEPS.filter((step) => step.fn).map((step) => ({
   ...step,
   run: require(path.join(databaseDir, step.file))[step.fn],
@@ -126,11 +132,6 @@ const missingExports = loaded.filter((step) => typeof step.run !== 'function').m
 if (missingExports.length) {
   console.error(`migrate-production.js is out of date. Missing exports: ${missingExports.join(', ')}.`);
   process.exit(1);
-}
-
-if (process.argv.includes('--check')) {
-  console.log(`migrate-production.js check OK (${STEPS.length} steps match ${onDisk.length} files).`);
-  process.exit(0);
 }
 
 const applyStep = async (label, sequelize, step) => {
