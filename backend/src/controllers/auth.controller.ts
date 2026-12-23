@@ -33,6 +33,8 @@ async function presentUser(ctx: AuthContext) {
           capacity: org.capacity ?? null,
           capacityUnit: organizationTypeOf(org.organizationType).capacityUnit,
           capacityLabel: organizationTypeOf(org.organizationType).capacityLabel,
+          vitaStayLinked: Boolean(org.vitaStayLinkCode),
+          vitaStayHostelName: org.vitaStayHostelName ?? null,
         }
       : null,
   };

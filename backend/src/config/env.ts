@@ -76,6 +76,11 @@ const schema = z.object({
   TENANT_DB_PREFIX: z.string().regex(/^[A-Za-z0-9_]*$/, 'TENANT_DB_PREFIX may only contain letters, digits and _').optional().default(''),
   // Host part used when granting DB_USER access to new tenant databases (only when DB_ADMIN_USER differs)
   DB_APP_USER_HOST: z.string().default('%'),
+
+  /** Vita Stay API, used to link a hostel and read its tenants. */
+  VITA_STAY_API_URL: z.string().url().default('http://127.0.0.1:5000'),
+  /** Same value as Vita Stay VITA_LINK_SECRET. Empty disables the link. */
+  VITA_LINK_SECRET: z.string().default(''),
 });
 
 /** Dev is opened as either localhost or 127.0.0.1; both must be allowed or Socket.IO is blocked. */

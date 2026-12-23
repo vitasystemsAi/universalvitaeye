@@ -15,6 +15,7 @@ import {
   registerOrganizationSchema,
   resetClientPasswordSchema,
   updateOrganizationSchema,
+  vitaStayLinkSchema,
 } from '../validators/platform.validators';
 import * as platformAuth from '../services/platformAuth.service';
 import * as clients from '../services/platformClients.service';
@@ -95,6 +96,11 @@ export async function detections(req: Request, res: Response) {
 export async function register(req: Request, res: Response) {
   const input = parse(registerOrganizationSchema, req.body);
   created(res, await clients.registerOrganization(input, actor(req)));
+}
+
+export async function linkStay(req: Request, res: Response) {
+  const { code } = parse(vitaStayLinkSchema, req.body);
+  ok(res, await clients.linkVitaStay(idOf(req), code, actor(req)));
 }
 
 export async function retry(req: Request, res: Response) {

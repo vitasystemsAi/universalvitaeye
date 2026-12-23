@@ -37,7 +37,7 @@ interface HealthDetails {
 type NumKey<T> = { [K in keyof T]: T[K] extends number ? K : never }[keyof T];
 
 const RECOGNITION_FIELDS: Array<{ key: NumKey<RecognitionSettings>; label: string; step: number; min: number; max: number; hint: string }> = [
-  { key: 'knownThreshold', label: 'Known match threshold', step: 0.01, min: 0, max: 1, hint: 'Cosine similarity required to label a face as a registered person' },
+  { key: 'knownThreshold', label: 'Known match threshold', step: 0.01, min: 0, max: 1, hint: 'Cosine similarity required to name a registered person. This rises on its own as the roster grows (about +0.04 at 1,500 people) so a lookalike is not given the wrong name.' },
   { key: 'unknownThreshold', label: 'Unknown threshold', step: 0.01, min: 0, max: 1, hint: 'Below this the face is unrecognized; between the two it is uncertain' },
   { key: 'matchMargin', label: 'Match margin', step: 0.01, min: 0, max: 0.5, hint: 'Lead the best person must have over the next one. This widens on its own as more people are enrolled, so a lookalike is left as Uncertain instead of labelled with the wrong name.' },
   { key: 'minFaceSize', label: 'Minimum face size (px)', step: 1, min: 20, max: 1000, hint: 'Enrollment stays strict. A live camera still tries to match a face down to half this size.' },

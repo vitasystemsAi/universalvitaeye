@@ -1,5 +1,5 @@
 from app.models.schemas import Policy
-from app.pipelines.classifier import classify, required_margin
+from app.pipelines.classifier import classify, required_known_threshold, required_margin
 
 P = Policy(known_threshold=0.42, unknown_threshold=0.28, match_margin=0.05)
 
@@ -27,6 +27,16 @@ def test_unknown_below_threshold():
 def test_grey_zone_is_uncertain():
     assert classify(True, 0.35, 0.10, P) == "UNCERTAIN"
     assert classify(True, 0.28, 0.10, P) == "UNCERTAIN"
+
+
+def test_known_bar_rises_for_a_hostel_sized_gallery():
+    # A 0.44 score names someone among a handful of people. At 1,500 it stays uncertain.
+    assert classify(True, 0.44, 0.20, P, person_count=10) == "KNOWN"
+    assert classify(True, 0.44, 0.20, P, person_count=1500) == "UNCERTAIN"
+    assert required_known_threshold(P, 1500) > P.known_threshold
+    assert required_known_threshold(P, 1500) < 0.50
+    # A clear lead still names the right person in a 1,500-person gallery.
+    assert classify(True, 0.55, 0.30, P, person_count=1500) == "KNOWN"
 
 
 def test_margin_widens_for_a_large_gallery():

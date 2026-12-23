@@ -15,6 +15,8 @@ import { getSettings } from './settings.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
+import { fetchStayTenant, fetchStayTenants } from './vitaStayLink';
+import { mobileDigits, stayTenantReady } from './vitaStayLinkCode';
 
 const MAX_TEMPLATES_PER_PERSON = 10;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -158,6 +160,43 @@ async function assertHostelTenant(
       throw AppError.conflict(`This exceeds the tenant capacity of ${org.capacity}. ${remaining} ${remaining === 1 ? 'tenant' : 'tenants'} remaining.`);
     }
   }
+}
+
+async function linkedStayCode(organizationId: string) {
+  const org = await Organization.findByPk(organizationId);
+  if (!org?.vitaStayLinkCode) throw AppError.conflict('This hostel is not linked to Vita Stay. The platform owner enters the 12-digit code first.');
+  return org.vitaStayLinkCode;
+}
+
+export async function searchStayTenants(ctx: AuthContext, q: string) {
+  const code = await linkedStayCode(ctx.organizationId);
+  const tenants = await fetchStayTenants(code, q);
+  const mobiles = tenants.map((tenant) => mobileDigits(tenant.mobile)).filter((mobile): mobile is string => Boolean(mobile));
+  const existing = mobiles.length
+    ? await RegisteredPerson.findAll({ where: { organizationId: ctx.organizationId, referenceId: mobiles }, attributes: ['id', 'referenceId'] })
+    : [];
+  const byMobile = new Map(existing.map((person) => [person.referenceId, person.id]));
+  return tenants.map((tenant) => {
+    const mobile = mobileDigits(tenant.mobile);
+    const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
+    return {
+      stayTenantId: tenant.stayTenantId,
+      name: tenant.name,
+      roomNumber: tenant.roomNumber,
+      ready: gate.ready,
+      blockedReason: gate.blockedReason,
+      enrolledPersonId: mobile ? byMobile.get(mobile) ?? null : null,
+    };
+  });
+}
+
+export async function createPersonFromStay(ctx: AuthContext, stayTenantId: number, ip: string | null) {
+  const code = await linkedStayCode(ctx.organizationId);
+  const tenant = await fetchStayTenant(code, stayTenantId);
+  const mobile = mobileDigits(tenant.mobile);
+  const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
+  if (!gate.ready || !mobile) throw AppError.validation([{ path: 'stayTenantId', message: gate.blockedReason || 'This tenant cannot be enrolled yet' }]);
+  return createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip);
 }
 
 export async function createPerson(

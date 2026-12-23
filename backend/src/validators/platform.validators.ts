@@ -52,9 +52,17 @@ export const registerOrganizationSchema = z.object({
   }),
   organizationType,
   capacity,
+  vitaStayLinkCode: z.string().trim().optional().nullable(),
 }).superRefine((value, ctx) => {
   if (!isAllowedCapacity(value.organizationType, value.capacity)) {
     ctx.addIssue({ code: 'custom', path: ['capacity'], message: 'Choose a capacity listed for this organization type' });
+  }
+  const code = value.vitaStayLinkCode?.trim() || '';
+  if (value.organizationType === 'HOSTEL' && !/^\d{12}$/.test(code)) {
+    ctx.addIssue({ code: 'custom', path: ['vitaStayLinkCode'], message: 'Enter the 12-digit Vita Stay hostel code' });
+  }
+  if (value.organizationType !== 'HOSTEL' && code) {
+    ctx.addIssue({ code: 'custom', path: ['vitaStayLinkCode'], message: 'A Vita Stay code is only used for a hostel' });
   }
 });
 
@@ -124,6 +132,10 @@ export const auditQuerySchema = z.object({
   organizationId: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   page: z.coerce.number().int().min(1).default(1),
+});
+
+export const vitaStayLinkSchema = z.object({
+  code: z.string().trim().regex(/^\d{12}$/, 'Enter the 12-digit Vita Stay hostel code'),
 });
 
 export const orgIdParam = z.object({ id: z.string().uuid() });

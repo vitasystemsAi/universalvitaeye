@@ -54,6 +54,9 @@ export interface PlatformOrganization {
   contactName: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
+  vitaStayLinkCode: string | null;
+  vitaStayHostelId: number | null;
+  vitaStayHostelName: string | null;
   holdReason: string | null;
   heldAt: string | null;
   provisioningError: string | null;

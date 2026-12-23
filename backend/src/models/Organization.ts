@@ -40,6 +40,10 @@ export class Organization extends Model<InferAttributes<Organization>, InferCrea
   declare contactName: CreationOptional<string | null>;
   declare contactEmail: CreationOptional<string | null>;
   declare contactPhone: CreationOptional<string | null>;
+  /** 12-digit Vita Stay hostel code. Null until a platform admin links the hostel. */
+  declare vitaStayLinkCode: CreationOptional<string | null>;
+  declare vitaStayHostelId: CreationOptional<number | null>;
+  declare vitaStayHostelName: CreationOptional<string | null>;
   declare holdReason: CreationOptional<string | null>;
   declare heldAt: CreationOptional<Date | null>;
   declare createdByPlatformAdmin: CreationOptional<string | null>;
@@ -80,6 +84,9 @@ Organization.init(
     contactName: { type: DataTypes.STRING(120), allowNull: true },
     contactEmail: { type: DataTypes.STRING(255), allowNull: true },
     contactPhone: { type: DataTypes.STRING(40), allowNull: true },
+    vitaStayLinkCode: { type: DataTypes.STRING(12), allowNull: true, unique: true },
+    vitaStayHostelId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    vitaStayHostelName: { type: DataTypes.STRING(160), allowNull: true },
     holdReason: { type: DataTypes.STRING(255), allowNull: true },
     heldAt: { type: DataTypes.DATE(3), allowNull: true },
     createdByPlatformAdmin: { type: DataTypes.UUID, allowNull: true },

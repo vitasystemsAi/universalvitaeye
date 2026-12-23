@@ -83,7 +83,10 @@ export async function startNetworkStream(camera: Camera): Promise<'started' | 'o
   if (camera.streamReference) {
     const reach = await describeCameraReachability(new URL(camera.streamReference));
     // The cloud server must not mark the camera failed when only the office PC can see it.
-    if (reach.offsite) return 'offsite';
+    if (reach.offsite) {
+      if (camera.status !== 'OFFLINE' || camera.lastError !== reach.message) await setCameraStatus(camera, 'OFFLINE', reach.message);
+      return 'offsite';
+    }
   }
   const settings = await getSettings(camera.organizationId);
   await startStream({
@@ -252,6 +255,9 @@ async function reconcileTenantCameras(getRunning: RunningStreams, organizationAc
   if (!running) {
     if (!reportDown) return;
     for (const cam of network) {
+      // Keep a specific reason (camera on another network, bad login). Only a camera we were
+      // actually streaming, or one with no reason yet, is reported as the recognition service being down.
+      if (cam.lastError && cam.lastError !== 'AI service unavailable') continue;
       if (cam.status !== 'ERROR') await setCameraStatus(cam, 'ERROR', 'AI service unavailable');
     }
     return;

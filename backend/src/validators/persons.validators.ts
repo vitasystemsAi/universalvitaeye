@@ -27,6 +27,14 @@ export const updatePersonSchema = createPersonSchema
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'No changes supplied' });
 
+export const stayTenantSearchSchema = z.object({
+  q: z.string().trim().min(2, 'Type at least 2 letters of the name').max(80),
+});
+
+export const fromStaySchema = z.object({
+  stayTenantId: z.number().int().positive(),
+});
+
 export const listPersonsSchema = paginationSchema.extend({
   search: z.string().trim().max(100).optional(),
   status: z.enum(['ACTIVE', 'SUSPENDED', 'INACTIVE']).optional(),

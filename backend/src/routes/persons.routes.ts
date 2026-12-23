@@ -14,6 +14,8 @@ const r = Router();
 r.use(authenticate);
 
 r.get('/', requirePermission('persons:view'), c.list);
+r.get('/stay-tenants', requirePermission('persons:view'), c.stayTenants);
+r.post('/from-stay', requirePermission('persons:manage'), c.createFromStay);
 r.post('/pose-guide', requirePermission('persons:enroll'), upload.single('image'), c.poseGuide);
 r.post('/', requirePermission('persons:manage'), c.create);
 r.get('/:id/faces/:templateId', requirePermission('persons:view'), c.facePhoto);

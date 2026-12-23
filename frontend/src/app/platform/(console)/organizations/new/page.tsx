@@ -34,6 +34,7 @@ export default function RegisterOrganizationPage() {
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [organizationType, setOrganizationType] = useState('OFFICE');
+  const [vitaStayLinkCode, setVitaStayLinkCode] = useState('');
   const [capacity, setCapacity] = useState('');
   const [timezone, setTimezone] = useState('UTC');
   const [plan, setPlan] = useState('PROFESSIONAL');
@@ -82,6 +83,7 @@ export default function RegisterOrganizationPage() {
         timezone,
         organizationType,
         capacity: Number(capacity),
+        ...(organizationType === 'HOSTEL' ? { vitaStayLinkCode } : {}),
         subscriptionPlan: plan,
         features,
         detectionRetentionDays: retention,
@@ -117,6 +119,17 @@ export default function RegisterOrganizationPage() {
                   {organizationTypes.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
                 </Select>
               </Field>
+              {organizationType === 'HOSTEL' && (
+                <Field label="Vita Stay link code" error={errors.vitaStayLinkCode} hint="12-digit code shown on the hostel in Vita Stay. This connects the tenant list.">
+                  <Input
+                    value={vitaStayLinkCode}
+                    inputMode="numeric"
+                    maxLength={12}
+                    className="font-mono tracking-wider"
+                    onChange={(e) => setVitaStayLinkCode(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  />
+                </Field>
+              )}
               <Field label={typeInfo?.capacityLabel ?? 'Capacity'} error={errors.capacity} hint={typeInfo ? `Licensed ${typeInfo.capacityUnit} for this organization. The administrator builds master data up to this limit.` : undefined}>
                 <Select value={capacity} onChange={(e) => setCapacity(e.target.value)}>
                   {(typeInfo?.capacities ?? []).map((value) => (

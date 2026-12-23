@@ -6,11 +6,21 @@ import { AppError, parse } from '../utils/errors';
 import { clientIp, created, ok } from '../utils/http';
 import { z } from 'zod';
 import { idParam } from '../validators/users.validators';
-import { createPersonSchema, enrollSchema, listPersonsSchema, poseTargetSchema, setStatusSchema, updatePersonSchema } from '../validators/persons.validators';
+import { createPersonSchema, enrollSchema, fromStaySchema, listPersonsSchema, poseTargetSchema, setStatusSchema, stayTenantSearchSchema, updatePersonSchema } from '../validators/persons.validators';
 
 export async function list(req: Request, res: Response) {
   const { items, meta } = await persons.listPersons(authOf(req), parse(listPersonsSchema, req.query));
   ok(res, items, meta);
+}
+
+export async function stayTenants(req: Request, res: Response) {
+  const { q } = parse(stayTenantSearchSchema, req.query);
+  ok(res, await persons.searchStayTenants(authOf(req), q));
+}
+
+export async function createFromStay(req: Request, res: Response) {
+  const { stayTenantId } = parse(fromStaySchema, req.body);
+  created(res, await persons.createPersonFromStay(authOf(req), stayTenantId, clientIp(req)));
 }
 
 export async function get(req: Request, res: Response) {

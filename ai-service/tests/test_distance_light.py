@@ -1,7 +1,16 @@
+from typing import Optional
+
 import cv2
 import numpy as np
 
-from app.services.face_engine import _compensate_light, _detection_view, _looks_like_face, _merge_faces, _prune_faces
+from app.services.face_engine import (
+    _compensate_light,
+    _detection_view,
+    _has_human_appearance,
+    _looks_like_face,
+    _merge_faces,
+    _prune_faces,
+)
 from app.services.face_engine import DetectedFace
 from app.services.quality import QualityReport
 
@@ -68,6 +77,45 @@ def test_landmarks_in_a_face_arrangement_are_kept():
 def test_object_box_without_a_face_arrangement_is_dropped():
     wide = np.array([0, 0, 240, 50, 20, 20, 80, 22, 50, 10, 30, 8, 70, 9, 0.8], dtype=np.float32)
     assert _looks_like_face(wide) is False
+
+
+FACE_ROW = np.array([40, 30, 160, 200, 84, 100, 164, 106, 124, 150, 96, 184, 156, 188, 0.91], dtype=np.float32)
+
+
+def _paint_face(skin_bgr: tuple[int, int, int], eyes_bgr: Optional[tuple[int, int, int]]) -> np.ndarray:
+    image = np.zeros((260, 240, 3), np.uint8)
+    image[:, :] = skin_bgr
+    if eyes_bgr is not None:
+        for ex, ey in ((84, 100), (164, 106)):
+            cv2.circle(image, (ex, ey), 8, eyes_bgr, -1)
+    return image
+
+
+def test_swapped_eye_landmarks_are_not_a_face():
+    row = FACE_ROW.copy()
+    row[4:6], row[6:8] = row[6:8].copy(), row[4:6].copy()
+    assert _looks_like_face(row) is False
+
+
+def test_skin_with_eye_sockets_is_a_human_face():
+    # Medium skin (BGR) with darker irises. Chrominance stays in the skin band across tones.
+    image = _paint_face((90, 130, 175), (35, 35, 45))
+    assert _looks_like_face(FACE_ROW) is True
+    assert _has_human_appearance(image, FACE_ROW) is True
+
+
+def test_flat_skin_is_a_hand_not_a_face():
+    image = _paint_face((90, 130, 175), None)
+    assert _has_human_appearance(image, FACE_ROW) is False
+
+
+def test_phone_and_plant_are_not_faces():
+    phone = _paint_face((28, 28, 32), (8, 8, 8))
+    plant = _paint_face((50, 140, 40), (20, 90, 20))
+    pot = _paint_face((70, 90, 110), (70, 90, 110))
+    assert _has_human_appearance(phone, FACE_ROW) is False
+    assert _has_human_appearance(plant, FACE_ROW) is False
+    assert _has_human_appearance(pot, FACE_ROW) is False
 
 
 def test_extreme_profile_is_not_matched():

@@ -18,6 +18,7 @@ r.get('/organization-types', c.organizationTypes);
 r.get('/dashboard', c.dashboard);
 r.get('/organizations', c.listClients);
 r.post('/organizations', sensitiveLimiter, c.register);
+r.post('/organizations/:id/vita-stay-link', sensitiveLimiter, c.linkStay);
 r.get('/organizations/:id', c.getClient);
 r.get('/organizations/:id/detections', c.detections);
 r.patch('/organizations/:id', c.update);

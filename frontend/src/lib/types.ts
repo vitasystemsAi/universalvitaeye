@@ -88,6 +88,8 @@ export interface CurrentUser {
     capacity: number | null;
     capacityUnit: string;
     capacityLabel: string;
+    vitaStayLinked?: boolean;
+    vitaStayHostelName?: string | null;
   } | null;
 }
 

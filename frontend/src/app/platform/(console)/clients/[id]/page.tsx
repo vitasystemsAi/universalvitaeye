@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, Camera, Database, Eye, KeyRound, MonitorPlay, Save } from 'lucide-react';
+import { ArrowLeft, Camera, Database, Eye, KeyRound, Link2, MonitorPlay, Save } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -16,6 +16,39 @@ import type { OrganizationTypeCode, OrganizationTypeInfo } from '@/lib/premises'
 import type { FeatureKey } from '@/lib/types';
 
 const READY = new Set(['ACTIVE', 'SUSPENDED', 'ON_HOLD', 'DEACTIVATED', 'ARCHIVED']);
+
+function StayLink({ org, onSaved }: { org: PlatformOrganization; onSaved: (o: PlatformOrganization) => void }) {
+  const notify = useToast();
+  const [code, setCode] = useState(org.vitaStayLinkCode ?? '');
+  const [saving, setSaving] = useState(false);
+
+  async function link() {
+    setSaving(true);
+    try {
+      const { data } = await api.post<PlatformOrganization>(`/platform/organizations/${org.id}/vita-stay-link`, { code });
+      onSaved(data);
+      notify('success', 'Hostel linked', data.vitaStayHostelName ?? 'Vita Stay');
+    } catch (err) {
+      notify('error', 'Not linked', errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card title="Vita Stay" description="Enter the 12-digit code from the hostel in Vita Stay. Face registration then searches that hostel’s tenants.">
+      <div className="space-y-3 p-5">
+        {org.vitaStayHostelName && <p className="text-sm text-ink-200">Linked to {org.vitaStayHostelName}</p>}
+        <Field label="12-digit code">
+          <Input value={code} inputMode="numeric" maxLength={12} className="font-mono tracking-wider" onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 12))} />
+        </Field>
+        <Button size="sm" icon={<Link2 className="h-3.5 w-3.5" />} loading={saving} disabled={code.length !== 12} onClick={() => void link()}>
+          {org.vitaStayLinkCode ? 'Update link' : 'Link hostel'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
 
 function PlanEditor({ org, catalog, plans, types, onSaved }: { org: PlatformOrganization; catalog: FeatureInfo[]; plans: PlanInfo[]; types: OrganizationTypeInfo[]; onSaved: (o: PlatformOrganization) => void }) {
   const notify = useToast();
@@ -258,6 +291,9 @@ export default function ClientDetailPage() {
         </div>
 
         <div className="space-y-6">
+          {org.organizationType === 'HOSTEL' && (
+            <StayLink org={org} onSaved={(next) => setData((prev) => (prev ? { ...prev, organization: next } : prev))} />
+          )}
           <Card title="Overview">
             <div className="p-5">
               <KeyValue items={[

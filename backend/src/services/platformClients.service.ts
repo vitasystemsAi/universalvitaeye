@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Op, type WhereOptions } from 'sequelize';
+import { Op, UniqueConstraintError, type WhereOptions } from 'sequelize';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { DEFAULT_SETTINGS } from '../config/defaultSettings';
@@ -42,6 +42,7 @@ import { emailConfigured, escapeHtml, sendEmail } from './email.service';
 import { stopTenantStreams } from './ingestion.service';
 import { assertProfileChange } from './premises.service';
 import { platformAudit } from './platformAuth.service';
+import { lookupStayHostel } from './vitaStayLink';
 import { roleById, roleByName } from './rbac.service';
 import { organizationStorageBytes } from './storageUsage.service';
 import { reloadSettings } from './settings.service';
@@ -71,6 +72,7 @@ export interface RegisterOrganizationInput {
   storageLimitBytes?: number | null;
   organizationType: OrganizationTypeCode;
   capacity: number;
+  vitaStayLinkCode?: string | null;
   admin: { name: string; email: string };
 }
 
@@ -151,6 +153,9 @@ export function presentOrganization(org: Organization) {
     contactName: org.contactName,
     contactEmail: org.contactEmail,
     contactPhone: org.contactPhone,
+    vitaStayLinkCode: org.vitaStayLinkCode ?? null,
+    vitaStayHostelId: org.vitaStayHostelId ?? null,
+    vitaStayHostelName: org.vitaStayHostelName ?? null,
     holdReason: org.holdReason,
     heldAt: org.heldAt,
     provisioningError: org.provisioningError,
@@ -387,10 +392,24 @@ async function provision(org: Organization, admin: { name: string; email: string
   }
 }
 
+async function stayLinkFields(code: string, exceptOrgId?: string) {
+  const stay = await lookupStayHostel(code);
+  const taken = await Organization.findOne({ where: { vitaStayLinkCode: code } });
+  if (taken && taken.id !== exceptOrgId) {
+    throw AppError.conflict(`That Vita Stay code is already linked to ${taken.name}.`);
+  }
+  return {
+    vitaStayLinkCode: code,
+    vitaStayHostelId: stay.hostelId,
+    vitaStayHostelName: stay.name,
+  };
+}
+
 export async function registerOrganization(input: RegisterOrganizationInput, actor: Actor) {
   const email = input.admin.email.toLowerCase();
   const code = input.code.toLowerCase();
   const contactEmail = input.contactEmail.toLowerCase();
+  const stayLink = input.organizationType === 'HOSTEL' ? await stayLinkFields(input.vitaStayLinkCode || '') : null;
   await assertUnique({ name: input.name, code, contactEmail, adminEmail: email });
   const limits = limitsFor(input);
   assertSelection(input.subscriptionPlan, {
@@ -421,12 +440,35 @@ export async function registerOrganization(input: RegisterOrganizationInput, act
     contactPhone: input.contactPhone ?? null,
     organizationType: input.organizationType,
     capacity: input.capacity,
+    vitaStayLinkCode: stayLink?.vitaStayLinkCode ?? null,
+    vitaStayHostelId: stayLink?.vitaStayHostelId ?? null,
+    vitaStayHostelName: stayLink?.vitaStayHostelName ?? null,
     createdByPlatformAdmin: actor.admin.id,
     pendingAdminName: input.admin.name,
     pendingAdminEmail: email,
     pendingPasswordHash: passwordHash,
   });
   return provision(org, { name: input.admin.name, email, passwordHash }, actor, false);
+}
+
+export async function linkVitaStay(id: string, code: string, actor: Actor) {
+  const org = await findOrganization(id);
+  if (org.organizationType !== 'HOSTEL') throw AppError.badRequest('Only a hostel organization can link to Vita Stay');
+  const fields = await stayLinkFields(code, org.id);
+  try {
+    await org.update(fields);
+  } catch (err) {
+    if (err instanceof UniqueConstraintError) throw AppError.conflict('That Vita Stay code is already linked to another organization.');
+    throw err;
+  }
+  await platformAudit({
+    platformAdminId: actor.admin.id,
+    organizationId: org.id,
+    action: 'VITA_STAY_LINKED',
+    ipAddress: actor.ip,
+    metadata: { hostelId: fields.vitaStayHostelId, hostelName: fields.vitaStayHostelName },
+  });
+  return presentOrganization(org);
 }
 
 export async function retryProvisioning(id: string, actor: Actor) {

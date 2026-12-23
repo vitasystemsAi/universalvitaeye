@@ -93,7 +93,14 @@ class FaceEngine:
             if scale > 1.08:
                 found = _merge_faces(found, self._detect_scaled(prepared, scale, DISTANCE_DETECT_SIDE))
         # Drop nested/ear-sized duplicates so one person does not get two live tracks.
-        return _prune_faces([face for face in found if _looks_like_face(face.row)])
+        # Geometry rejects scrambled landmarks; appearance rejects pots, phones and hands
+        # that still happen to carry five points in a face-like order.
+        human = [
+            face
+            for face in found
+            if _looks_like_face(face.row) and _has_human_appearance(prepared, face.row)
+        ]
+        return _prune_faces(human)
 
     def _detect_scaled(self, img: np.ndarray, scale: float, max_side: int) -> list[DetectedFace]:
         detector, _ = self._models()
@@ -234,32 +241,131 @@ def _merge_faces(primary: list[DetectedFace], extra: list[DetectedFace]) -> list
 
 
 def _looks_like_face(row: np.ndarray) -> bool:
-    """YuNet also fires on posters and furniture. Keep a box only when the five landmarks sit like a face."""
+    """YuNet also fires on pots, phones and hands. Keep a box only when the five landmarks sit like a face.
+
+    YuNet order is the subject's right eye, left eye, nose, right mouth corner, left mouth corner.
+    On a real face those points form a triangle: eyes level and ordered, nose between and below
+    them, mouth below the nose and about as wide as the eyes.
+    """
     x, y, width, height = (float(value) for value in row[:4])
     if width < 12 or height < 12:
         return False
     ratio = width / height
-    if ratio < 0.5 or ratio > 1.65:
+    if ratio < 0.52 or ratio > 1.55:
         return False
     right_eye, left_eye = row[4:6], row[6:8]
     nose, right_mouth, left_mouth = row[8:10], row[10:12], row[12:14]
     eye_dist = float(np.linalg.norm(left_eye - right_eye))
-    if eye_dist < max(6.0, 0.16 * width):
+    if eye_dist < max(6.0, 0.18 * width) or eye_dist > 0.80 * width:
         return False
-    if abs(float(left_eye[1] - right_eye[1])) > 0.55 * eye_dist:
+    # Subject's right eye is on the left of the image. Swapped eyes are a texture, not a face.
+    if float(right_eye[0]) >= float(left_eye[0]):
+        return False
+    if float(right_mouth[0]) >= float(left_mouth[0]):
+        return False
+    if abs(float(left_eye[1] - right_eye[1])) > 0.50 * eye_dist:
         return False
     eye_y = float(right_eye[1] + left_eye[1]) / 2.0
-    if float(nose[1]) < eye_y:
-        return False
+    nose_y = float(nose[1])
     mouth_y = float(right_mouth[1] + left_mouth[1]) / 2.0
-    if mouth_y < float(nose[1]):
+    if nose_y < eye_y + 0.08 * eye_dist:
         return False
-    pad_x, pad_y = 0.35 * width, 0.35 * height
+    if mouth_y < nose_y + 0.06 * eye_dist:
+        return False
+    eye_to_nose = nose_y - eye_y
+    nose_to_mouth = mouth_y - nose_y
+    if eye_to_nose < 0.10 * height or eye_to_nose > 0.50 * height:
+        return False
+    if nose_to_mouth < 0.06 * height or nose_to_mouth > 0.48 * height:
+        return False
+    gap_ratio = eye_to_nose / nose_to_mouth
+    if gap_ratio < 0.40 or gap_ratio > 2.6:
+        return False
+    if mouth_y - eye_y < 0.22 * height:
+        return False
+    # Nose sits between the eyes; mouth is a similar width to the eye line.
+    slack = 0.28 * eye_dist
+    if not (float(right_eye[0]) - slack <= float(nose[0]) <= float(left_eye[0]) + slack):
+        return False
+    mouth_width = float(left_mouth[0] - right_mouth[0])
+    if mouth_width < 0.40 * eye_dist or mouth_width > 1.85 * eye_dist:
+        return False
+    eye_mid_x = float(right_eye[0] + left_eye[0]) / 2.0
+    if abs(eye_mid_x - (x + width / 2.0)) > 0.26 * width:
+        return False
+    eye_rel = (eye_y - y) / height
+    mouth_rel = (mouth_y - y) / height
+    if not (0.12 <= eye_rel <= 0.58):
+        return False
+    if not (0.48 <= mouth_rel <= 1.08):
+        return False
+    pad_x, pad_y = 0.22 * width, 0.28 * height
     for point in (right_eye, left_eye, nose, right_mouth, left_mouth):
         px, py = float(point[0]), float(point[1])
         if not (x - pad_x <= px <= x + width + pad_x and y - pad_y <= py <= y + height + pad_y):
             return False
     return True
+
+
+def _patch_mean(gray: np.ndarray, cx: int, cy: int, radius: int) -> float | None:
+    y0, y1 = max(0, cy - radius), min(gray.shape[0], cy + radius + 1)
+    x0, x1 = max(0, cx - radius), min(gray.shape[1], cx + radius + 1)
+    patch = gray[y0:y1, x0:x1]
+    if patch.size == 0:
+        return None
+    return float(patch.mean())
+
+
+def _has_human_appearance(img: np.ndarray, row: np.ndarray) -> bool:
+    """Reject boxes whose pixels are not a human face.
+
+    A pot, a phone and a plant fail the skin-chrominance test. A hand can pass that test,
+    so the eye landmarks must also sit on darker sockets than the nose bridge. A face only
+    a few dozen pixels tall is left to the landmark check: the patches are too small to trust.
+    """
+    x, y, width, height = (int(round(float(value))) for value in row[:4])
+    if min(width, height) < 36:
+        return True
+    image_h, image_w = img.shape[:2]
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(image_w, x + max(width, 1)), min(image_h, y + max(height, 1))
+    crop = img[y0:y1, x0:x1]
+    if crop.size == 0 or crop.shape[0] < 36 or crop.shape[1] < 36:
+        return False
+    ycrcb = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
+    cr = ycrcb[:, :, 1]
+    cb = ycrcb[:, :, 2]
+    skin = (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)
+    mask = np.zeros(skin.shape[:2], np.uint8)
+    axes = (max(1, int(skin.shape[1] * 0.36)), max(1, int(skin.shape[0] * 0.42)))
+    cv2.ellipse(mask, (skin.shape[1] // 2, skin.shape[0] // 2), axes, 0, 0, 360, 1, -1)
+    region = mask.astype(bool)
+    covered = int(region.sum())
+    if covered < 16:
+        return False
+    skin_ratio = float(skin[region].mean())
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    eye_dist = float(np.linalg.norm(row[6:8] - row[4:6]))
+    radius = max(2, int(round(0.11 * eye_dist)))
+    right_eye, left_eye, nose = row[4:6], row[6:8], row[8:10]
+    eye_left = _patch_mean(gray, int(round(float(right_eye[0]) - x0)), int(round(float(right_eye[1]) - y0)), radius)
+    eye_right = _patch_mean(gray, int(round(float(left_eye[0]) - x0)), int(round(float(left_eye[1]) - y0)), radius)
+    mid_x = (float(right_eye[0]) + float(left_eye[0])) / 2.0
+    mid_y = (float(right_eye[1]) + float(left_eye[1])) / 2.0 * 0.40 + float(nose[1]) * 0.60
+    bridge = _patch_mean(gray, int(round(mid_x - x0)), int(round(mid_y - y0)), max(2, int(round(radius * 1.25))))
+    if eye_left is None or eye_right is None or bridge is None:
+        return False
+    eye_contrast = (bridge - eye_left) + (bridge - eye_right)
+    # Clear skin and two darker eye sockets. Flat skin (a hand, a terracotta pot) has no sockets.
+    if skin_ratio >= 0.32 and eye_contrast >= 6.0:
+        return True
+    if skin_ratio >= 0.58 and eye_contrast >= 3.0:
+        return True
+    # Coloured light can push chroma out of the skin band; deep eye sockets still mark a face.
+    if skin_ratio >= 0.14 and eye_contrast >= 22.0:
+        return True
+    return False
 
 
 def _prune_faces(faces: list[DetectedFace]) -> list[DetectedFace]:

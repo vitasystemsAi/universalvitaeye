@@ -39,7 +39,7 @@ function MonitoringView() {
   const notify = useToast();
   const cams = useApi<Camera[]>('/cameras', { pageSize: 200 });
   const recent = useApi<EventSummary[]>(can('events:view') ? '/events' : null, { pageSize: 15 });
-  const images = useEvidenceImages(recent.data ?? [], can('evidence:view'));
+  const images = useEvidenceImages(recent.data ?? [], preview && can('evidence:view'));
   const [viewing, setViewing] = useState<EventSummary | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
