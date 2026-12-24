@@ -1,0 +1,569 @@
+const { randomBytes } = require('crypto');
+const { Op } = require('sequelize');
+const config = require('../config');
+const { success, error } = require('../utils/response');
+const {
+  Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan, GateCommand,
+} = require('../models');
+const { opsFor, issuePass, removePass, standingFor } = require('../services/gateSync');
+const { rentStanding } = require('../services/gateRules');
+const { readerOffline, commandStuck } = require('../services/gateDesk');
+const { snapshot: jobSnapshot } = require('../services/jobHealth');
+const { createAuditLog } = require('../helpers/audit');
+
+const pushTarget = () => {
+  const port = String(config.port || 5001);
+  let url;
+  try {
+    url = new URL(config.apiUrl);
+  } catch {
+    url = new URL(`http://127.0.0.1:${port}`);
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  if (local) url.port = port;
+  const shownPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  return { host: url.hostname, port: shownPort, origin: url.origin, local };
+};
+
+const ensureDeviceKey = async (device) => {
+  if (device.device_key) return device;
+  await device.update({ device_key: randomBytes(18).toString('hex') });
+  return device;
+};
+
+const withPush = async (device) => {
+  await ensureDeviceKey(device);
+  const push = pushTarget();
+  return { ...device.toJSON(), push_url: `${push.origin}/iclock/k/${device.device_key}/cdata` };
+};
+
+const allowedHostelIds = async (user) => {
+  if (user.role === 'super_admin') return null;
+  if (user.role === 'owner') {
+    const rows = await Hostel.findAll({ where: { owner_id: user.id }, attributes: ['id'] });
+    return rows.map((row) => row.id);
+  }
+  if (user.role === 'supervisor') {
+    const rows = await SupervisorHostel.findAll({ where: { supervisor_id: user.id }, attributes: ['hostel_id'] });
+    return rows.map((row) => row.hostel_id);
+  }
+  if (user.role === 'staff') {
+    const staff = await Staff.findOne({ where: { user_id: user.id } });
+    return staff ? [staff.hostel_id] : [];
+  }
+  return [];
+};
+
+const assertHostel = async (req, res, hostelId) => {
+  const id = Number(hostelId);
+  if (!id) {
+    error(res, 'Choose a PG', 422);
+    return null;
+  }
+  const allowed = await allowedHostelIds(req.user);
+  if (allowed && !allowed.map(Number).includes(id)) {
+    error(res, 'Forbidden', 403);
+    return null;
+  }
+  const hostel = await Hostel.findByPk(id);
+  if (!hostel) {
+    error(res, 'PG not found', 404);
+    return null;
+  }
+  return hostel;
+};
+
+const rosterFor = async (hostel) => {
+  const ops = await opsFor(hostel);
+  const tenants = await ops.Tenant.findAll({
+    where: { hostel_id: hostel.id, status: 'active' },
+    attributes: ['id', 'full_name', 'room_id', 'user_id'],
+  });
+  const staff = await ops.Staff.findAll({
+    where: { hostel_id: hostel.id, status: 'active' },
+    attributes: ['id', 'user_id', 'staff_role'],
+  });
+  const userIds = [...tenants, ...staff].map((row) => row.user_id).filter(Boolean);
+  const users = userIds.length
+    ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'first_name', 'last_name'] })
+    : [];
+  const names = new Map(users.map((user) => [user.id, `${user.first_name || ''} ${user.last_name || ''}`.trim()]));
+  const tenantIds = tenants.map((tenant) => tenant.id);
+  const roomIds = [...new Set(tenants.map((tenant) => tenant.room_id).filter(Boolean))];
+  const rooms = roomIds.length && ops.Room
+    ? await ops.Room.findAll({ where: { id: { [Op.in]: roomIds } }, attributes: ['id', 'room_number'] })
+    : [];
+  const roomNo = new Map(rooms.map((room) => [room.id, room.room_number]));
+  const invoices = tenantIds.length
+    ? await ops.RentPayment.findAll({
+      where: { tenant_id: { [Op.in]: tenantIds }, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['tenant_id', 'status', 'due_date', 'total_amount', 'paid_amount'],
+    })
+    : [];
+  const invoicesOf = new Map();
+  invoices.forEach((invoice) => {
+    const list = invoicesOf.get(invoice.tenant_id) || [];
+    list.push(invoice);
+    invoicesOf.set(invoice.tenant_id, list);
+  });
+  const people = [];
+  for (const tenant of tenants) {
+    people.push({
+      person_type: 'resident',
+      person_id: tenant.id,
+      name: tenant.full_name || names.get(tenant.user_id) || `Resident ${tenant.id}`,
+      detail: roomNo.get(tenant.room_id) ? `Room ${roomNo.get(tenant.room_id)}` : 'Resident',
+      standing: rentStanding(invoicesOf.get(tenant.id) || []),
+    });
+  }
+  for (const member of staff) {
+    people.push({
+      person_type: 'staff',
+      person_id: member.id,
+      name: names.get(member.user_id) || `Staff ${member.id}`,
+      detail: member.staff_role,
+      standing: { state: 'clear', due: null, owing: 0, payBy: null },
+    });
+  }
+  return people;
+};
+
+exports.overview = async (req, res, next) => {
+  try {
+    const allowed = await allowedHostelIds(req.user);
+    const hostelRows = await Hostel.findAll({
+      where: allowed ? { id: { [Op.in]: allowed.length ? allowed : [0] } } : {},
+      attributes: ['id', 'name'],
+      order: [['name', 'ASC']],
+    });
+    if (!hostelRows.length) {
+      return success(res, { hostels: [], push: pushTarget(), devices: [], passes: [], people: [], scans: [] });
+    }
+    const requested = Number(req.query.hostelId) || hostelRows[0].id;
+    const hostel = await assertHostel(req, res, requested);
+    if (!hostel) return undefined;
+    const now = Date.now();
+    const devices = await Promise.all((await GateDevice.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['name', 'ASC']],
+    })).map(async (device) => {
+      const row = await withPush(device);
+      return { ...row, offline: readerOffline(row.last_seen_at, now) };
+    }));
+    const commandRows = await GateCommand.findAll({
+      where: { hostel_id: hostel.id, state: { [Op.in]: ['pending', 'failed'] } },
+      order: [['id', 'DESC']],
+      limit: 50,
+    });
+    const stuck_commands = commandRows.filter((row) => commandStuck(row, now)).map((row) => row.toJSON());
+    const jobs = await jobSnapshot();
+    const passes = await GatePass.findAll({ where: { hostel_id: hostel.id } });
+    const scans = await GateScan.findAll({
+      where: { hostel_id: hostel.id },
+      order: [['scanned_at', 'DESC']],
+      limit: 100,
+    });
+    const people = await rosterFor(hostel);
+    return success(res, {
+      hostel_id: hostel.id,
+      hostels: hostelRows,
+      push: pushTarget(),
+      devices,
+      passes,
+      people,
+      scans,
+      stuck_commands,
+      jobs,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.createDevice = async (req, res, next) => {
+  try {
+    const hostel = await assertHostel(req, res, req.body.hostel_id);
+    if (!hostel) return undefined;
+    const name = String(req.body.name || '').trim().slice(0, 80);
+    const serial = String(req.body.serial || '').trim().toUpperCase();
+    if (!name) return error(res, 'Name the reader, for example Main gate', 422);
+    if (!/^[A-Z0-9]{4,32}$/.test(serial)) {
+      return error(res, 'Enter the serial number printed on the eSSL reader', 422);
+    }
+    const taken = await GateDevice.findOne({ where: { serial } });
+    if (taken) return error(res, 'That reader is already linked to a PG', 409);
+    const device = await GateDevice.create({
+      hostel_id: hostel.id,
+      name,
+      serial,
+      device_key: randomBytes(18).toString('hex'),
+    });
+    return success(res, await withPush(device), 'Reader added. Point its cloud server at the URL below, then issue a face ID.');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.issue = async (req, res, next) => {
+  try {
+    const device = await GateDevice.findByPk(req.params.id);
+    if (!device) return error(res, 'Reader not found', 404);
+    const hostel = await assertHostel(req, res, device.hostel_id);
+    if (!hostel) return undefined;
+    const personType = req.body.person_type === 'staff' ? 'staff' : 'resident';
+    const personId = Number(req.body.person_id);
+    if (!personId) return error(res, 'Choose a person from this PG', 422);
+    const pass = await issuePass({ hostelId: hostel.id, deviceId: device.id, personType, personId });
+    return success(res, pass, `Face ID ${pass.pin}. On the reader, add a user with this ID and capture the face.`);
+  } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
+    return next(err);
+  }
+};
+
+exports.remove = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Face ID not found', 404);
+    const hostel = await assertHostel(req, res, pass.hostel_id);
+    if (!hostel) return undefined;
+    await removePass(pass);
+    return success(res, pass, 'Face ID removed. The reader deletes it on the next check-in.');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.faceLogs = async (req, res, next) => {
+  try {
+    const allowed = await allowedHostelIds(req.user);
+    const where = {};
+    if (req.query.hostelId) {
+      where.hostel_id = Number(req.query.hostelId);
+    } else if (allowed) {
+      where.hostel_id = { [Op.in]: allowed.length ? allowed : [0] };
+    }
+
+    const scans = await GateScan.findAll({
+      where,
+      include: [{ model: GateDevice, as: 'device', attributes: ['id', 'name'], required: false }],
+      order: [['id', 'DESC']],
+      limit: 40,
+    });
+
+    const byHostel = new Map();
+    scans.forEach((scan) => {
+      if (!byHostel.has(scan.hostel_id)) byHostel.set(scan.hostel_id, []);
+      byHostel.get(scan.hostel_id).push(scan);
+    });
+
+    const people = new Map();
+    for (const [hostelId, rows] of byHostel.entries()) {
+      const hostel = await Hostel.findByPk(hostelId);
+      if (!hostel) continue;
+      const ops = await opsFor(hostel);
+      const residentIds = rows.filter((row) => row.person_type === 'resident' && row.person_id).map((row) => row.person_id);
+      const staffIds = rows.filter((row) => row.person_type === 'staff' && row.person_id).map((row) => row.person_id);
+      const tenants = residentIds.length
+        ? await ops.Tenant.findAll({
+          where: { id: { [Op.in]: residentIds } },
+          include: [{ model: ops.Room, as: 'room', attributes: ['room_number'], required: false }],
+        })
+        : [];
+      const staffRows = staffIds.length
+        ? await ops.Staff.findAll({ where: { id: { [Op.in]: staffIds } }, attributes: ['id', 'user_id', 'staff_role', 'designation', 'first_name', 'last_name'] })
+        : [];
+      const userIds = staffRows.map((row) => row.user_id).filter(Boolean);
+      const users = userIds.length
+        ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'role', 'first_name', 'last_name'] })
+        : [];
+      const userById = new Map(users.map((user) => [user.id, user]));
+      tenants.forEach((tenant) => people.set(`${hostelId}:resident:${tenant.id}`, tenant));
+      staffRows.forEach((member) => {
+        const user = userById.get(member.user_id);
+        const name = user
+          ? `${user.first_name || ''} ${user.last_name || ''}`.trim()
+          : `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        people.set(`${hostelId}:staff:${member.id}`, {
+          member,
+          name,
+          admin: Boolean(user && ['super_admin', 'owner', 'supervisor'].includes(user.role)),
+        });
+      });
+    }
+
+    const logs = scans.map((scan) => {
+      const key = `${scan.hostel_id}:${scan.person_type}:${scan.person_id}`;
+      const match = people.get(key);
+      let name = `Face ${scan.pin}`;
+      let roomOrDesignation = scan.device?.name || 'Reader';
+      if (scan.person_type === 'resident' && match) {
+        name = match.full_name || name;
+        roomOrDesignation = match.room?.room_number ? `Room ${match.room.room_number}` : roomOrDesignation;
+      } else if (scan.person_type === 'staff' && match) {
+        name = match.name || `${match.member?.first_name || ''} ${match.member?.last_name || ''}`.trim() || name;
+        const role = String(match.member?.staff_role || match.member?.designation || '');
+        const admin = /admin|owner|supervisor|manager/i.test(role) || match.admin;
+        roomOrDesignation = admin ? 'Admin' : 'Staff';
+      }
+      return {
+        id: scan.id,
+        name,
+        person_type: scan.person_type || 'unknown',
+        room_or_designation: roomOrDesignation,
+        label: scan.result,
+        restricted: scan.result !== 'opened',
+        allowed: scan.result === 'opened',
+        gate: scan.device?.name || 'Reader',
+        pin: scan.pin,
+        created_at: scan.scanned_at,
+      };
+    });
+
+    return success(res, { logs });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.extend = async (req, res, next) => {
+  try {
+    const dayjs = require('dayjs');
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Gate pass not found', 404);
+    if (pass.exemption_used) {
+      return error(res, 'One-time exemption has already been used for this tenant', 422);
+    }
+
+    const rawDays = req.body?.days;
+    const rawUntil = String(req.body?.until_date || '').trim();
+    const today = dayjs().startOf('day');
+    let until = '';
+    let days = null;
+
+    if (rawUntil) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawUntil) || !dayjs(rawUntil).isValid()) {
+        return error(res, 'Enter a valid date (YYYY-MM-DD)', 422);
+      }
+      const parsed = dayjs(rawUntil).startOf('day');
+      if (parsed.isBefore(today)) {
+        return error(res, 'Extension date cannot be in the past', 422);
+      }
+      until = parsed.format('YYYY-MM-DD');
+      days = parsed.diff(today, 'day');
+    } else if (rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== '') {
+      const parsedDays = Number(rawDays);
+      if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 90) {
+        return error(res, 'Enter a valid number of days (1 to 90)', 422);
+      }
+      days = parsedDays;
+      until = today.add(parsedDays, 'day').format('YYYY-MM-DD');
+    } else {
+      return error(res, 'Enter either number of days or an extension date', 422);
+    }
+
+    const before = { access: pass.access, exemption_until: pass.exemption_until, hold_reason: pass.hold_reason };
+    await pass.update({
+      exemption_until: until,
+      exemption_used: true,
+      access: 'open',
+      hold_reason: null,
+      sync_state: 'pending',
+    });
+
+    const { cancelOppositePendingCommands, queueCommand, standingFor } = require('../services/gateSync');
+    const { userCommands } = require('../services/gateRules');
+    const hostel = await Hostel.findByPk(pass.hostel_id);
+    let displayName = 'Resident';
+    if (hostel) {
+      const ops = await opsFor(hostel);
+      const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
+      if (decision?.name) displayName = decision.name;
+    }
+    await cancelOppositePendingCommands(pass, 'open');
+    for (const body of userCommands(pass.pin, displayName, 'open')) {
+      await queueCommand(pass, 'open', body);
+    }
+
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'GATE_EXTEND',
+      entityType: 'gate_pass',
+      entityId: pass.id,
+      oldValues: before,
+      newValues: { access: 'open', exemption_until: until, days, pin: pass.pin, reason: 'One-time rent exemption' },
+      req,
+    });
+    return success(res, { pass: await pass.reload(), days, until_date: until }, `Access extended until ${dayjs(until).format('DD/MM/YYYY')} and sent to reader`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.setAccess = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Gate pass not found', 404);
+    const access = String(req.body?.access || '').trim().toLowerCase();
+    if (!['open', 'hold'].includes(access)) {
+      return error(res, 'access must be open or hold', 422);
+    }
+    const note = String(req.body?.reason || '').trim();
+    const reason = access === 'hold'
+      ? (note || 'Manually restricted by management')
+      : null;
+    const before = { access: pass.access, hold_reason: pass.hold_reason, exemption_until: pass.exemption_until };
+    await pass.update({
+      access,
+      hold_reason: reason,
+      ...(access === 'hold' ? { exemption_until: null } : {}),
+      sync_state: 'pending',
+    });
+    const { opsFor, standingFor, cancelOppositePendingCommands, queueCommand } = require('../services/gateSync');
+    const { Hostel } = require('../models');
+    const { userCommands } = require('../services/gateRules');
+    const hostel = await Hostel.findByPk(pass.hostel_id);
+    let displayName = 'Resident';
+    if (hostel) {
+      const ops = await opsFor(hostel);
+      const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
+      if (decision?.name) displayName = decision.name;
+    }
+    await cancelOppositePendingCommands(pass, access);
+    for (const body of userCommands(pass.pin, displayName, access)) {
+      await queueCommand(pass, access, body);
+    }
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'GATE_ACCESS',
+      entityType: 'gate_pass',
+      entityId: pass.id,
+      oldValues: before,
+      newValues: { access, hold_reason: reason, note: note || null },
+      req,
+    });
+    return success(res, { pass: await pass.reload() }, access === 'open' ? 'Access allowed' : 'Access restricted');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.alerts = async (req, res, next) => {
+  try {
+    const since = Number(req.query.since) || 0;
+    const allowed = await allowedHostelIds(req.user);
+    const where = { result: { [Op.in]: ['held', 'blocked', 'unknown'] } };
+    if (since > 0) where.id = { [Op.gt]: since };
+    if (allowed) where.hostel_id = { [Op.in]: allowed.length ? allowed : [0] };
+    const scans = await GateScan.findAll({
+      where,
+      order: [['id', 'DESC']],
+      limit: since > 0 ? 20 : 1,
+    });
+    const latest = scans[0]?.id || since;
+    return success(res, { scans: since > 0 ? scans.reverse() : [], latest });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.myStanding = async (req, res, next) => {
+  try {
+    const { getTenantProfile } = require('../helpers/tenantScope');
+    const profile = await getTenantProfile(req.user.id);
+    if (!profile) return error(res, 'No resident profile for this account', 404);
+    const hostel = await Hostel.findByPk(profile.hostel_id);
+    if (!hostel) return error(res, 'PG not found', 404);
+    const ops = await opsFor(hostel);
+    const branchTenant = ops.Tenant
+      ? await ops.Tenant.findOne({ where: { user_id: req.user.id } })
+      : null;
+    const personId = branchTenant?.id || profile.id;
+    const decision = await standingFor(ops, hostel.id, 'resident', personId);
+    const passes = await GatePass.findAll({
+      where: { hostel_id: hostel.id, person_type: 'resident', person_id: personId },
+      attributes: ['id', 'access', 'hold_reason', 'pin', 'exemption_until', 'sync_state'],
+    });
+    let pendingVisitors = 0;
+    if (ops.Visitor) {
+      pendingVisitors = await ops.Visitor.count({
+        where: { tenant_id: personId, status: 'pending' },
+      });
+    }
+    return success(res, {
+      access: decision.access,
+      reason: decision.reason,
+      standing: decision.standing,
+      passes,
+      pending_visitors: pendingVisitors,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.readerActivity = async (req, res, next) => {
+  try {
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { hostelIdsFor } = require('../helpers/hostelAccess');
+    const owned = await hostelIdsFor(req);
+    const hostelIds = owned || [];
+    const logs = [];
+    const scans = hostelIds.length
+      ? await GateScan.findAll({
+        where: { hostel_id: { [Op.in]: hostelIds } },
+        order: [['id', 'DESC']],
+        limit: 30,
+      })
+      : [];
+    const byHostel = new Map();
+    scans.forEach((scan) => {
+      const list = byHostel.get(scan.hostel_id) || [];
+      list.push(scan);
+      byHostel.set(scan.hostel_id, list);
+    });
+    for (const [hostelId, rows] of byHostel.entries()) {
+      const ctx = await getModelsForHostel(hostelId);
+      const pins = [...new Set(rows.map((scan) => Number(scan.pin)).filter((pin) => pin > 0))];
+      const tenants = pins.length && ctx.models.Tenant
+        ? await ctx.models.Tenant.findAll({
+          where: { bio_id: { [Op.in]: pins } },
+          include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
+        })
+        : [];
+      const byBio = new Map(tenants.map((tenant) => [String(tenant.bio_id), tenant]));
+      const staff = pins.length && ctx.models.Staff
+        ? await ctx.models.Staff.findAll({
+          where: {
+            [Op.or]: [
+              { bio_id: { [Op.in]: pins } },
+              { extra_bio_id: { [Op.in]: pins } },
+            ],
+          },
+        })
+        : [];
+      staff.forEach((member) => {
+        const label = { full_name: [member.first_name, member.last_name].filter(Boolean).join(' '), room: { room_number: member.designation || 'Staff' } };
+        if (member.bio_id) byBio.set(String(member.bio_id), label);
+        if (member.extra_bio_id) byBio.set(String(member.extra_bio_id), label);
+      });
+      rows.forEach((scan) => {
+        const tenant = byBio.get(String(scan.pin));
+        const restricted = scan.result === 'held' || scan.result === 'blocked' || scan.result === 'unknown';
+        logs.push({
+          id: scan.id,
+          name: tenant?.full_name || `Face ${scan.pin}`,
+          room_or_designation: tenant?.room?.room_number ? `Room ${tenant.room.room_number}` : '—',
+          restricted,
+          allowed: scan.result === 'opened',
+          label: scan.result,
+          created_at: scan.scanned_at,
+        });
+      });
+    }
+    logs.sort((a, b) => b.id - a.id);
+    return success(res, { logs: logs.slice(0, 30) });
+  } catch (err) {
+    return next(err);
+  }
+};

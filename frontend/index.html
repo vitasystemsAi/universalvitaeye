@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/images/logo.png" />
+    <link rel="apple-touch-icon" href="/images/logo.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <style>
+      html { font-size: 13.5px; }
+      @media (max-width: 599px) {
+        html { font-size: 15px; }
+        input, textarea, select, .MuiInputBase-input { font-size: 16px !important; }
+      }
+      body {
+        background-color: #f5f5f7;
+        background-image:
+          radial-gradient(at 0% 0%, rgba(120, 140, 180, 0.06) 0px, transparent 45%),
+          radial-gradient(at 100% 100%, rgba(100, 160, 150, 0.05) 0px, transparent 50%);
+        background-attachment: scroll;
+        overscroll-behavior-y: contain;
+        -webkit-font-smoothing: antialiased;
+      }
+    </style>
+    <meta name="theme-color" content="#0B1D3A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Vita Stay" />
+    <meta name="description" content="Find a PG, request a bed, or run your hostel — Vita Stay" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Inter:wght@300;400;500;600;700&family=Syne:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <title>Vita Stay | Hostel Management</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
