@@ -1,0 +1,19 @@
+{
+  "version": "pkg-012.v1",
+  "purpose": "premises_security",
+  "sold": false,
+  "platform_wide_graph": false,
+  "unknown_retention_days": 30,
+  "enrolled_retention": "duration_of_stay",
+  "policy_url": "/legal/vita-eye",
+  "text": "Vita Eye is for gate security at the PG that enrolled the face. Purpose is premises security, not marketing. Embeddings stay encrypted on that PG. They are not sold and are not a platform-wide face graph. Unknown gate stills are kept about 30 days, then deleted. Enrolled resident and staff faces last for the stay (removed on move-out or when staff leave). The PG owner can export a record of who is enrolled and recent gate events, or erase this PG’s Vita Eye data on request. Super Admin access to another PG’s faces is written to the audit log.",
+  "hostel": {
+    "id": 1,
+    "name": "Vita Stay Premium Hostel",
+    "code": "NPH001"
+  },
+  "exported_at": "2026-11-02T11:50:07.335Z",
+  "enrollments": [],
+  "watchlist": [],
+  "events": []
+}
