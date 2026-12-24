@@ -39,7 +39,8 @@ describe('BIC-038 owner KYC', () => {
       .post(`/api/hostels/${hostelId}/listing/publish`)
       .set(auth(ownerToken))
       .send({});
-    expect(published.status).toBe(200);
+    expect(published.status).toBe(422);
+    expect(String(published.body.message || published.body.error || '')).toMatch(/UPI ID or cancelled cheque/);
   });
 
   test('owner cannot self-verify through hostel update', async () => {
@@ -66,11 +67,11 @@ describe('BIC-038 owner KYC', () => {
     expect(raw.owner_pan_cipher).toBeTruthy();
     expect(raw.owner_pan_cipher).not.toContain(PAN);
 
-    const stillAllowed = await request(app)
+    const stillBlocked = await request(app)
       .post(`/api/hostels/${hostelId}/listing/publish`)
       .set(auth(ownerToken))
       .send({});
-    expect(stillAllowed.status).toBe(200);
+    expect(stillBlocked.status).toBe(422);
 
     const review = await request(app)
       .get(`/api/hostels/${hostelId}/owner-kyc`)

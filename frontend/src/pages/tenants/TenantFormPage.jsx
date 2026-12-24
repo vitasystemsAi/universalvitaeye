@@ -421,6 +421,10 @@ const TenantFormPage = () => {
   };
 
   const onSubmit = async (formData) => {
+    if (!String(formData.full_name || '').trim()) {
+      enqueueSnackbar('Enter the tenant name', { variant: 'error' });
+      return;
+    }
     if (!isEdit && overpaid) {
       enqueueSnackbar('Total paid amount cannot exceed rent + deposit', { variant: 'error' });
       return;
@@ -563,7 +567,7 @@ const TenantFormPage = () => {
                       <TextField
                         fullWidth
                         label="Full Name (as per ID)"
-                        {...register('full_name')}
+                        {...register('full_name', { required: 'Enter the tenant name' })}
                         error={!!errors.full_name}
                         helperText={errors.full_name?.message || 'Any characters are allowed'}
                       />

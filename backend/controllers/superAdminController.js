@@ -227,6 +227,17 @@ exports.registerHostel = async (req, res, next) => {
       await t.rollback();
       return error(res, phoneProblem, 400);
     }
+    const parsedCapacity = require('../utils/hostelCapacity').parseHostelCapacity(hostelData.capacity, { fallback: 1 });
+    if (parsedCapacity.error) {
+      await t.rollback();
+      return error(res, parsedCapacity.error, 400);
+    }
+    const capacity = parsedCapacity.capacity;
+    const allowedStatus = ['active', 'inactive', 'maintenance', 'on_hold', 'pending_approval'];
+    const status = allowedStatus.includes(hostelData.status) ? hostelData.status : 'active';
+    const plan = ['regular', 'silver', 'gold'].includes(String(hostelData.plan || '').toLowerCase())
+      ? String(hostelData.plan).toLowerCase()
+      : 'silver';
 
     const existing = await User.findOne({ where: { email: ownerData.email }, transaction: t });
     if (existing) {
@@ -255,8 +266,10 @@ exports.registerHostel = async (req, res, next) => {
 
     const hostel = await Hostel.create({
       owner_id: owner.id,
-      plan: 'regular',
+      plan,
       plan_status: 'comp',
+      plan_period: plan === 'regular' ? null : 'year',
+      plan_starts_at: plan === 'regular' ? null : new Date(),
       name: hostelData.name,
       code: hostelData.code || null,
       description: hostelData.description || null,
@@ -267,7 +280,7 @@ exports.registerHostel = async (req, res, next) => {
       pincode: hostelData.pincode,
       country: hostelData.country || 'India',
       total_floors: hostelData.total_floors || 1,
-      capacity: hostelData.capacity || 0,
+      capacity,
       amenities: hostelData.amenities || [],
       features: normalizeFeatures(hostelData.features),
       electricity_charge: hostelData.electricity_charge || 0,
@@ -286,7 +299,7 @@ exports.registerHostel = async (req, res, next) => {
       longitude: hostelData.longitude ?? null,
       contact_phone: hostelData.contact_phone || ownerData.phone || null,
       contact_email: hostelData.contact_email || ownerData.email,
-      status: hostelData.status || 'active',
+      status,
       gender_policy: ['male', 'female', 'unisex'].includes(String(hostelData.gender_policy || '').toLowerCase())
         ? String(hostelData.gender_policy).toLowerCase()
         : 'unisex',
@@ -302,6 +315,7 @@ exports.registerHostel = async (req, res, next) => {
     });
 
     await t.commit();
+    await require('../services/eyeLinkCode').ensureEyeLinkCode(hostel);
 
     // Dedicated DB named from hostel — created after catalog commit
     let databaseName = null;
@@ -333,6 +347,11 @@ exports.updateHostel = async (req, res, next) => {
 
     const payload = { ...req.body };
     if (payload.features) payload.features = normalizeFeatures(payload.features);
+    if (Object.prototype.hasOwnProperty.call(payload, 'capacity')) {
+      const parsedCapacity = require('../utils/hostelCapacity').parseHostelCapacity(payload.capacity);
+      if (parsedCapacity.error) return error(res, parsedCapacity.error, 400);
+      payload.capacity = parsedCapacity.capacity;
+    }
     delete payload.owner_id;
     require('../services/listingPublish').stripListingFieldsFromHostelPayload(payload);
     ['plan', 'plan_period', 'plan_status', 'plan_starts_at', 'plan_expires_at', 'plan_grace_ends_at']
@@ -417,6 +436,7 @@ exports.approveHostel = async (req, res, next) => {
     }
 
     await hostel.update({ status: 'active', database_name: databaseName });
+    await require('../services/eyeLinkCode').ensureEyeLinkCode(hostel);
     await createAuditLog({
       userId: req.user.id,
       action: 'UPDATE',
@@ -534,7 +554,10 @@ exports.getUsers = async (req, res, next) => {
 
 exports.getUsersByHostel = async (req, res, next) => {
   try {
+    const { listableHostelIds } = require('../helpers/hostelAccess');
     const hostelWhere = {};
+    const listableIds = await listableHostelIds(req);
+    if (listableIds) hostelWhere.id = { [Op.in]: listableIds.length ? listableIds : [0] };
     if (req.query.hostelId) hostelWhere.id = req.query.hostelId;
     if (req.query.status) hostelWhere.status = req.query.status;
     if (req.query.search) {
@@ -549,11 +572,17 @@ exports.getUsersByHostel = async (req, res, next) => {
 
     const result = [];
 
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const listedOwnerIds = new Set();
+    const listedUserIds = new Set();
+
     for (const hostel of hostels) {
       const usersMap = new Map();
 
       if (hostel.owner) {
-        usersMap.set(hostel.owner.id, mapUserRow(hostel.owner, { link_role: 'owner' }));
+        listedOwnerIds.add(hostel.owner.id);
+        listedUserIds.add(hostel.owner.id);
+        usersMap.set(`user-${hostel.owner.id}`, mapUserRow(hostel.owner, { link_role: 'owner' }));
       }
 
       const supervisorLinks = await SupervisorHostel.findAll({
@@ -561,33 +590,96 @@ exports.getUsersByHostel = async (req, res, next) => {
         include: [{ model: User, as: 'supervisor', attributes: userPublicAttrs }],
       });
       supervisorLinks.forEach((link) => {
-        if (link.supervisor && !usersMap.has(link.supervisor.id)) {
-          usersMap.set(link.supervisor.id, mapUserRow(link.supervisor, { link_role: 'supervisor' }));
+        if (link.supervisor && !usersMap.has(`user-${link.supervisor.id}`)) {
+          listedUserIds.add(link.supervisor.id);
+          usersMap.set(`user-${link.supervisor.id}`, mapUserRow(link.supervisor, { link_role: 'supervisor' }));
         }
       });
 
-      const tenants = await Tenant.findAll({
-        where: { hostel_id: hostel.id, status: 'active' },
-        include: [{ model: User, as: 'user', attributes: userPublicAttrs }],
-      });
-      tenants.forEach((t) => {
-        if (t.user && !usersMap.has(t.user.id)) {
-          usersMap.set(t.user.id, mapUserRow(t.user, { link_role: 'tenant', tenant_status: t.status }));
-        }
-      });
-
-      const staffRows = await Staff.findAll({
-        where: { hostel_id: hostel.id },
-        include: [{ model: User, as: 'user', attributes: userPublicAttrs }],
-      });
-      staffRows.forEach((s) => {
-        if (s.user && !usersMap.has(s.user.id)) {
-          usersMap.set(s.user.id, mapUserRow(s.user, {
-            link_role: 'staff',
-            staff_role: s.staff_role,
-            staff_status: s.status,
+      let tenants = [];
+      let staffRows = [];
+      try {
+        const ctx = await getModelsForHostel(hostel);
+        const tenantModel = ctx.models?.Tenant || Tenant;
+        const staffModel = ctx.models?.Staff || Staff;
+        tenants = await tenantModel.findAll({
+          where: ctx.isolated ? { status: 'active' } : { hostel_id: hostel.id, status: 'active' },
+          attributes: ['id', 'user_id', 'full_name', 'alternate_phone', 'status'],
+        });
+        staffRows = await staffModel.findAll({
+          where: ctx.isolated ? {} : { hostel_id: hostel.id },
+          attributes: ['id', 'user_id', 'first_name', 'last_name', 'phone', 'email', 'staff_role', 'status'],
+        });
+      } catch {
+        tenants = [];
+        staffRows = [];
+      }
+      const tenantUserIds = [...new Set(tenants.map((row) => row.user_id).filter(Boolean))];
+      const tenantUsers = tenantUserIds.length
+        ? await User.findAll({ where: { id: tenantUserIds }, attributes: userPublicAttrs })
+        : [];
+      const tenantUserById = new Map(tenantUsers.map((row) => [row.id, row]));
+      tenants.forEach((tenant) => {
+        const account = tenant.user_id ? tenantUserById.get(tenant.user_id) : null;
+        if (account) {
+          if (usersMap.has(`user-${account.id}`)) return;
+          listedUserIds.add(account.id);
+          usersMap.set(`user-${account.id}`, mapUserRow(account, {
+            link_role: 'tenant',
+            tenant_status: tenant.status,
+            hostel_id: hostel.id,
           }));
+          return;
         }
+        usersMap.set(`tenant-${hostel.id}-${tenant.id}`, {
+          id: null,
+          tenant_id: tenant.id,
+          email: '',
+          role: 'tenant',
+          first_name: tenant.full_name,
+          last_name: '',
+          name: tenant.full_name || 'Resident',
+          phone: tenant.alternate_phone || null,
+          is_active: true,
+          is_locked: false,
+          link_role: 'tenant',
+          tenant_status: tenant.status,
+          hostel_id: hostel.id,
+          can_reset: false,
+        });
+      });
+
+      const staffUserIds = [...new Set(staffRows.map((row) => row.user_id).filter(Boolean))];
+      const staffUsers = staffUserIds.length
+        ? await User.findAll({ where: { id: staffUserIds }, attributes: userPublicAttrs })
+        : [];
+      const staffUserById = new Map(staffUsers.map((row) => [row.id, row]));
+      staffRows.forEach((staff) => {
+        const account = staff.user_id ? staffUserById.get(staff.user_id) : null;
+        if (account) {
+          if (usersMap.has(`user-${account.id}`)) return;
+          listedUserIds.add(account.id);
+          usersMap.set(`user-${account.id}`, mapUserRow(account, {
+            link_role: 'staff',
+            staff_role: staff.staff_role,
+            staff_status: staff.status,
+            hostel_id: hostel.id,
+          }));
+          return;
+        }
+        usersMap.set(`staff-${hostel.id}-${staff.id}`, {
+          id: null,
+          email: staff.email || '',
+          role: 'staff',
+          name: `${staff.first_name || ''} ${staff.last_name || ''}`.trim() || 'Staff',
+          phone: staff.phone || null,
+          is_active: staff.status === 'active',
+          is_locked: false,
+          link_role: 'staff',
+          staff_role: staff.staff_role,
+          hostel_id: hostel.id,
+          can_reset: false,
+        });
       });
 
       let users = Array.from(usersMap.values());
@@ -607,7 +699,7 @@ exports.getUsersByHostel = async (req, res, next) => {
 
       users.sort((a, b) => {
         const order = { owner: 0, supervisor: 1, staff: 2, tenant: 3 };
-        return (order[a.link_role] ?? 9) - (order[b.link_role] ?? 9) || a.id - b.id;
+        return (order[a.link_role] ?? 9) - (order[b.link_role] ?? 9) || (a.id || 0) - (b.id || 0);
       });
 
       result.push({
@@ -621,6 +713,35 @@ exports.getUsersByHostel = async (req, res, next) => {
         users,
         userCount: users.length,
       });
+    }
+
+    if (!req.query.hostelId) {
+      const extraUsers = await User.findAll({
+        where: {
+          role: { [Op.in]: ['owner', 'supervisor', 'staff', 'tenant'] },
+          id: { [Op.notIn]: [...listedUserIds, 0] },
+        },
+        attributes: userPublicAttrs,
+        order: [['id', 'ASC']],
+      });
+      let extras = extraUsers.map((row) => mapUserRow(row, { link_role: row.role }));
+      if (req.query.role) extras = extras.filter((u) => u.role === req.query.role || u.link_role === req.query.role);
+      if (req.query.userSearch) {
+        const q = String(req.query.userSearch).toLowerCase();
+        extras = extras.filter((u) =>
+          String(u.id).includes(q)
+          || u.name?.toLowerCase().includes(q)
+          || u.email?.toLowerCase().includes(q)
+          || u.phone?.toLowerCase().includes(q)
+        );
+      }
+      if (extras.length) {
+        result.push({
+          hostel: { id: 'unassigned', name: 'Not linked to a listed PG', code: '', city: '', status: 'active' },
+          users: extras,
+          userCount: extras.length,
+        });
+      }
     }
 
     let guestUsers = [];

@@ -12,7 +12,7 @@ import StatusChip from '../../components/common/StatusChip';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import SearchBar from '../../components/common/SearchBar';
 import useAuth from '../../hooks/useAuth';
-import api, { extractPaginated, getErrorMessage } from '../../services/api';
+import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE, HOSTEL_FEATURES, DEFAULT_HOSTEL_FEATURES } from '../../utils/constants';
 import { hostelLogoSrc } from '../../utils/demoImages';
 import { seekerListingState } from '../../utils/seekerListing';
@@ -134,10 +134,19 @@ const HostelListPage = () => {
     if (!approveTarget) return;
     setApproving(true);
     try {
-      await api.post(`/super-admin/hostels/${approveTarget.id}/approve`);
-      enqueueSnackbar('Hostel approved and activated', { variant: 'success' });
+      const approvedId = approveTarget.id;
+      try {
+        await api.post(`/super-admin/hostels/${approvedId}/approve`, {}, { timeout: 120000 });
+      } catch (err) {
+        const timedOut = err?.code === 'ECONNABORTED' || /timeout/i.test(getErrorMessage(err));
+        if (!timedOut) throw err;
+        const hostelRes = await api.get(`/hostels/${approvedId}`);
+        const hostel = extractData(hostelRes);
+        if (hostel?.status !== 'active') throw err;
+      }
+      enqueueSnackbar('Hostel approved and activated. Open Media to verify the owner and publish.', { variant: 'success' });
+      navigate(`/hostels/${approvedId}/media`);
       setApproveTarget(null);
-      fetchHostels();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -160,6 +169,16 @@ const HostelListPage = () => {
     }
   };
 
+  const openPlan = (row) => {
+    setPlanTarget(row);
+    setPlanForm({
+      plan: row.plan || 'silver',
+      period: row.plan_period || 'year',
+      reason: '',
+      compUntil: '',
+    });
+  };
+
   const setListingLive = async (row, live) => {
     setListingBusy(row.id);
     try {
@@ -174,9 +193,29 @@ const HostelListPage = () => {
       fetchHostels();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+      if (live) navigate(`/hostels/${row.id}/media`);
     } finally {
       setListingBusy(null);
     }
+  };
+
+  const handleShowListing = (row) => {
+    if (row.status === 'pending_approval' || row.status === 'rejected') {
+      enqueueSnackbar('Approve this PG before showing it to seekers.', { variant: 'warning' });
+      return;
+    }
+    if (row.status !== 'active') {
+      enqueueSnackbar('Set the hostel Active, then show the listing from Photos after KYC.', { variant: 'warning' });
+      return;
+    }
+    const plan = String(row.plan || 'regular').toLowerCase();
+    const planStatus = String(row.plan_status || 'comp').toLowerCase();
+    if ((plan !== 'silver' && plan !== 'gold') || planStatus === 'lapsed' || planStatus === 'pending') {
+      enqueueSnackbar('Assign Silver or Gold to show this PG to seekers.', { variant: 'warning' });
+      openPlan(row);
+      return;
+    }
+    setListingLive(row, true);
   };
 
   const handleReject = async () => {
@@ -201,7 +240,7 @@ const HostelListPage = () => {
       headerName: 'Hostel',
       flex: true,
       renderCell: ({ row, value }) => (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, maxWidth: 240 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, maxWidth: 168 }}>
           <Avatar
             src={hostelLogoSrc(row)}
             variant="rounded"
@@ -224,7 +263,7 @@ const HostelListPage = () => {
       field: 'owner',
       headerName: 'Owner',
       renderCell: ({ value }) => (
-        <Typography noWrap sx={{ fontSize: '0.85rem', maxWidth: 130 }} title={value ? `${value.first_name} ${value.last_name}` : ''}>
+        <Typography noWrap sx={{ fontSize: '0.85rem', maxWidth: 96 }} title={value ? `${value.first_name} ${value.last_name}` : ''}>
           {value ? `${value.first_name} ${value.last_name}` : '—'}
         </Typography>
       ),
@@ -255,6 +294,7 @@ const HostelListPage = () => {
     {
       field: 'listing_published',
       headerName: 'Listing',
+      minWidth: 108,
       renderCell: ({ row }) => {
         const listing = seekerListingState(row);
         return (
@@ -329,10 +369,13 @@ const HostelListPage = () => {
         totalCount={totalCount}
         onPageChange={setPage}
         onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
+        emptyMessage={activeStatus === 'pending_approval' ? 'No hostels are waiting for approval.' : 'No records found'}
         onView={(row) => navigate(`/hostels/${row.id}`)}
         onEdit={canManage ? (row) => navigate(`/hostels/${row.id}/edit`) : undefined}
         onDelete={isSuperAdmin ? (row) => setDeleteTarget(row) : undefined}
         fill
+        stickyActions={false}
+        actionsMinWidth={176}
         endActions={canManage ? (row) => {
           const locked = statusLocked(row.status);
           const isActive = row.status === 'active';
@@ -352,7 +395,7 @@ const HostelListPage = () => {
           );
         } : undefined}
         customActions={(row) => {
-          const quiet = { minWidth: 0, px: 0.5, py: 0.15, lineHeight: 1.35, fontSize: '0.75rem' };
+          const quiet = { minWidth: 'auto', px: 0.75, py: 0.15, lineHeight: 1.35, fontSize: '0.75rem', whiteSpace: 'nowrap' };
           return (
           <>
             <Button size="small" sx={quiet} onClick={() => navigate(`/hostels/${row.id}/media`)}>
@@ -379,32 +422,11 @@ const HostelListPage = () => {
                 <Button
                   size="small"
                   sx={quiet}
-                  onClick={() => {
-                    setPlanTarget(row);
-                    setPlanForm({
-                      plan: row.plan || 'silver',
-                      period: row.plan_period || 'year',
-                      reason: '',
-                      compUntil: '',
-                    });
-                  }}
+                  onClick={() => openPlan(row)}
                 >
                   Plan
                 </Button>
-                {seekerListingState(row).key === 'draft' && (
-                  <Tooltip title="Show this PG to seekers">
-                    <Button
-                      size="small"
-                      color="success"
-                      sx={quiet}
-                      disabled={listingBusy === row.id}
-                      onClick={() => setListingLive(row, true)}
-                    >
-                      Show
-                    </Button>
-                  </Tooltip>
-                )}
-                {seekerListingState(row).key === 'live' && (
+                {seekerListingState(row).key === 'live' ? (
                   <Tooltip title="Hide this PG from the website">
                     <Button
                       size="small"
@@ -415,7 +437,19 @@ const HostelListPage = () => {
                       Hide
                     </Button>
                   </Tooltip>
-                )}
+                ) : row.status !== 'pending_approval' && row.status !== 'rejected' ? (
+                  <Tooltip title={seekerListingState(row).hint || 'Show this PG to seekers'}>
+                    <Button
+                      size="small"
+                      color="success"
+                      sx={quiet}
+                      disabled={listingBusy === row.id}
+                      onClick={() => handleShowListing(row)}
+                    >
+                      Show
+                    </Button>
+                  </Tooltip>
+                ) : null}
               </>
             )}
           </>
@@ -576,7 +610,7 @@ const HostelListPage = () => {
       <ConfirmDialog
         open={Boolean(approveTarget)}
         title="Approve Hostel"
-        message={`Approve "${approveTarget?.name}" and set status to Active?`}
+        message={`Approve "${approveTarget?.name}" and set status to Active? Next, open Media to verify owner KYC and publish the listing.`}
         confirmLabel="Approve"
         severity="info"
         loading={approving}

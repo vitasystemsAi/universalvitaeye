@@ -22,4 +22,18 @@ const authLimiter = rateLimit({
   message: { success: false, message: 'Too many login attempts, please try again later.' },
 });
 
-module.exports = { apiLimiter, authLimiter };
+const vitaEyeLinkLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  skip: (req) => req.method === 'OPTIONS' || config.nodeEnv === 'test',
+  message: {
+    success: false,
+    message: 'Too many Vita Eye link requests, please try again later.',
+    code: 'rate_limited',
+    errors: { code: 'rate_limited', reason: 'rate_limited' },
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+module.exports = { apiLimiter, authLimiter, vitaEyeLinkLimiter };

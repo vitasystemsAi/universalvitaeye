@@ -87,7 +87,7 @@ const LoginPage = () => {
           lineHeight: 1.5,
         }}
       >
-        Email and password for the owner, staff, or resident account.
+        Email and password for the Super Admin, owner, staff, or resident account.
       </Typography>
 
       {error && (

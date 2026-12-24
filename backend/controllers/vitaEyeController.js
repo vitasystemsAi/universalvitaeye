@@ -10,8 +10,17 @@ const match = require('../services/vitaEyeMatch');
 const privacy = require('../services/vitaEyePrivacy');
 const support = require('../services/vitaEyeSupport');
 
+const eyeClient = require('../services/vitaEyeClient');
+
 const fail = (res, err, next) => {
-  if (err.statusCode) return error(res, err.message, err.statusCode, err.errors);
+  if (err.statusCode) {
+    const errors = {
+      ...(err.errors || (err.code ? { code: err.code, reason: err.code } : {})),
+      ...(err.health ? { health: err.health } : {}),
+      ...(err.lastSuccessfulSyncAt ? { lastSuccessfulSyncAt: err.lastSuccessfulSyncAt } : {}),
+    };
+    return error(res, err.message, err.statusCode, Object.keys(errors).length ? errors : null);
+  }
   return next(err);
 };
 
@@ -36,6 +45,30 @@ exports.parseStill = (req, res, next) => {
     }
     return fail(res, err, next);
   });
+};
+
+exports.health = async (req, res, next) => {
+  try {
+    const data = await eyeClient.health(req.hostel);
+    return success(res, data, 'Vita Eye health');
+  } catch (err) {
+    return fail(res, err, next);
+  }
+};
+
+exports.sync = async (req, res, next) => {
+  try {
+    const health = await eyeClient.health(req.hostel);
+    const outbox = require('../services/vitaEyeOutbox');
+    const delivered = await outbox.drainOutbox(req.hostel.id);
+    eyeClient.noteSuccessfulSync(req.hostel);
+    return success(res, {
+      delivered,
+      health: { ...health, lastSuccessfulSyncAt: new Date().toISOString() },
+    }, 'Vita Eye sync');
+  } catch (err) {
+    return fail(res, err, next);
+  }
 };
 
 exports.status = async (req, res, next) => {

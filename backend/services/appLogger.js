@@ -31,6 +31,8 @@ const clip = (val, max) => {
 
 const ALLOWED_LEVELS = new Set(['fatal', 'error', 'warn', 'info']);
 const ALLOWED_SOURCES = new Set(['backend', 'frontend']);
+const RECENT_WARNINGS = new Map();
+const WARN_DEDUPE_MS = 10 * 60 * 1000;
 
 /**
  * Persists an application log row asynchronously.
@@ -40,6 +42,13 @@ const recordAppLog = (entry = {}) => {
   if (process.env.NODE_ENV === 'test') return;
   const level = ALLOWED_LEVELS.has(entry.level) ? entry.level : 'error';
   const source = ALLOWED_SOURCES.has(entry.source) ? entry.source : 'backend';
+  if (level === 'warn') {
+    const key = `${entry.error_name || ''}:${entry.message || ''}`.slice(0, 240);
+    const now = Date.now();
+    const last = RECENT_WARNINGS.get(key) || 0;
+    if (now - last < WARN_DEDUPE_MS) return;
+    RECENT_WARNINGS.set(key, now);
+  }
   const statusCode = Number(entry.status_code);
   const payload = {
     level,

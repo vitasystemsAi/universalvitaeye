@@ -56,6 +56,7 @@ const vacateOne = async (db, tenant, moveOutDate) => {
       reason: 'notice_vacated',
     }).catch(() => {});
     require('./gateSync').syncPerson(locked.hostel_id, 'resident', locked.id).catch(() => {});
+    require('./vitaEyeOutbox').emitTenantEvent(locked.hostel_id, locked.id, 'tenant.inactive').catch(() => {});
     return true;
   } catch (err) {
     if (t) {

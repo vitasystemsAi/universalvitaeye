@@ -47,6 +47,18 @@ describe('Vita Eye link', () => {
   it('needs the shared link key', async () => {
     const res = await request(app).get(`/api/integrations/vita-eye/${hostel.eye_link_code}`);
     expect(res.status).toBe(401);
+    expect(res.body.code).toBe('unauthorized');
+  });
+
+  it('accepts the previous link key during rotation', async () => {
+    const previous = process.env.VITA_LINK_SECRET_PREVIOUS;
+    process.env.VITA_LINK_SECRET_PREVIOUS = 'rotated-previous-key';
+    const res = await request(app)
+      .get(`/api/integrations/vita-eye/${hostel.eye_link_code}`)
+      .set('X-Vita-Link-Key', 'rotated-previous-key');
+    expect(res.status).toBe(200);
+    if (previous === undefined) delete process.env.VITA_LINK_SECRET_PREVIOUS;
+    else process.env.VITA_LINK_SECRET_PREVIOUS = previous;
   });
 
   it('finds the hostel by its code', async () => {
@@ -59,11 +71,12 @@ describe('Vita Eye link', () => {
     const unknown = hostel.eye_link_code === '000000000000' ? '000000000001' : '000000000000';
     const res = await linked(`/${unknown}/tenants?q=ab`);
     expect(res.status).toBe(404);
-    expect(res.body.errors).toEqual({ reason: 'link_code_unknown' });
+    expect(res.body.code).toBe('link_code_unknown');
+    expect(res.body.errors.reason).toBe('link_code_unknown');
 
     const tenant = await linked(`/${hostel.eye_link_code}/tenants/999999999`);
     expect(tenant.status).toBe(404);
-    expect(tenant.body.errors).toBeFalsy();
+    expect(tenant.body.code).toBe('tenant_not_found');
   });
 
   it('returns the current code by hostel id after the code changes', async () => {
@@ -75,7 +88,65 @@ describe('Vita Eye link', () => {
     await hostel.reload();
     expect(hostel.eye_link_code).toBe(res.body.data.linkCode);
 
-    expect((await linked('/hostels/0')).status).toBe(404);
+    const missing = await linked('/hostels/0');
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('hostel_not_found');
+  });
+
+  it('returns standings with room, updatedAt, ETag, and a cheap delta poll', async () => {
+    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { User } = require('../models');
+    const { hashPassword } = require('../helpers/password');
+    const ctx = await getModelsForHostel(hostel);
+    const phone = '9876500456';
+    const user = await User.create({
+      email: `eye-stand-${Date.now()}@test.vitastay.local`,
+      password: await hashPassword(PASSWORD),
+      first_name: 'Stand',
+      last_name: 'Tenant',
+      phone,
+      role: 'tenant',
+      is_active: true,
+      email_verified: true,
+    });
+    const room = await ctx.models.Room.create({
+      hostel_id: hostel.id,
+      room_number: 'S2',
+      floor: 1,
+      room_type: 'single',
+      sharing_type: 1,
+      rent: 5000,
+      status: 'vacant',
+    });
+    await ctx.models.Tenant.create({
+      hostel_id: hostel.id,
+      user_id: user.id,
+      room_id: room.id,
+      full_name: 'Stand Tenant',
+      monthly_rent: 5000,
+      status: 'active',
+    });
+
+    const first = await linked(`/${hostel.eye_link_code}/standings`);
+    expect(first.status).toBe(200);
+    expect(first.headers.etag).toMatch(/^"[a-f0-9]{64}"$/);
+    const row = (first.body.data.standings || []).find((item) => item.mobile === phone);
+    expect(row).toBeTruthy();
+    expect(row.roomNumber).toBe('S2');
+    expect(row.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const cached = await linked(`/${hostel.eye_link_code}/standings`).set('If-None-Match', first.headers.etag);
+    expect(cached.status).toBe(304);
+
+    const future = '2099-01-01T00:00:00.000Z';
+    const delta = await linked(`/${hostel.eye_link_code}/standings?updatedSince=${encodeURIComponent(future)}`);
+    expect(delta.status).toBe(200);
+    expect(delta.body.data.delta).toBe(true);
+    expect(delta.body.data.standings).toEqual([]);
+
+    const bad = await linked(`/${hostel.eye_link_code}/standings?updatedSince=not-a-date`);
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe('invalid_updated_since');
   });
 
   it('finds a tenant by exact mobile for QR self-enrollment', async () => {

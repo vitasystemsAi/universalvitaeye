@@ -62,6 +62,7 @@ const startServer = async () => {
         startRetentionScheduler();
         startGateScheduler();
         require('./services/autoVacateService').startAutoVacateSchedule();
+        require('./services/vitaEyeOutbox').startOutboxWorker();
       }
     });
     server.on('error', (err) => {

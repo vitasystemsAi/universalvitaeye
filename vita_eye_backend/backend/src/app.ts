@@ -50,10 +50,20 @@ export function createApp() {
 
   // Internal service routes authenticate with a shared token and accept larger payloads (evidence).
   app.use('/api/v1/internal', express.json({ limit: '8mb' }));
-  app.use('/api/v1', (req, res, next) => (req.path.startsWith('/internal') ? next() : express.json({ limit: '1mb' })(req, res, next)));
+  app.use('/api/v1/link', express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  }));
+  app.use('/api/v1', (req, res, next) => (
+    req.path.startsWith('/internal') || req.path.startsWith('/link')
+      ? next()
+      : express.json({ limit: '1mb' })(req, res, next)
+  ));
   app.use('/api/v1', (req, res, next) => (req.path.startsWith('/internal') ? next() : apiLimiter(req, res, next)));
   app.use('/api/v1', (req, res, next) =>
-    req.path.startsWith('/internal') || req.path.startsWith('/evidence/download') ? next() : csrfProtection(req, res, next),
+    req.path.startsWith('/internal') || req.path.startsWith('/link') || req.path.startsWith('/evidence/download') ? next() : csrfProtection(req, res, next),
   );
   app.use('/api/v1', apiRouter);
 

@@ -7,6 +7,8 @@ const requireEntitlement = require('../middleware/requireEntitlement');
 router.use(loadHostelForVitaEye);
 router.use(requireEntitlement('vita_eye'));
 
+router.get('/health', vitaEyeController.health);
+router.post('/sync', vitaEyeController.sync);
 router.get('/', vitaEyeController.status);
 router.get('/playbook', vitaEyeController.playbook);
 router.get('/enrollments', vitaEyeController.listEnrollments);

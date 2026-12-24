@@ -47,13 +47,14 @@ const RegisterHostelPage = () => {
       latitude: '',
       longitude: '',
       total_floors: 1,
-      capacity: 0,
+      capacity: 1,
+      plan: 'silver',
       security_deposit: 0,
       notice_period_value: 1,
       notice_period_unit: 'months',
       contact_phone: '',
       contact_email: '',
-      status: 'active',
+      status: 'pending_approval',
     },
   });
 
@@ -97,6 +98,7 @@ const RegisterHostelPage = () => {
           country: formData.country,
           total_floors: formData.total_floors,
           capacity: formData.capacity,
+          plan: formData.plan,
           security_deposit: formData.security_deposit,
           notice_period_value: formData.notice_period_value,
           notice_period_unit: formData.notice_period_unit,
@@ -109,9 +111,14 @@ const RegisterHostelPage = () => {
           amenities,
           features,
         },
-      });
+      }, { timeout: 120000 });
       const hostel = extractData(res);
-      enqueueSnackbar('Hostel registered. Complete the photo pack — tech often uploads the 360.', { variant: 'success' });
+      if (formData.status === 'pending_approval') {
+        enqueueSnackbar('Hostel submitted for approval. After Approve, open Media to verify the owner and publish.', { variant: 'success' });
+        navigate('/hostels?status=pending_approval');
+        return;
+      }
+      enqueueSnackbar('Hostel registered. Finish owner verification, photos, then publish.', { variant: 'success' });
       if (hostel?.id) navigate(`/hostels/${hostel.id}/media`);
       else navigate('/hostels');
     } catch (err) {
@@ -323,7 +330,20 @@ const RegisterHostelPage = () => {
                 <TextField fullWidth label="Total Floors" type="number" {...register('total_floors', { valueAsNumber: true })} />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField fullWidth label="Capacity" type="number" {...register('capacity', { valueAsNumber: true })} />
+                <TextField
+                  fullWidth
+                  label="Capacity"
+                  type="number"
+                  inputProps={{ min: 1 }}
+                  {...register('capacity', {
+                    valueAsNumber: true,
+                    required: 'Required',
+                    min: { value: 1, message: 'At least 1 bed' },
+                    validate: (value) => Number.isInteger(Number(value)) || 'At least 1 bed',
+                  })}
+                  error={!!errors.capacity}
+                  helperText={errors.capacity?.message || 'Beds this PG can hold'}
+                />
               </Grid>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth label="Security Deposit (₹)" type="number" {...register('security_deposit', { valueAsNumber: true })} />
@@ -359,10 +379,36 @@ const RegisterHostelPage = () => {
               </Grid>
               <Grid item xs={12} md={4}>
                 <Controller
+                  name="plan"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField
+                      select
+                      fullWidth
+                      label="Plan"
+                      helperText="Silver is the default so this PG can be listed after approval, KYC, and photos. Choose Regular only for management-only."
+                      {...field}
+                    >
+                      <MenuItem value="regular">Regular</MenuItem>
+                      <MenuItem value="silver">Silver</MenuItem>
+                      <MenuItem value="gold">Gold</MenuItem>
+                    </TextField>
+                  )}
+                />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <Controller
                   name="status"
                   control={control}
                   render={({ field }) => (
-                    <TextField select fullWidth label="Status" {...field}>
+                    <TextField
+                      select
+                      fullWidth
+                      label="Status"
+                      helperText="Pending Approval shows Approve and Reject on Hostels. Active PGs skip that step."
+                      {...field}
+                    >
+                      <MenuItem value="pending_approval">Pending Approval</MenuItem>
                       <MenuItem value="active">Active</MenuItem>
                       <MenuItem value="inactive">Inactive</MenuItem>
                       <MenuItem value="maintenance">Maintenance</MenuItem>
@@ -408,7 +454,7 @@ const RegisterHostelPage = () => {
         </Card>
 
         <Box sx={{ display: 'flex', gap: 2 }}>
-          <Button variant="outlined" onClick={() => navigate('/dashboard/super-admin')}>Cancel</Button>
+          <Button variant="outlined" onClick={() => navigate('/hostels')}>Cancel</Button>
           <Button type="submit" variant="contained" disabled={submitting}>
             {submitting ? <CircularProgress size={24} /> : 'Register Hostel'}
           </Button>

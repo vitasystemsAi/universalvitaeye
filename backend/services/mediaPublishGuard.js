@@ -1,6 +1,7 @@
 /**
  * PRD §6.6 minima (DEC-06: 360 is recommended, not publish-blocking).
- * can_publish is true when blocking counts pass, or Super Admin override is on file.
+ * can_publish is true when photo minima pass (or Super Admin override is on file),
+ * the plan can list, and owner KYC is verified.
  * Public listing (MED-004) must call isListingPubliclyVisible — never skip this guard.
  */
 const { getModelsForHostel } = require('../helpers/hostelContext');
@@ -198,7 +199,11 @@ const attachPublishState = (computed, hostel) => {
   return {
     ...computed,
     minima_ok: computed.minima_ok,
-    can_publish: Boolean((computed.minima_ok || hasOverride) && flags.listing_publish),
+    can_publish: Boolean(
+      (computed.minima_ok || hasOverride)
+      && flags.listing_publish
+      && String(hostel?.owner_kyc_status) === 'verified'
+    ),
     marketplace_ok: Boolean(flags.public_search),
     listing_publish: Boolean(flags.listing_publish),
     plan: flags.plan,
@@ -207,6 +212,7 @@ const attachPublishState = (computed, hostel) => {
     listing_moderated_by: hostel?.listing_moderated_by || null,
     listing_unpublish_reason: hostel?.listing_unpublish_reason || null,
     hostel_status: hostel?.status || null,
+    owner_kyc_status: hostel?.owner_kyc_status || 'none',
     has_360: Boolean(computed.has_360),
     override: hasOverride ? {
       reason: require('../helpers/displayCopy').visibleOverrideReason(hostel.media_override_reason),

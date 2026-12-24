@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  TextField, Typography, alpha,
+  MenuItem, TextField, Typography, alpha,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
@@ -18,10 +18,21 @@ import { brand } from '../../styles/theme';
 const occupancyLabel = (value) =>
   OCCUPANCY_OPTIONS.find((row) => row.value === value)?.label || value;
 
+const OPEN_STATUSES = ['requested', 'held', 'awaiting_approval', 'kyc_pending'];
+const STATUS_OPTIONS = [
+  { value: 'open', label: 'Open' },
+  { value: 'all', label: 'All history' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'expired', label: 'Expired' },
+];
+
 const BookingInboxPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState('open');
   const [rejecting, setRejecting] = useState(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -29,14 +40,14 @@ const BookingInboxPage = () => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/bookings', { params: { status: 'open' } });
+      const { data } = await api.get('/bookings', { params: { status: statusFilter } });
       setRows(extractData(data) || []);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [enqueueSnackbar]);
+  }, [enqueueSnackbar, statusFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -81,19 +92,35 @@ const BookingInboxPage = () => {
     }
   };
 
-  if (loading) return <LoadingSkeleton variant="dashboard" />;
-
   return (
     <Box>
       <PageHeader
         title="Booking requests"
         subtitle="Confirm holds the bed. The guest stays pending until you check them in."
       />
-      {rows.length === 0 && (
-        <Alert severity="info">No open requests. Guests who Request to book on a listing appear here.</Alert>
+      <TextField
+        select
+        size="small"
+        label="Status"
+        value={statusFilter}
+        onChange={(event) => setStatusFilter(event.target.value)}
+        sx={{ minWidth: 180, mb: 2 }}
+      >
+        {STATUS_OPTIONS.map((option) => (
+          <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
+        ))}
+      </TextField>
+      {loading ? (
+        <LoadingSkeleton variant="dashboard" />
+      ) : rows.length === 0 && (
+        <Alert severity="info">
+          {statusFilter === 'open'
+            ? 'No open requests. Guests who Request to book on a listing appear here.'
+            : 'No bookings match this filter.'}
+        </Alert>
       )}
       <Box sx={{ display: 'grid', gap: 1.25 }}>
-        {rows.map((row) => (
+        {!loading && rows.map((row) => (
           <Box
             key={row.id}
             sx={{
@@ -126,17 +153,21 @@ const BookingInboxPage = () => {
                 {row.seeker.email ? ` · ${row.seeker.email}` : ''}
               </Typography>
             )}
-            <Typography variant="body2" sx={{ mb: 1, color: 'text.secondary' }}>
-              Confirm holds the bed. Record the resident’s ID at move-in. Check-in stays blocked until that ID is on file.
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              <Button variant="contained" disabled={saving} onClick={() => confirm(row)}>
-                Confirm
-              </Button>
-              <Button color="warning" disabled={saving} onClick={() => { setRejecting(row); setReason(''); }}>
-                Reject
-              </Button>
-            </Box>
+            {OPEN_STATUSES.includes(row.status) && (
+              <>
+                <Typography variant="body2" sx={{ mb: 1, color: 'text.secondary' }}>
+                  Confirm holds the bed. Record the resident’s ID at move-in. Check-in stays blocked until that ID is on file.
+                </Typography>
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  <Button variant="contained" disabled={saving} onClick={() => confirm(row)}>
+                    Confirm
+                  </Button>
+                  <Button color="warning" disabled={saving} onClick={() => { setRejecting(row); setReason(''); }}>
+                    Reject
+                  </Button>
+                </Box>
+              </>
+            )}
           </Box>
         ))}
       </Box>

@@ -223,7 +223,7 @@ const OwnerDashboard = () => {
         </Box>
         <Button
           component={RouterLink}
-          to="/rent/collect"
+          to="/rent"
           startIcon={<PaymentsIcon />}
           sx={{
             flexShrink: 0,
@@ -404,7 +404,7 @@ const OwnerDashboard = () => {
                 height={150}
                 title="No rent invoices yet"
                 hint="Generate or collect rent to see billed vs received by month."
-                actionTo="/rent/collect"
+                actionTo="/rent"
                 actionLabel="Collect rent"
               />
             )}

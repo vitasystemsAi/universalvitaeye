@@ -16,6 +16,7 @@ import VerifiedAdminPanel from '../../components/listings/VerifiedAdminPanel';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import { brand } from '../../styles/theme';
+import useAuth from '../../hooks/useAuth';
 
 const GROUPS = [
   { key: 'all', label: 'All', category: null },
@@ -31,6 +32,7 @@ const HostelListingPreviewPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
+  const { isOwner, isSuperAdmin } = useAuth();
   const [hostel, setHostel] = useState(null);
   const [items, setItems] = useState([]);
   const [checklist, setChecklist] = useState(null);
@@ -63,7 +65,7 @@ const HostelListingPreviewPage = () => {
     };
     run();
     return () => { cancelled = true; };
-  }, [id, enqueueSnackbar, navigate]);
+  }, [id, enqueueSnackbar, navigate, kycRefreshKey]);
 
   const counts = useMemo(() => {
     const next = { all: items.length };
@@ -82,6 +84,8 @@ const HostelListingPreviewPage = () => {
 
   const published = Boolean(checklist?.listing_published);
   const canPublish = Boolean(checklist?.can_publish);
+  const kycOk = checklist?.owner_kyc_status === 'verified';
+  const photoReady = Boolean(checklist?.minima_ok || checklist?.override);
   const marketplace = hostel?.entitlements?.listing_publish !== false
     && checklist?.listing_publish !== false
     && checklist?.marketplace_ok !== false;
@@ -121,7 +125,11 @@ const HostelListingPreviewPage = () => {
         <Alert severity={canPublish ? 'info' : 'warning'} sx={{ mb: 1.5 }}>
           {canPublish
             ? 'This is a preview. Seekers cannot see this listing until you publish.'
-            : 'Preview only. Finish the photo pack (green checklist) before publishing.'}
+            : !kycOk && !photoReady
+              ? 'Preview only. Verify owner PAN and a UPI ID or cancelled cheque, and finish the photo pack, before publishing.'
+              : !kycOk
+                ? 'Preview only. Verify owner PAN and a UPI ID or cancelled cheque before publishing.'
+                : 'Preview only. Finish the photo pack (green checklist) before publishing.'}
         </Alert>
       )}
       {marketplace && published && (
@@ -144,7 +152,9 @@ const HostelListingPreviewPage = () => {
       </Box>
 
       {marketplace ? <VerifiedAdminPanel hostelId={id} refreshKey={kycRefreshKey} /> : null}
-      {marketplace ? <OwnerKycPanel hostelId={id} onStatusChange={() => setKycRefreshKey((k) => k + 1)} /> : null}
+      {(isOwner || isSuperAdmin) ? (
+        <OwnerKycPanel hostelId={id} onStatusChange={() => setKycRefreshKey((k) => k + 1)} />
+      ) : null}
       {marketplace ? <SafetyClaimsAdminPanel hostelId={id} /> : null}
       {marketplace ? <DescriptionDraftPanel hostelId={id} /> : null}
 

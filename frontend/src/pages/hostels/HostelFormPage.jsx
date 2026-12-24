@@ -42,7 +42,7 @@ const HostelFormPage = () => {
     defaultValues: {
       name: '', name_hi: '', code: '', description: '', description_hi: '', address: '', city: '', area: '', state: '', gender_policy: 'unisex',
       latitude: '', longitude: '',
-      pincode: '', country: 'India', total_floors: 1, capacity: 0,
+      pincode: '', country: 'India', total_floors: 1, capacity: 1,
       electricity_charge: 0, security_deposit: 0, notice_period_value: 1, notice_period_unit: 'months',
       booking_model: 'approval_first', advance_percent: 20,
       supervisor_media_upload: true,
@@ -82,7 +82,7 @@ const HostelFormPage = () => {
           pincode: hostel.pincode || '',
           country: hostel.country || 'India',
           total_floors: hostel.total_floors || 1,
-          capacity: hostel.capacity || 0,
+          capacity: hostel.capacity == null || hostel.capacity === '' ? 1 : Number(hostel.capacity),
           security_deposit: hostel.security_deposit || 0,
           notice_period_unit: hostel.notice_period_unit === 'days' ? 'days' : 'months',
           notice_period_value: hostel.notice_period_unit === 'days'
@@ -483,7 +483,20 @@ const HostelFormPage = () => {
                 <TextField fullWidth label="Total Floors" type="number" {...register('total_floors', { valueAsNumber: true })} />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField fullWidth label="Capacity" type="number" {...register('capacity', { valueAsNumber: true })} />
+                <TextField
+                  fullWidth
+                  label="Capacity"
+                  type="number"
+                  inputProps={{ min: 1 }}
+                  {...register('capacity', {
+                    valueAsNumber: true,
+                    required: 'Required',
+                    min: { value: 1, message: 'At least 1 bed' },
+                    validate: (value) => Number.isInteger(Number(value)) || 'At least 1 bed',
+                  })}
+                  error={!!errors.capacity}
+                  helperText={errors.capacity?.message || 'Beds this PG can hold'}
+                />
               </Grid>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth label="Security Deposit (₹)" type="number" {...register('security_deposit', { valueAsNumber: true })} />

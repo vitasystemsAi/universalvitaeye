@@ -108,7 +108,7 @@ const OwnerKycPanel = ({ hostelId, onStatusChange }) => {
   }[state];
 
   return (
-    <Box sx={{ mt: 2 }}>
+    <Box id="owner-kyc" sx={{ mt: 2, scrollMarginTop: 88 }}>
       <Typography variant="h6" gutterBottom>Owner verification</Typography>
       <Alert severity={severity} sx={{ mb: 1.5 }}>{copy}</Alert>
       {isSuperAdmin && state === 'submitted' && (

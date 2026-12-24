@@ -8,6 +8,9 @@ module.exports = (sequelize, DataTypes) => {
     embedding_cipher: { type: DataTypes.TEXT, allowNull: false },
     still_path: { type: DataTypes.STRING(500), allowNull: true },
     created_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    model_name: { type: DataTypes.STRING(64), allowNull: true },
+    model_version: { type: DataTypes.STRING(64), allowNull: true },
+    embed_provider: { type: DataTypes.STRING(32), allowNull: true },
   }, {
     tableName: 'face_watchlist',
     paranoid: false,

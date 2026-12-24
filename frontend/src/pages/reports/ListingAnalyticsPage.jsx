@@ -1,6 +1,6 @@
 /**
  * Listing funnel (BKG-015). Owner sees their PG only. Super Admin sees all.
- * 360° open rate is the PRD success metric (target 25% of listing opens).
+ * 360° open rate is 360° opens divided by listing views (target 25%).
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -136,14 +136,14 @@ const ListingAnalyticsPage = () => {
                 <Chip
                   size="small"
                   color={panoOk ? 'success' : 'warning'}
-                  label={funnel.pano_open_rate == null ? 'No listing opens yet' : `${funnel.pano_open_rate}% of listing opens`}
+                  label={funnel.pano_open_rate == null ? 'No listing views yet' : `${funnel.pano_open_rate}% of listing views`}
                 />
                 <Typography variant="body2" color="text.secondary">
-                  Target: {target}% of listing opens.
+                  Target: {target}% of listing views.
                 </Typography>
               </Box>
               <Typography variant="body2" color="text.secondary">
-                Unique sessions that opened a 360 vs unique sessions that opened the listing. Tabs besides All count as gallery interaction. Booking pay still does not occupy a bed.
+                360° opens divided by listing views. Tabs besides All count as gallery interaction. Booking pay still does not occupy a bed.
               </Typography>
             </CardContent>
           </Card>

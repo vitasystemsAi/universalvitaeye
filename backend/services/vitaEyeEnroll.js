@@ -8,7 +8,7 @@ const { FaceEnrollment, Tenant, Staff, User } = require('../models');
 const { createAuditLog } = require('../helpers/audit');
 const { signPrivateUrl } = require('./uploadAccess');
 const { encryptEmbedding } = require('./faceCrypto');
-const { embedStill, stillJpeg } = require('./faceEmbed');
+const { embedStillMeta, stillJpeg } = require('./faceEmbed');
 const { httpError } = require('./ownerPlan');
 const { CONSENT_COPY, publicPolicy } = require('./vitaEyePrivacy');
 const { playbookOf } = require('./vitaEyeSupport');
@@ -86,6 +86,9 @@ const toPublic = (row, personName) => ({
   consent_at: row.consent_at,
   enrolled_at: row.updated_at || row.created_at,
   still_url: row.still_path ? signPrivateUrl(row.still_path) : null,
+  model_name: row.model_name || null,
+  model_version: row.model_version || null,
+  embed_provider: row.embed_provider || null,
 });
 
 const assertNoSecrets = (payload) => {
@@ -122,10 +125,15 @@ const enrollPerson = async ({ hostel, user, body, file, req }) => {
   if (!file?.buffer) httpError(422, 'Upload a still (JPEG, PNG, or WebP)');
 
   const person = await loadPerson(hostel, personType, body?.person_id);
-  const vector = await embedStill(file.buffer);
+  const embedded = await embedStillMeta(file.buffer, file.mimetype);
   const jpeg = await stillJpeg(file.buffer);
-  const cipher = encryptEmbedding(vector);
+  const cipher = encryptEmbedding(embedded.vector);
   const now = new Date();
+  const engine = {
+    model_name: embedded.modelName,
+    model_version: embedded.modelVersion,
+    embed_provider: embedded.provider,
+  };
 
   let row = await FaceEnrollment.findOne({
     where: { hostel_id: hostel.id, person_type: personType, person_id: person.id },
@@ -135,6 +143,7 @@ const enrollPerson = async ({ hostel, user, body, file, req }) => {
       embedding_cipher: cipher,
       consent_at: now,
       enrolled_by: user?.id || null,
+      ...engine,
     });
   } else {
     row = await FaceEnrollment.create({
@@ -144,6 +153,7 @@ const enrollPerson = async ({ hostel, user, body, file, req }) => {
       embedding_cipher: cipher,
       consent_at: now,
       enrolled_by: user?.id || null,
+      ...engine,
     });
   }
   const stillPath = writeStill(hostel.id, row.id, jpeg);

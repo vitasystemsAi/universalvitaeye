@@ -113,7 +113,7 @@ app.use((req, res, next) => {
   const start = Date.now();
   res.on('finish', () => {
     const durationMs = Date.now() - start;
-    if (durationMs >= SLOW_REQUEST_MS) {
+    if (process.env.NODE_ENV === 'production' && durationMs >= SLOW_REQUEST_MS) {
       require('./services/appLogger').recordAppLog({
         level: 'warn',
         source: 'backend',

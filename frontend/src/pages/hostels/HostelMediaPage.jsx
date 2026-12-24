@@ -2,7 +2,7 @@
  * Hostel Media Manager — Outside / Inside / Rooms / Floors / 360° / Video (MED-012 + BIC-035).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, IconButton, MenuItem,
   Switch, Tab, Tabs, TextField, Tooltip, Typography, alpha, useMediaQuery, useTheme,
@@ -24,6 +24,7 @@ import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import PublishChecklist from '../../components/media/PublishChecklist';
+import OwnerKycPanel from '../../components/listings/OwnerKycPanel';
 import PanoramaViewer from '../../components/media/PanoramaViewer';
 import ImageSourceBar from '../../components/media/ImageSourceBar';
 import CameraCaptureDialog from '../../components/media/CameraCaptureDialog';
@@ -174,6 +175,7 @@ const tabFromSearch = (searchParams) => {
 
 const HostelMediaPage = () => {
   const { id } = useParams();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
@@ -250,6 +252,16 @@ const HostelMediaPage = () => {
     run();
     return () => { cancelled = true; };
   }, [load, enqueueSnackbar, navigate]);
+
+  useEffect(() => {
+    if (loading || location.hash !== '#owner-kyc') return undefined;
+    const node = document.getElementById('owner-kyc');
+    if (!node) return undefined;
+    const timer = window.setTimeout(() => {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [loading, location.hash, hostel?.id]);
 
   const selectedRoom = useMemo(() => {
     if (tabKey !== 'rooms' || !rooms.length) return null;
@@ -663,8 +675,8 @@ const HostelMediaPage = () => {
             ? ` Owner: ${[hostel.owner.first_name, hostel.owner.last_name].filter(Boolean).join(' ')}.`
             : ''}
           {hostel?.entitlements?.listing_publish
-            ? ' If the checklist is still red, use Override & publish with a written reason.'
-            : ' This PG is Regular — guests cannot find it online until you assign Silver or Gold.'}
+            ? ' Verify owner PAN and a UPI ID or cancelled cheque first. If the photo checklist is still red after KYC, use Override & publish with a written reason.'
+            : ' This PG is Regular — guests cannot find it online until you assign Silver or Gold from Hostels → Plan. You can still verify owner KYC here.'}
         </Alert>
       )}
 
@@ -693,6 +705,10 @@ const HostelMediaPage = () => {
         <Alert severity="warning" sx={{ mb: 1.5 }}>
           The owner turned off supervisor photo uploads for this branch. You can still view the pack; ask them to unlock edits, or have the owner / Vita tech upload.
         </Alert>
+      )}
+
+      {(isOwner || isSuperAdmin) && (
+        <OwnerKycPanel hostelId={id} onStatusChange={() => setPackTick((tick) => tick + 1)} />
       )}
 
       <PublishChecklist hostelId={id} reloadToken={packTick} variant="manager" />

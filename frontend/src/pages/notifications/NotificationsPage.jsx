@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  Box, List, ListItem, ListItemText, ListItemAvatar, Avatar, Typography,
+  Box, List, ListItem, ListItemButton, ListItemText, ListItemAvatar, Avatar, Typography,
   IconButton, Button, Divider, Badge, alpha,
 } from '@mui/material';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
@@ -16,9 +17,14 @@ import { markAllNotificationsRead, markNotificationRead, setNotifications } from
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { atmosphereOutlinedBtnSx } from '../../styles/atmosphere';
 import { brand } from '../../styles/theme';
+import { withDemo } from '../../utils/constants';
+import useAuth from '../../hooks/useAuth';
+import { actionHref } from '../../components/notifications/NotificationBell';
 
 const NotificationsPage = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const { enqueueSnackbar } = useSnackbar();
   const [notifications, setLocalNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -92,17 +98,33 @@ const NotificationsPage = () => {
             <Box key={notification.id}>
               {index > 0 && <Divider />}
               <ListItem
+                disablePadding
                 secondaryAction={
                   !notification.is_read && (
-                    <IconButton edge="end" size="small" onClick={() => handleMarkRead(notification.id)} title="Mark as read">
+                    <IconButton
+                      edge="end"
+                      size="small"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleMarkRead(notification.id);
+                      }}
+                      title="Mark as read"
+                    >
                       <DoneAllIcon fontSize="small" />
                     </IconButton>
                   )
                 }
                 sx={{
-                  py: 2,
                   bgcolor: notification.is_read ? 'transparent' : 'action.hover',
                 }}
+              >
+              <ListItemButton
+                onClick={async () => {
+                  if (!notification.is_read) await handleMarkRead(notification.id);
+                  const to = actionHref(notification, user?.role);
+                  if (to) navigate(withDemo(to));
+                }}
+                sx={{ py: 2 }}
               >
                 <ListItemAvatar>
                   <Badge variant="dot" color="primary" invisible={notification.is_read}>
@@ -131,6 +153,7 @@ const NotificationsPage = () => {
                     </>
                   }
                 />
+              </ListItemButton>
               </ListItem>
             </Box>
           ))}

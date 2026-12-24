@@ -5,13 +5,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress,
-  FormControlLabel, IconButton, MenuItem, TextField, Tooltip, Typography,
+  FormControlLabel, MenuItem, TextField, Typography,
 } from '@mui/material';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EnrollQrCard from '../../components/vitaeye/EnrollQrCard';
+import EyeLinkCodeCard from '../../components/vitaeye/EyeLinkCodeCard';
+import VitaEyeLinkStatus, { linkIsLive } from '../../components/vitaeye/VitaEyeLinkStatus';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
@@ -44,6 +45,7 @@ const HostelVitaEyePage = () => {
   const [acking, setAcking] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [erasing, setErasing] = useState(false);
+  const [linkHealth, setLinkHealth] = useState(null);
 
   const load = useCallback(async () => {
     const eyeRes = await api.get(`/hostels/${id}/vita-eye`);
@@ -276,35 +278,23 @@ const HostelVitaEyePage = () => {
             Doors are not locked. Embeddings are not sold. Do not upload KYC.
           </Alert>
 
+          <VitaEyeLinkStatus hostelId={id} onHealth={setLinkHealth} />
+
           {(isOwner || isSuperAdmin) && /^\d{12}$/.test(hostel?.eye_link_code || '') && (
             <Card sx={{ mb: 2 }}>
               <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
-                <Typography fontWeight={750} sx={{ mb: 0.5 }}>Vita Eye link code</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                  Paste this in the Vita Eye platform console under Clients → Update link, so tenant search works there.
-                </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-                  <Typography fontWeight={750} sx={{ fontFamily: 'monospace', fontSize: '1.1rem', letterSpacing: 1, userSelect: 'all' }}>
-                    {String(hostel.eye_link_code).replace(/(\d{4})(?=\d)/g, '$1 ')}
-                  </Typography>
-                  <Tooltip title="Copy">
-                    <IconButton
-                      size="small"
-                      aria-label="Copy Vita Eye link code"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(hostel.eye_link_code);
-                          enqueueSnackbar('Vita Eye link code copied', { variant: 'success' });
-                        } catch {
-                          enqueueSnackbar('Copy failed. Select the code and copy it.', { variant: 'warning' });
-                        }
-                      }}
-                    >
-                      <ContentCopyIcon fontSize="inherit" />
-                    </IconButton>
-                  </Tooltip>
+                <Box sx={{ mb: 2 }}>
+                  <EyeLinkCodeCard
+                    hostelId={id}
+                    code={hostel.eye_link_code}
+                    onRegenerated={(next) => setHostel((prev) => (prev ? { ...prev, eye_link_code: next } : prev))}
+                  />
                 </Box>
-                <EnrollQrCard code={hostel.eye_link_code} hostelName={hostel?.name} />
+                <EnrollQrCard
+                  code={hostel.eye_link_code}
+                  hostelName={hostel?.name}
+                  linkLive={linkIsLive(linkHealth)}
+                />
               </CardContent>
             </Card>
           )}
@@ -472,6 +462,7 @@ const HostelVitaEyePage = () => {
                       <Typography variant="caption" color="text.secondary">
                         {String(row.person_type || '').toUpperCase()}
                         {row.consent_at ? ` · consent ${String(row.consent_at).slice(0, 10)}` : ''}
+                        {row.model_version ? ` · ${row.embed_provider || 'engine'} ${row.model_version}` : ''}
                       </Typography>
                     </Box>
                     <Button

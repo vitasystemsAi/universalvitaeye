@@ -38,6 +38,7 @@ router.post('/:id/owner-kyc', authorize('super_admin', 'owner'), ownerKycUpload,
 const safetyClaimsController = require('../controllers/safetyClaimsController');
 router.get('/:id/safety-claims', authorize('super_admin', 'owner', 'supervisor'), safetyClaimsController.get);
 router.put('/:id/safety-claims', authorize('super_admin', 'owner'), safetyClaimsController.update);
+router.post('/:id/eye-link-code/regenerate', authorize('super_admin', 'owner'), hostelController.regenerateEyeLinkCode);
 router.get('/:id', authorize('super_admin', 'owner', 'supervisor'), hostelController.getById);
 const hostelUploads = (req, res, next) => {
   req.uploadFolder = 'hostels';

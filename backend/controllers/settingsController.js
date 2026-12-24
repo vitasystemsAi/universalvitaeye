@@ -102,6 +102,72 @@ exports.sendTestReminder = async (req, res, next) => {
   }
 };
 
+exports.listSupervisors = async (req, res, next) => {
+  try {
+    const { Hostel } = require('../models');
+    const where = { role: 'supervisor' };
+    const rows = await User.findAll({
+      where,
+      attributes: ['id', 'email', 'first_name', 'last_name', 'phone', 'is_active', 'is_locked'],
+      order: [['first_name', 'ASC'], ['id', 'ASC']],
+    });
+    const links = await SupervisorHostel.findAll({
+      include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name', 'code'] }],
+    });
+    const bySupervisor = new Map();
+    links.forEach((link) => {
+      const list = bySupervisor.get(link.supervisor_id) || [];
+      if (link.hostel) list.push({ id: link.hostel.id, name: link.hostel.name, code: link.hostel.code });
+      bySupervisor.set(link.supervisor_id, list);
+    });
+    let items = rows.map((row) => ({
+      id: row.id,
+      email: row.email,
+      name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
+      phone: row.phone,
+      is_locked: row.is_locked,
+      hostels: bySupervisor.get(row.id) || [],
+    }));
+    if (req.user.role === 'owner') {
+      const owned = await Hostel.findAll({ where: { owner_id: req.user.id }, attributes: ['id'] });
+      const ownedIds = new Set(owned.map((row) => row.id));
+      items = items.filter((row) => row.hostels.some((hostel) => ownedIds.has(hostel.id)));
+    }
+    return success(res, items);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.updateSupervisorHostels = async (req, res, next) => {
+  try {
+    const supervisor = await User.findByPk(req.params.id);
+    if (!supervisor || supervisor.role !== 'supervisor') {
+      return error(res, 'Supervisor not found', 404);
+    }
+    const hostelIds = Array.isArray(req.body?.hostelIds)
+      ? [...new Set(req.body.hostelIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))]
+      : [];
+    if (req.user.role === 'owner') {
+      const { Hostel } = require('../models');
+      const owned = await Hostel.findAll({ where: { owner_id: req.user.id }, attributes: ['id'] });
+      const ownedIds = new Set(owned.map((row) => row.id));
+      if (hostelIds.some((id) => !ownedIds.has(id))) {
+        return error(res, 'You can assign only your own PGs', 403);
+      }
+    }
+    await SupervisorHostel.destroy({ where: { supervisor_id: supervisor.id } });
+    if (hostelIds.length) {
+      await SupervisorHostel.bulkCreate(
+        hostelIds.map((hostel_id) => ({ supervisor_id: supervisor.id, hostel_id }))
+      );
+    }
+    return success(res, { id: supervisor.id, hostelIds }, 'Supervisor hostels updated');
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.createSupervisor = async (req, res, next) => {
   try {
     const { email, password, first_name, last_name, phone, hostelIds } = req.body;

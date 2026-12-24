@@ -159,8 +159,8 @@ const decorate = (hostel, counts) => {
     view_sessions: c.view_sessions,
     pano_sessions: c.pano_sessions,
     gallery_sessions: c.gallery_sessions,
-    pano_open_rate: pct(c.pano_sessions, c.view_sessions),
-    gallery_interact_rate: pct(c.gallery_sessions, c.view_sessions),
+    pano_open_rate: pct(c.pano_open, c.listing_view),
+    gallery_interact_rate: pct(c.gallery_tab, c.listing_view),
     conversion_view_to_started: pct(c.booking_started, c.listing_view),
     conversion_started_to_paid: pct(c.booking_paid, c.booking_started),
   };
@@ -284,8 +284,8 @@ const summarize = async ({ user, hostelId, from, to }) => {
     pano_open_rate_target: 25,
     totals: {
       ...totals,
-      pano_open_rate: pct(totals.pano_sessions, totals.view_sessions),
-      gallery_interact_rate: pct(totals.gallery_sessions, totals.view_sessions),
+      pano_open_rate: pct(totals.pano_opens, totals.views),
+      gallery_interact_rate: pct(totals.gallery_tabs, totals.views),
       conversion_view_to_started: pct(totals.bookings_started, totals.views),
       conversion_started_to_paid: pct(totals.paid, totals.bookings_started),
     },

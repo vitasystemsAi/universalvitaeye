@@ -192,7 +192,11 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
               ) : (
                 <List dense disablePadding>
                   {results.map((result, i) => (
-                    <ListItemButton key={i} onClick={() => handleResultClick(result)}>
+                    <ListItemButton
+                      key={i}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => handleResultClick(result)}
+                    >
                       <ListItemText
                         primary={result.title || result.name}
                         secondary={`${result.type} • ${result.subtitle || ''}`}

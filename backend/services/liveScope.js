@@ -281,6 +281,7 @@ const listTenants = async (scope, query) => {
   let rows = pairs.map(({ hostel, row }) => ({
     id: row.id,
     full_name: row.full_name,
+    display_name: require('../utils/tenantDisplayName').displayTenantName(row.full_name, row.room_number),
     status: row.status,
     move_in_date: row.move_in_date,
     move_out_date: row.move_out_date,
@@ -328,7 +329,7 @@ const listTenants = async (scope, query) => {
 
   const search = String(query.search || '').trim().toLowerCase();
   if (search) {
-    rows = rows.filter((row) => `${row.full_name} ${row.user?.phone || ''} ${row.user?.first_name || ''} ${row.user?.last_name || ''}`.toLowerCase().includes(search));
+    rows = rows.filter((row) => `${row.display_name || ''} ${row.full_name} ${row.room?.room_number || ''} ${row.user?.phone || ''} ${row.user?.first_name || ''} ${row.user?.last_name || ''}`.toLowerCase().includes(search));
   }
   if (query.status) {
     const allowed = String(query.status).split(',').map((part) => part.trim());

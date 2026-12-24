@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Grid, Card, CardContent, TextField, Button, Typography, Divider, Tabs, Tab,
   CircularProgress, FormControlLabel, Switch, Autocomplete, Chip,
+  Table, TableHead, TableBody, TableRow, TableCell,
 } from '@mui/material';
 import { useForm } from 'react-hook-form';
 import { useSnackbar } from 'notistack';
@@ -46,6 +47,9 @@ const SettingsPage = () => {
   });
   const [hostelOptions, setHostelOptions] = useState([]);
   const [selectedHostels, setSelectedHostels] = useState([]);
+  const [supervisors, setSupervisors] = useState([]);
+  const [assignDraft, setAssignDraft] = useState({});
+  const [assigningId, setAssigningId] = useState(null);
 
   useEffect(() => {
     const fetchSettings = async () => {
@@ -81,6 +85,19 @@ const SettingsPage = () => {
     fetchSettings();
   }, [reset, enqueueSnackbar]);
 
+  const loadSupervisors = () => {
+    api.get('/settings/supervisors')
+      .then(({ data }) => {
+        const rows = extractData(data) || [];
+        setSupervisors(rows);
+        setAssignDraft(Object.fromEntries(rows.map((row) => [
+          row.id,
+          (row.hostels || []).map((hostel) => ({ id: hostel.id, name: hostel.name, code: hostel.code })),
+        ])));
+      })
+      .catch(() => setSupervisors([]));
+  };
+
   useEffect(() => {
     const endpoint = isSuperAdmin ? '/super-admin/hostels' : '/hostels';
     api.get(endpoint, { params: { limit: 100 } })
@@ -89,6 +106,7 @@ const SettingsPage = () => {
         setHostelOptions((rows || []).map((h) => ({ id: h.id, name: h.name, code: h.code })));
       })
       .catch(() => setHostelOptions([]));
+    loadSupervisors();
   }, [isSuperAdmin]);
 
   const onSaveGeneral = async (formData) => {
@@ -139,6 +157,21 @@ const SettingsPage = () => {
     }
   };
 
+  const onAssignSupervisor = async (supervisorId) => {
+    setAssigningId(supervisorId);
+    try {
+      await api.patch(`/settings/supervisors/${supervisorId}`, {
+        hostelIds: (assignDraft[supervisorId] || []).map((hostel) => hostel.id),
+      });
+      enqueueSnackbar('Supervisor hostels updated', { variant: 'success' });
+      loadSupervisors();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setAssigningId(null);
+    }
+  };
+
   const onCreateSupervisor = async (formData) => {
     setSubmitting(true);
     try {
@@ -149,6 +182,7 @@ const SettingsPage = () => {
       enqueueSnackbar('Supervisor created successfully', { variant: 'success' });
       supervisorForm.reset();
       setSelectedHostels([]);
+      loadSupervisors();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -205,6 +239,60 @@ const SettingsPage = () => {
       {tab === 1 && (
         <Card>
           <CardContent>
+            <Typography variant="h6" fontWeight={600} gutterBottom>Supervisors</Typography>
+            {supervisors.length === 0 ? (
+              <Typography color="text.secondary" sx={{ mb: 2 }}>No supervisors yet.</Typography>
+            ) : (
+              <Table size="small" sx={{ mb: 3 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Name</TableCell>
+                    <TableCell>Email</TableCell>
+                    <TableCell>Phone</TableCell>
+                    <TableCell>Hostels</TableCell>
+                    <TableCell>Status</TableCell>
+                    <TableCell>Assign</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {supervisors.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell>{row.name || 'Supervisor'}</TableCell>
+                      <TableCell>{row.email}</TableCell>
+                      <TableCell>{row.phone || '—'}</TableCell>
+                      <TableCell>
+                        {row.hostels?.length
+                          ? row.hostels.map((hostel) => hostel.name).join(', ')
+                          : 'No PG assigned'}
+                      </TableCell>
+                      <TableCell>{row.is_locked ? 'Locked' : 'Active'}</TableCell>
+                      <TableCell sx={{ minWidth: 260 }}>
+                        <Autocomplete
+                          multiple
+                          size="small"
+                          options={hostelOptions}
+                          value={assignDraft[row.id] || []}
+                          onChange={(_, value) => setAssignDraft((prev) => ({ ...prev, [row.id]: value }))}
+                          getOptionLabel={(option) => option.name || ''}
+                          isOptionEqualToValue={(option, value) => option.id === value.id}
+                          renderInput={(params) => (
+                            <TextField {...params} placeholder="Select hostels" />
+                          )}
+                        />
+                        <Button
+                          size="small"
+                          sx={{ mt: 0.75 }}
+                          disabled={assigningId === row.id}
+                          onClick={() => onAssignSupervisor(row.id)}
+                        >
+                          Save assignment
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
             <Typography variant="h6" fontWeight={600} gutterBottom>Create Supervisor</Typography>
             <Box component="form" onSubmit={supervisorForm.handleSubmit(onCreateSupervisor)}>
               <Grid container spacing={2}>

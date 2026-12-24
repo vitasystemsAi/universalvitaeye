@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { usePersistentState } from '../../hooks/usePersistentState';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box, TextField, MenuItem, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   Typography, Stack, Accordion, AccordionSummary, AccordionDetails, Paper, Table,
@@ -22,17 +22,20 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { ROLE_LABELS } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps, atmosphereOutlinedBtnSx } from '../../styles/atmosphere';
+import { clearPersistedForPath } from '../../hooks/usePersistentState';
 
 const UsersPage = () => {
   const { enqueueSnackbar } = useSnackbar();
+  const [searchParams] = useSearchParams();
   const [groups, setGroups] = useState([]);
   const [guestUsers, setGuestUsers] = useState([]);
   const [hostelOptions, setHostelOptions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = usePersistentState('search', '');
-  const [userTab, setUserTab] = usePersistentState('userTab', 'all');
-  const [hostelFilter, setHostelFilter] = usePersistentState('hostelFilter', '');
-  const [roleFilter, setRoleFilter] = usePersistentState('roleFilter', '');
+  const urlRole = searchParams.get('role');
+  const [search, setSearch] = useState('');
+  const [userTab, setUserTab] = useState('all');
+  const [hostelFilter, setHostelFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState(urlRole || '');
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -42,6 +45,10 @@ const UsersPage = () => {
   const [createOwnerOpen, setCreateOwnerOpen] = useState(false);
   const [creatingOwner, setCreatingOwner] = useState(false);
   const [ownerForm, setOwnerForm] = useState({ first_name: '', last_name: '', email: '', password: '', phone: '' });
+
+  useEffect(() => {
+    clearPersistedForPath('/super-admin/users');
+  }, []);
 
   useEffect(() => {
     api.get('/super-admin/hostels', { params: { limit: 100 } })
@@ -74,6 +81,10 @@ const UsersPage = () => {
   }, [hostelFilter, roleFilter, search, enqueueSnackbar]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
+
+  useEffect(() => {
+    if (urlRole) setRoleFilter(urlRole);
+  }, [urlRole, setRoleFilter]);
 
   const openReset = (user, hostel) => {
     setResetTarget({ ...user, hostelName: hostel?.name });
@@ -164,7 +175,7 @@ const UsersPage = () => {
     <Box>
       <PageHeader
         title="Users & Password Reset"
-        subtitle="Owners, staff, tenants, and guest accounts. Reset a password or lock an account when needed."
+        subtitle="Owners, staff, tenants, and guest accounts across every PG. Reset a password or lock an account when needed."
       >
         <Button variant="contained" onClick={() => setCreateOwnerOpen(true)}>
           Create Owner
@@ -291,7 +302,7 @@ const UsersPage = () => {
         </Paper>
       ) : (
         groups.map((group) => (
-          <Accordion key={group.hostel.id} defaultExpanded sx={{ mb: 1.5 }}>
+          <Accordion key={group.hostel.id} defaultExpanded={group.userCount <= 12} sx={{ mb: 1.5 }}>
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Stack direction="row" spacing={2} alignItems="center" sx={{ width: '100%', pr: 2 }} flexWrap="wrap">
                 <Typography fontWeight={700}>{group.hostel.name}</Typography>
@@ -318,19 +329,23 @@ const UsersPage = () => {
                   </TableHead>
                   <TableBody>
                     {group.users.map((user) => (
-                        <TableRow key={`${group.hostel.id}-${user.id}`} hover>
+                        <TableRow key={`${group.hostel.id}-${user.id || user.tenant_id || user.email || user.name}`} hover>
                           <TableCell>
                             <Typography fontWeight={600}>{user.name}</Typography>
                           </TableCell>
                           <TableCell>
-                            <Stack direction="row" alignItems="center" spacing={0.5}>
-                              <Typography variant="body2">{user.email}</Typography>
-                              <Tooltip title="Copy email">
-                                <IconButton size="small" onClick={() => copyText(user.email)}>
-                                  <ContentCopyIcon fontSize="inherit" />
-                                </IconButton>
-                              </Tooltip>
-                            </Stack>
+                            {user.email ? (
+                              <Stack direction="row" alignItems="center" spacing={0.5}>
+                                <Typography variant="body2">{user.email}</Typography>
+                                <Tooltip title="Copy email">
+                                  <IconButton size="small" onClick={() => copyText(user.email)}>
+                                    <ContentCopyIcon fontSize="inherit" />
+                                  </IconButton>
+                                </Tooltip>
+                              </Stack>
+                            ) : (
+                              <Typography variant="body2" color="text.secondary">No login</Typography>
+                            )}
                           </TableCell>
                           <TableCell>
                             <Chip
@@ -344,24 +359,28 @@ const UsersPage = () => {
                             <StatusChip status={user.is_locked ? 'locked' : 'active'} />
                           </TableCell>
                           <TableCell align="right">
-                            <Stack direction="row" spacing={1} justifyContent="flex-end">
-                              <Button
-                                size="small"
-                                variant="contained"
-                                onClick={() => openReset(user, group.hostel)}
-                              >
-                                Reset Password
-                              </Button>
-                              <Tooltip title={user.is_locked ? 'Unlock' : 'Lock'}>
-                                <IconButton
+                            {user.id ? (
+                              <Stack direction="row" spacing={1} justifyContent="flex-end">
+                                <Button
                                   size="small"
-                                  color={user.is_locked ? 'success' : 'warning'}
-                                  onClick={() => setLockTarget(user)}
+                                  variant="contained"
+                                  onClick={() => openReset(user, group.hostel)}
                                 >
-                                  {user.is_locked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />}
-                                </IconButton>
-                              </Tooltip>
-                            </Stack>
+                                  Reset Password
+                                </Button>
+                                <Tooltip title={user.is_locked ? 'Unlock' : 'Lock'}>
+                                  <IconButton
+                                    size="small"
+                                    color={user.is_locked ? 'success' : 'warning'}
+                                    onClick={() => setLockTarget(user)}
+                                  >
+                                    {user.is_locked ? <LockOpenIcon fontSize="small" /> : <LockIcon fontSize="small" />}
+                                  </IconButton>
+                                </Tooltip>
+                              </Stack>
+                            ) : (
+                              <Typography variant="body2" color="text.secondary">No login</Typography>
+                            )}
                           </TableCell>
                         </TableRow>
                     ))}

@@ -293,7 +293,7 @@ const RevenuePage = () => {
           <ChartEmptyState
             title="No collections in this period"
             hint="Pick another month or range, or collect rent to see the trend."
-            actionTo="/rent/collect"
+            actionTo="/rent"
             actionLabel="Collect rent"
           />
         )}

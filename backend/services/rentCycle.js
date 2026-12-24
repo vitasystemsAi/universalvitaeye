@@ -113,7 +113,12 @@ const generateForDatabase = async (db, today = dayjs()) => {
     while (!next.isAfter(horizon)) {
       const monthYear = next.format('YYYY-MM');
       const exists = await db.RentPayment.count({
-        where: { tenant_id: tenant.id, month_year: monthYear, status: { [Op.ne]: 'cancelled' } },
+        where: {
+          tenant_id: tenant.id,
+          month_year: monthYear,
+          status: { [Op.ne]: 'cancelled' },
+          [Op.or]: [{ notes: null }, { notes: { [Op.notLike]: 'extra_charge%' } }],
+        },
       });
       if (!exists) {
         await createCycleInvoice(db, tenant, next, day);

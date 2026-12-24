@@ -53,6 +53,7 @@ const { ensurePlatformSchema } = require('../database/migrate-platform');
 const { ensureRoommateSchema } = require('../database/migrate-roommate');
 const { ensureDailyStaySchema } = require('../database/migrate-daily-stay');
 const { ensureOwnerPayoutSchema } = require('../database/migrate-owner-payout');
+const { ensureVitaEyeOutboxTable } = require('../database/migrate-vita-eye-outbox');
 
 /**
  * Columns added after the initial schema. New branch databases get them from
@@ -92,6 +93,16 @@ const COLUMNS = {
   },
   rooms: {
     daily_rent: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+  },
+  face_enrollments: {
+    model_name: { type: DataTypes.STRING(64), allowNull: true },
+    model_version: { type: DataTypes.STRING(64), allowNull: true },
+    embed_provider: { type: DataTypes.STRING(32), allowNull: true },
+  },
+  face_watchlist: {
+    model_name: { type: DataTypes.STRING(64), allowNull: true },
+    model_version: { type: DataTypes.STRING(64), allowNull: true },
+    embed_provider: { type: DataTypes.STRING(32), allowNull: true },
   },
   bookings: {
     reject_reason: { type: DataTypes.STRING(500), allowNull: true },
@@ -401,6 +412,11 @@ const runSchemaUpgrades = async () => {
     await ensureApplicationLogsTable(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
   } catch (err) {
     logger.warn(`application_logs schema upgrade skipped: ${err.message}`);
+  }
+  try {
+    await ensureVitaEyeOutboxTable(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
+  } catch (err) {
+    logger.warn(`vita_eye_outbox schema upgrade skipped: ${err.message}`);
   }
   try {
     await ensureOwnerPayoutSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));

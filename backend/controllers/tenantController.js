@@ -10,6 +10,7 @@ const { passwordFields, hashPassword } = require('../helpers/password');
 const { generateReceiptNumber, generateInvoiceNumber } = require('../helpers/token');
 const { nextCycleAfter } = require('../services/rentCycle');
 const { getModelsForHostel } = require('../helpers/hostelContext');
+const { cleanTenantName, stampDisplayName } = require('../utils/tenantDisplayName');
 
 const USER_FIELDS = new Set(['email', 'password', 'first_name', 'last_name', 'phone']);
 const SKIP_FIELDS = new Set([
@@ -110,7 +111,16 @@ const listWhere = async (base, query, models = require('../models')) => {
       where: { [Op.or]: [{ phone: like }, { first_name: like }, { last_name: like }] },
       attributes: ['id'],
     });
-    const search = { [Op.or]: [{ full_name: like }, { user_id: { [Op.in]: users.map((user) => user.id).concat([0]) } }] };
+    const roomHits = models.Room
+      ? await models.Room.findAll({ where: { room_number: like }, attributes: ['id'] })
+      : [];
+    const search = {
+      [Op.or]: [
+        { full_name: like },
+        { user_id: { [Op.in]: users.map((user) => user.id).concat([0]) } },
+        ...(roomHits.length ? [{ room_id: { [Op.in]: roomHits.map((room) => room.id) } }] : []),
+      ],
+    };
     where[Op.and] = [...(where[Op.and] || []), search];
   }
   if (query.access === 'active' || query.access === 'restricted') {
@@ -496,6 +506,7 @@ const hasMoveInKyc = (row) => {
 
 const stampMoveInKyc = (json) => {
   json.move_in_kyc = hasMoveInKyc(json);
+  stampDisplayName(json);
   return json;
 };
 
@@ -520,6 +531,7 @@ const sanitizeTenantPayload = (tenant) => {
     json.documents = json.documents.map((doc) => serializeDocument(doc, { signUrl: signPrivateUrl }));
   }
   stampMoveInKyc(json);
+  stampDisplayName(json);
   if (json.aadhar) {
     json.aadhar_masked = maskId(json.aadhar);
     delete json.aadhar;
@@ -891,7 +903,11 @@ exports.create = async (req, res, next) => {
       await t.rollback();
       return error(res, 'This PG is not yours', 403);
     }
-    const storedName = String(fullName || '').trim() || 'Tenant';
+    const storedName = cleanTenantName(fullName);
+    if (!storedName) {
+      await t.rollback();
+      return error(res, 'Enter the tenant name', 400);
+    }
     const names = splitFullName(storedName, body.first_name, body.last_name);
 
     const mobileError = validateMobileFields(body);
@@ -1147,6 +1163,7 @@ exports.create = async (req, res, next) => {
     if (ctx.isolated && hostelTx) await hostelTx.commit();
     require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel_id);
     require('../services/gateSync').syncPerson(hostel_id, 'resident', tenant.id).catch(() => {});
+    require('../services/vitaEyeOutbox').emitTenantEvent(hostel_id, tenant.id, 'tenant.created').catch(() => {});
 
     const result = await db.Tenant.findByPk(tenant.id, {
       include: [
@@ -1214,7 +1231,7 @@ exports.update = async (req, res, next) => {
       await rollback();
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
-    const fullName = String(body.full_name || '').trim() || tenant.full_name;
+    const fullName = cleanTenantName(String(body.full_name || '').trim() || tenant.full_name) || tenant.full_name;
     const names = splitFullName(fullName, body.first_name, body.last_name);
     const identities = parseMaybeJson(body.identities, []).filter((row) => String(row?.id_number || '').trim());
     const idError = normalizeAndValidateIdentities(identities);
@@ -1319,6 +1336,11 @@ exports.update = async (req, res, next) => {
       ? { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName }
       : null;
     if (ctx.isolated) json.source = 'branch';
+    require('../services/vitaEyeOutbox').emitTenantEvent(
+      ctx.hostel?.id || tenant.hostel_id,
+      tenant.id,
+      'tenant.updated',
+    ).catch(() => {});
     return success(res, json, 'Tenant updated successfully');
   } catch (err) {
     await rollback();
@@ -1577,6 +1599,11 @@ exports.deactivate = async (req, res, next) => {
       reason: 'inactive',
     }).catch(() => {});
     require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
+    require('../services/vitaEyeOutbox').emitTenantEvent(
+      tenant.hostel_id,
+      tenant.id,
+      tenant.status === 'moved_out' ? 'tenant.moved_out' : 'tenant.inactive',
+    ).catch(() => {});
 
     return success(res, { id: tenant.id, status: tenant.status, vacated_bed: vacatedBed }, vacatedBed
       ? `Tenant marked inactive and bed ${vacatedBed.bed_number} is now available`

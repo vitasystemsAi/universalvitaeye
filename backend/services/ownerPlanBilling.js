@@ -104,6 +104,9 @@ const applyPlanToHostel = async (hostel, {
     plan_expires_at: expiresAt,
     plan_grace_ends_at: graceEndsAt,
   }, { transaction });
+  if (!transaction && String(plan || '').toLowerCase() === 'gold') {
+    await require('./eyeLinkCode').ensureEyeLinkCodeForGold(hostel);
+  }
   if (transaction) return;
   if (!hostel.database_name) return;
   try {
@@ -366,6 +369,8 @@ const capturePlanOrder = async ({
       transaction: t,
     });
     await t.commit();
+    await hostel.reload();
+    await require('./eyeLinkCode').ensureEyeLinkCodeForGold(hostel);
 
     const { refreshListingProjection } = require('./listingProjection');
     await refreshListingProjection(hostel.id);
@@ -802,7 +807,7 @@ const listSubscriptions = async ({ user, demo = false } = {}) => {
       plan: planOf(h),
       plan_period: h.plan_period || null,
       plan_status: status,
-      plan_starts_at: h.plan_starts_at || null,
+      plan_starts_at: h.plan_starts_at || h.created_at || h.createdAt || null,
       plan_expires_at: h.plan_expires_at || null,
       plan_grace_ends_at: h.plan_grace_ends_at || null,
       days_left: daysLeft,

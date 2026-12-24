@@ -72,7 +72,7 @@ const ApplicationLogsPage = () => {
 
   // Filters
   const [search, setSearch] = usePersistentState('search', '');
-  const [level, setLevel] = usePersistentState('level', '');
+  const [level, setLevel] = usePersistentState('levelDefaultError', 'error');
   const [source, setSource] = usePersistentState('source', '');
   const [resolved, setResolved] = usePersistentState('resolved', '');
   const [statusCode, setStatusCode] = usePersistentState('statusCode', '');

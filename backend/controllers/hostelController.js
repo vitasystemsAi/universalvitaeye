@@ -302,6 +302,9 @@ exports.create = async (req, res, next) => {
     if (!readCoord(data, 'latitude', 90) || !readCoord(data, 'longitude', 180) || !coordsArePaired(data)) {
       return error(res, 'Drop the pin on the map to set the PG location', 422);
     }
+    const parsedCapacity = require('../utils/hostelCapacity').parseHostelCapacity(data.capacity, { fallback: 1 });
+    if (parsedCapacity.error) return error(res, parsedCapacity.error, 400);
+    data.capacity = parsedCapacity.capacity;
 
     // Owner branch → pending (DB created only after Super Admin approval)
     // Super Admin hostel → active + dedicated database immediately
@@ -336,6 +339,37 @@ exports.create = async (req, res, next) => {
     });
     touchListing(hostel.id);
     return created(res, withEntitlements(hostel), message);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.regenerateEyeLinkCode = async (req, res, next) => {
+  try {
+    if (!['owner', 'super_admin'].includes(req.user.role)) {
+      return error(res, 'Forbidden', 403);
+    }
+    const hostel = await Hostel.findByPk(req.params.id);
+    if (!hostel) return error(res, 'Hostel not found', 404);
+    if (!(await assertHostelAccess(req, hostel))) return error(res, accessDeniedMessage(req), 403);
+
+    const { regenerateEyeLinkCode } = require('../services/eyeLinkCode');
+    const rotated = await regenerateEyeLinkCode(hostel);
+    try {
+      require('../services/vitaEyeClient').forgetLinkCode(rotated.previous);
+    } catch {
+      // Last-sync memory is best-effort.
+    }
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'EYE_LINK_CODE_REGENERATE',
+      entityType: 'hostel',
+      entityId: hostel.id,
+      oldValues: { eye_link_code: rotated.previous },
+      newValues: { eye_link_code: rotated.code },
+      req,
+    });
+    return success(res, { eye_link_code: rotated.code }, 'Vita Eye link code regenerated');
   } catch (err) {
     next(err);
   }
@@ -385,6 +419,11 @@ exports.update = async (req, res, next) => {
     if (phoneProblem) return error(res, phoneProblem, 400);
     if (!readCoord(payload, 'latitude', 90) || !readCoord(payload, 'longitude', 180) || !coordsArePaired(payload)) {
       return error(res, 'Drop the pin on the map to set the PG location', 422);
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'capacity')) {
+      const parsedCapacity = require('../utils/hostelCapacity').parseHostelCapacity(payload.capacity);
+      if (parsedCapacity.error) return error(res, parsedCapacity.error, 400);
+      payload.capacity = parsedCapacity.capacity;
     }
     await hostel.update(payload);
     await syncHostelJsonImagesSafe(hostel, { uploadedBy: req.user.id });
@@ -479,9 +518,13 @@ exports.blueprint = async (req, res, next) => {
     const beds = roomJson.flatMap((room) => room.beds || []);
     const countBy = (items, status) => items.filter((item) => item.status === status).length;
     const floorNumbers = roomJson.map((room) => Number(room.floor) || 1);
+    const seesLinkCode = ['owner', 'super_admin'].includes(req.user.role);
+    if (seesLinkCode) await require('../services/eyeLinkCode').ensureEyeLinkCode(hostel);
+    const hostelPayload = withEntitlements(hostel);
+    if (!seesLinkCode) delete hostelPayload.eye_link_code;
 
     return success(res, {
-      hostel: withEntitlements(hostel),
+      hostel: hostelPayload,
       blocks: blocks.map((block) => block.toJSON()),
       rooms: roomJson,
       summary: {

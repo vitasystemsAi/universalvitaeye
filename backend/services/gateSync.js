@@ -162,6 +162,7 @@ const syncPass = async (pass, decision) => {
     access = 'hold';
     reason = pass.hold_reason;
   }
+  const previousAccess = pass.access;
   const updates = {};
   if (pass.access !== access) updates.access = access;
   if (pass.hold_reason !== reason) updates.hold_reason = reason;
@@ -169,6 +170,13 @@ const syncPass = async (pass, decision) => {
   if (Object.keys(updates).length) {
     updates.sync_state = 'pending';
     await pass.update(updates);
+    const outbox = require('./vitaEyeOutbox');
+    if (previousAccess !== pass.access) {
+      outbox.emitGateEvent(pass, 'gate.access_changed', { previousAccess }).catch(() => {});
+    }
+    if (clearExemption) {
+      outbox.emitGateEvent(pass, 'gate.exemption_expired').catch(() => {});
+    }
   }
   await cancelOppositePendingCommands(pass, access);
   let allAcked = true;
@@ -310,6 +318,7 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
       sync_state: 'pending',
       hold_reason: decision.access === 'hold' ? decision.reason : null,
     });
+    require('./vitaEyeOutbox').emitGateEvent(pass, 'gate.access_changed', { previousAccess: null }).catch(() => {});
   }
   await syncPass(pass, decision);
   return pass.reload();

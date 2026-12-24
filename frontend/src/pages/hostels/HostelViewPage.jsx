@@ -8,7 +8,6 @@ import EditIcon from '@mui/icons-material/Edit';
 import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
 import CameraAltOutlinedIcon from '@mui/icons-material/CameraAltOutlined';
 import CloseIcon from '@mui/icons-material/Close';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
 import dayjs from 'dayjs';
 import { useSnackbar } from 'notistack';
@@ -27,6 +26,8 @@ import useAuth from '../../hooks/useAuth';
 import LegacyMediaNotice from '../../components/media/LegacyMediaNotice';
 import PublishChecklist from '../../components/media/PublishChecklist';
 import HostelVisitsPanel from '../../components/hostels/HostelVisitsPanel';
+import VitaEyeLinkStatus from '../../components/vitaeye/VitaEyeLinkStatus';
+import EyeLinkCodeCard from '../../components/vitaeye/EyeLinkCodeCard';
 
 const BED_META = {
   occupied: { color: brand.navy, label: 'Occupied' },
@@ -64,38 +65,6 @@ const ageFromDob = (dob) => {
   if (!dob) return null;
   const years = dayjs().diff(dayjs(dob), 'year');
   return Number.isFinite(years) && years >= 0 && years < 120 ? years : null;
-};
-
-const EyeLinkCode = ({ code }) => {
-  const { enqueueSnackbar } = useSnackbar();
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      enqueueSnackbar('Vita Eye link code copied', { variant: 'success' });
-    } catch {
-      enqueueSnackbar('Copy failed. Select the code and copy it.', { variant: 'warning' });
-    }
-  };
-  return (
-    <Box sx={{ mt: 2, p: 1.5, border: '1px dashed', borderColor: 'divider', borderRadius: 1.5 }}>
-      <Typography variant="caption" color="text.secondary" display="block">
-        Vita Eye link code
-      </Typography>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Typography fontWeight={750} sx={{ fontFamily: 'monospace', fontSize: '1.05rem', letterSpacing: 1, userSelect: 'all' }}>
-          {code.replace(/(\d{4})(?=\d)/g, '$1 ')}
-        </Typography>
-        <Tooltip title="Copy">
-          <IconButton size="small" onClick={copy} aria-label="Copy Vita Eye link code">
-            <ContentCopyIcon fontSize="inherit" />
-          </IconButton>
-        </Tooltip>
-      </Box>
-      <Typography variant="caption" color="text.secondary">
-        Enter this in Vita Eye to link the tenant list. Keep it private.
-      </Typography>
-    </Box>
-  );
 };
 
 const Fact = ({ label, value }) => (
@@ -504,7 +473,24 @@ const HostelViewPage = () => {
               </Box>
 
               {(isOwner || isSuperAdmin) && /^\d{12}$/.test(hostel.eye_link_code || '') && (
-                <EyeLinkCode code={hostel.eye_link_code} />
+                <EyeLinkCodeCard
+                  compact
+                  hostelId={id}
+                  code={hostel.eye_link_code}
+                  onRegenerated={(next) => {
+                    setPayload((prev) => (
+                      prev?.hostel
+                        ? { ...prev, hostel: { ...prev.hostel, eye_link_code: next } }
+                        : prev
+                    ));
+                  }}
+                />
+              )}
+
+              {Boolean(hostel?.entitlements?.vita_eye) && (
+                <Box sx={{ mt: 2 }}>
+                  <VitaEyeLinkStatus hostelId={id} />
+                </Box>
               )}
 
               {hostel.description && (

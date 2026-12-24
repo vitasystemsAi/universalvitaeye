@@ -50,9 +50,13 @@ const actionHref = (row, role) => {
   else if (row.type === 'visitor') path = '/visitors';
   else if (row.type === 'maintenance') path = '/maintenance';
   else if (id && (role === 'seeker' || role === 'tenant')) path = `/bookings/${id}`;
+  else if (data.kind && String(data.kind).includes('plan')) path = '/settings?tab=plan';
+  else if (String(row.title || '').toLowerCase().includes('plan')) path = '/settings?tab=plan';
   else if (id) path = '/booking-requests';
   return path ? withinRole(role, path) : null;
 };
+
+export { actionHref };
 
 const iconFor = (row) => {
   if (row.type === 'rent') return PaymentsOutlinedIcon;

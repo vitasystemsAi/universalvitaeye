@@ -13,7 +13,9 @@ router.patch('/notifications/read-all', settingsController.markAllRead);
 
 router.get('/', authorize('owner', 'super_admin'), settingsController.getSettings);
 router.put('/', authorize('owner', 'super_admin'), settingsController.updateSettings);
+router.get('/supervisors', authorize('owner', 'super_admin'), settingsController.listSupervisors);
 router.post('/supervisors', authorize('owner', 'super_admin'), settingsController.createSupervisor);
+router.patch('/supervisors/:id', authorize('owner', 'super_admin'), settingsController.updateSupervisorHostels);
 router.patch('/users/:id/lock', authorize('owner'), settingsController.lockUser);
 router.post('/users/:id/reset-password', authorize('owner'), settingsController.resetUserPassword);
 

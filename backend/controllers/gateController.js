@@ -394,6 +394,12 @@ exports.extend = async (req, res, next) => {
       newValues: { access: 'open', exemption_until: until, days, pin: pass.pin, reason: 'One-time rent exemption' },
       req,
     });
+    const freshPass = await pass.reload();
+    const outbox = require('../services/vitaEyeOutbox');
+    if (before.access !== freshPass.access) {
+      outbox.emitGateEvent(freshPass, 'gate.access_changed', { previousAccess: before.access }).catch(() => {});
+    }
+    outbox.emitGateEvent(freshPass, 'gate.exemption_granted').catch(() => {});
     return success(res, { pass: await pass.reload(), days, until_date: until }, `Access extended until ${dayjs(until).format('DD/MM/YYYY')} and sent to reader`);
   } catch (err) {
     return next(err);
@@ -442,7 +448,13 @@ exports.setAccess = async (req, res, next) => {
       newValues: { access, hold_reason: reason, note: note || null },
       req,
     });
-    return success(res, { pass: await pass.reload() }, access === 'open' ? 'Access allowed' : 'Access restricted');
+    const freshPass = await pass.reload();
+    if (before.access !== freshPass.access) {
+      require('../services/vitaEyeOutbox').emitGateEvent(freshPass, 'gate.access_changed', {
+        previousAccess: before.access,
+      }).catch(() => {});
+    }
+    return success(res, { pass: freshPass }, access === 'open' ? 'Access allowed' : 'Access restricted');
   } catch (err) {
     return next(err);
   }

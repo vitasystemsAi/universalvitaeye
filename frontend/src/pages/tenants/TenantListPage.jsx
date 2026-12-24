@@ -27,12 +27,11 @@ import { personPhotoSrc } from '../../utils/demoImages';
 import { useTableSort, SortableCell } from '../../utils/tableSort';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import useAuth from '../../hooks/useAuth';
+import { tenantDisplayName } from '../../utils/tenantDisplayName';
 
 const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
 
-const tenantName = (row) => row?.full_name
-  || `${row?.user?.first_name || ''} ${row?.user?.last_name || ''}`.trim()
-  || 'Resident';
+const tenantName = (row) => tenantDisplayName(row);
 
 const rowKey = (row) => `${row.hostel_id || row.hostel?.id || 'pg'}-${row.id}`;
 

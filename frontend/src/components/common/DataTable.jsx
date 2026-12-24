@@ -28,6 +28,8 @@ const DataTable = ({
   emptyMessage = 'No records found',
   showActions = true,
   fill = false,
+  stickyActions = true,
+  actionsMinWidth = 260,
   sortBy = '',
   sortOrder = 'asc',
   onSort,
@@ -43,7 +45,7 @@ const DataTable = ({
       elevation={0}
       sx={{
         width: '100%',
-        overflow: 'hidden',
+        overflow: 'auto',
         border: `1px solid ${alpha(brand.navy, 0.08)}`,
         ...(fill ? { flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 } : {}),
       }}
@@ -59,7 +61,7 @@ const DataTable = ({
           rowsPerPageOptions={[100, 200, 300, 500]}
         />
       )}
-      <TableContainer sx={fill ? { flex: 1 } : undefined}>
+      <TableContainer sx={{ overflowX: 'auto', ...(fill ? { flex: 1 } : {}) }}>
         <Table size="small" stickyHeader>
           <TableHead>
             <TableRow>
@@ -71,6 +73,7 @@ const DataTable = ({
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
                     width: col.flex ? 'auto' : '1%',
+                    minWidth: col.minWidth,
                     bgcolor: alpha(brand.navy, 0.06),
                     color: brand.ink,
                     borderBottom: `1px solid ${alpha(brand.navy, 0.1)}`,
@@ -98,7 +101,8 @@ const DataTable = ({
                   sx={{
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
-                    width: '1%',
+                    ...(stickyActions ? { position: 'sticky', right: 0, zIndex: 3 } : {}),
+                    minWidth: actionsMinWidth,
                     bgcolor: alpha(brand.navy, 0.06),
                     color: brand.ink,
                     borderBottom: `1px solid ${alpha(brand.navy, 0.1)}`,
@@ -139,12 +143,12 @@ const DataTable = ({
                   }}
                 >
                   {columns.map((col) => (
-                    <TableCell key={col.field} align={col.align || 'left'} sx={{ width: col.flex ? 'auto' : '1%', whiteSpace: 'nowrap' }}>
+                    <TableCell key={col.field} align={col.align || 'left'} sx={{ width: col.flex ? 'auto' : '1%', minWidth: col.minWidth, whiteSpace: 'nowrap' }}>
                       {col.renderCell ? col.renderCell({ row, value: row[col.field] }) : row[col.field]}
                     </TableCell>
                   ))}
                   {hasActions && (
-                    <TableCell align="right" sx={{ width: '1%', whiteSpace: 'nowrap' }}>
+                    <TableCell align="right" sx={{ whiteSpace: 'normal', minWidth: actionsMinWidth, ...(stickyActions ? { position: 'sticky', right: 0, bgcolor: '#fff', zIndex: 1 } : {}) }}>
                       {row.read_only ? (
                         <Typography variant="caption" sx={{ color: alpha(brand.navy, 0.62), fontWeight: 650 }}>
                           Live database
@@ -152,7 +156,7 @@ const DataTable = ({
                       ) : (
                       <Box
                         onClick={(event) => event.stopPropagation()}
-                        sx={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 0.25, alignItems: 'center', flexWrap: 'nowrap' }}
+                        sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5, alignItems: 'center', flexWrap: 'wrap' }}
                       >
                         {primaryAction?.(row)}
                         {customActions?.(row)}
@@ -163,13 +167,13 @@ const DataTable = ({
                             startIcon={<VisibilityIcon />}
                             aria-label="View"
                             onClick={() => onView(row)}
-                            sx={{ minWidth: 0, px: 1, py: 0.15 }}
+                            sx={{ minWidth: 0, px: 0.75, py: 0.15, whiteSpace: 'nowrap' }}
                           >
                             View
                           </Button>
                         )}
                         {onEdit && (
-                          <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => onEdit(row)} sx={{ minWidth: 0, px: 1, py: 0.15 }}>
+                          <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => onEdit(row)} sx={{ minWidth: 0, px: 0.75, py: 0.15, whiteSpace: 'nowrap' }}>
                             Edit
                           </Button>
                         )}

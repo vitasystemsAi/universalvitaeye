@@ -15,7 +15,7 @@ import { formatCurrency } from '../../utils/constants';
 import { planStatusLabel, visibleNote } from '../../utils/displayCopy';
 import { atmosphereFilterSx, atmosphereOutlinedBtnSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 
-const fmtDate = (value) => (value ? dayjs(value).format('DD/MM/YYYY') : '—');
+const fmtDate = (value, empty = 'Not set') => (value ? dayjs(value).format('DD/MM/YYYY') : empty);
 const periodLabel = (period) => (period === 'year' ? 'Yearly' : period === 'month' ? 'Monthly' : '—');
 
 const statusColor = (status) => {
@@ -232,7 +232,7 @@ const SubscriptionsPage = () => {
                         <Chip size="small" color={statusColor(row.plan_status)} variant="outlined" label={planStatusLabel(row.plan_status)} />
                       </TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(row.plan_starts_at)}</TableCell>
-                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(row.plan_expires_at)}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(row.plan_expires_at, row.plan_status === 'comp' ? 'No end date' : 'Not set')}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(row.plan_grace_ends_at)}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{daysChip(row.days_left)}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>

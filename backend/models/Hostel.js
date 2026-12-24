@@ -27,7 +27,7 @@ module.exports = (sequelize, DataTypes) => {
     latitude: DataTypes.DECIMAL(10, 8),
     longitude: DataTypes.DECIMAL(11, 8),
     total_floors: { type: DataTypes.INTEGER, defaultValue: 1 },
-    capacity: { type: DataTypes.INTEGER, defaultValue: 0 },
+    capacity: { type: DataTypes.INTEGER, defaultValue: 1 },
     amenities: DataTypes.JSON,
     features: {
       type: DataTypes.JSON,

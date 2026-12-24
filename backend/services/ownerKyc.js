@@ -18,7 +18,7 @@ const httpError = (status, message) => {
 
 const assertOwnerKycForPublish = (hostel) => {
   if (String(hostel?.owner_kyc_status) !== 'verified') {
-    throw httpError(422, 'Owner PAN and bank proof must be verified before this listing can go public');
+    throw httpError(422, 'Owner PAN and a UPI ID or cancelled cheque must be verified before this listing can go public');
   }
 };
 

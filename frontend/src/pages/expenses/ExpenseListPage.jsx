@@ -145,7 +145,7 @@ const ExpenseListPage = () => {
             <Grid container spacing={2}>
               <Grid item xs={12}>
                 <Controller name="hostel_id" control={control} rules={{ required: true }} render={({ field }) => (
-                  <TextField select fullWidth label="Hostel" {...field}>
+                  <TextField select fullWidth label="Hostel" {...field} error={!!errors.hostel_id} helperText={errors.hostel_id ? 'Hostel is required' : ' '}>
                     {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
                   </TextField>
                 )} />
@@ -158,7 +158,18 @@ const ExpenseListPage = () => {
                 )} />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField fullWidth label="Amount (₹)" type="number" {...register('amount', { valueAsNumber: true, required: true })} error={!!errors.amount} />
+                <TextField
+                  fullWidth
+                  label="Amount (₹)"
+                  type="number"
+                  {...register('amount', {
+                    valueAsNumber: true,
+                    required: 'Enter an amount',
+                    validate: (value) => Number(value) > 0 || 'Amount must be greater than 0',
+                  })}
+                  error={!!errors.amount}
+                  helperText={errors.amount?.message || ' '}
+                />
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Controller
@@ -184,7 +195,15 @@ const ExpenseListPage = () => {
                 <TextField fullWidth label="Vendor" {...register('vendor')} />
               </Grid>
               <Grid item xs={12}>
-                <TextField fullWidth label="Description" multiline rows={2} {...register('description', { required: true })} />
+                <TextField
+                  fullWidth
+                  label="Description"
+                  multiline
+                  rows={2}
+                  {...register('description', { required: 'Enter a description' })}
+                  error={!!errors.description}
+                  helperText={errors.description?.message || ' '}
+                />
               </Grid>
             </Grid>
           </DialogContent>

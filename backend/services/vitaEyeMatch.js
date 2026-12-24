@@ -10,7 +10,7 @@ const { FaceEnrollment, FaceWatchlist, FaceEvent, Staff, User, SupervisorHostel 
 const { createAuditLog } = require('../helpers/audit');
 const { signPrivateUrl } = require('./uploadAccess');
 const { encryptEmbedding, decryptEmbedding } = require('./faceCrypto');
-const { embedStill, stillJpeg, cosine } = require('./faceEmbed');
+const { embedStillMeta, stillJpeg, cosine } = require('./faceEmbed');
 const { httpError } = require('./ownerPlan');
 const { notifyUser } = require('./notifyService');
 const { getNotificationSettings } = require('./notifySettings');
@@ -56,6 +56,9 @@ const toWatchPublic = (row) => ({
   expires_at: row.expires_at || null,
   still_url: row.still_path ? signPrivateUrl(row.still_path) : null,
   created_at: row.created_at,
+  model_name: row.model_name || null,
+  model_version: row.model_version || null,
+  embed_provider: row.embed_provider || null,
 });
 
 const toEventPublic = (row) => ({
@@ -83,10 +86,11 @@ const assertNoSecrets = (payload) => {
   return payload;
 };
 
-const bestAgainst = (probe, rows, kind) => {
+const bestAgainst = (probe, rows, kind, engine = {}) => {
   let best = { score: 0, row: null, kind };
   rows.forEach((row) => {
     try {
+      if (engine.modelVersion && row.model_version && row.model_version !== engine.modelVersion) return;
       const vector = decryptEmbedding(row.embedding_cipher);
       const score = cosine(probe, vector);
       if (score > best.score) best = { score, row, kind };
@@ -191,7 +195,7 @@ const addWatchlist = async ({ hostel, user, body, file, req }) => {
   const reason = String(body?.reason || '').trim();
   if (reason.length < 3) httpError(422, 'Watchlist reason is required (premises security, not a public criminal list)');
   if (!file?.buffer) httpError(422, 'Upload a still (JPEG, PNG, or WebP)');
-  const vector = await embedStill(file.buffer);
+  const embedded = await embedStillMeta(file.buffer, file.mimetype);
   const jpeg = await stillJpeg(file.buffer);
   const expiresAt = body?.expires_at ? new Date(body.expires_at) : null;
   if (body?.expires_at && Number.isNaN(expiresAt.getTime())) httpError(422, 'expires_at must be a date');
@@ -200,8 +204,11 @@ const addWatchlist = async ({ hostel, user, body, file, req }) => {
     label: String(body?.label || '').trim() || null,
     reason,
     expires_at: expiresAt,
-    embedding_cipher: encryptEmbedding(vector),
+    embedding_cipher: encryptEmbedding(embedded.vector),
     created_by: user?.id || null,
+    model_name: embedded.modelName,
+    model_version: embedded.modelVersion,
+    embed_provider: embedded.provider,
   });
   const stillPath = writeKindStill(hostel.id, 'watch', row.id, jpeg);
   await row.update({ still_path: stillPath });
@@ -245,7 +252,8 @@ const captureStill = async ({ hostel, user, body, file, req }) => {
   const started = Date.now();
   if (!file?.buffer) httpError(422, 'Upload a gate still (JPEG, PNG, or WebP)');
   const threshold = matchThreshold();
-  const probe = await embedStill(file.buffer);
+  const embedded = await embedStillMeta(file.buffer, file.mimetype);
+  const probe = embedded.vector;
   const jpeg = await stillJpeg(file.buffer);
   const enrols = await FaceEnrollment.findAll({ where: { hostel_id: hostel.id } });
   const watches = await FaceWatchlist.findAll({
@@ -254,7 +262,11 @@ const captureStill = async ({ hostel, user, body, file, req }) => {
       [Op.or]: [{ expires_at: { [Op.is]: null } }, { expires_at: { [Op.gt]: new Date() } }],
     },
   });
-  const decision = classify(bestAgainst(probe, enrols, 'enrol'), bestAgainst(probe, watches, 'watch'), threshold);
+  const decision = classify(
+    bestAgainst(probe, enrols, 'enrol', embedded),
+    bestAgainst(probe, watches, 'watch', embedded),
+    threshold,
+  );
   const event = await FaceEvent.create({
     hostel_id: hostel.id,
     label: decision.label,

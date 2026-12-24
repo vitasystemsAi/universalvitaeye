@@ -210,7 +210,7 @@ const hostelPlanPayload = (hostel, catalog = []) => {
     plan,
     plan_period: period,
     plan_status: statusOf(hostel),
-    plan_starts_at: hostel.plan_starts_at || null,
+    plan_starts_at: hostel.plan_starts_at || hostel.created_at || hostel.createdAt || null,
     plan_expires_at: hostel.plan_expires_at || null,
     plan_grace_ends_at: hostel.plan_grace_ends_at || null,
     listing_published: Boolean(hostel.listing_published),

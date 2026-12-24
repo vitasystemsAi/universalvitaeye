@@ -99,7 +99,8 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
 
   const okCount = RULES.filter((rule) => pack[rule.key]?.ok).length;
   const marketplace = pack.listing_publish !== false && pack.marketplace_ok !== false;
-  const canPublish = marketplace;
+  const kycOk = pack.owner_kyc_status === 'verified';
+  const canPublish = marketplace && kycOk;
   const published = Boolean(pack.listing_published);
   const hostelActive = pack.hostel_status === 'active';
 
@@ -154,7 +155,7 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
               </Button>
             )}
             {marketplace && isSuperAdmin && !pack.minima_ok && (
-              <Button size="small" color="warning" variant="outlined" disabled={saving || !hostelActive} onClick={() => setOverrideOpen(true)}>
+              <Button size="small" color="warning" variant="outlined" disabled={saving || !hostelActive || !kycOk} onClick={() => setOverrideOpen(true)}>
                 Override & publish
               </Button>
             )}
@@ -192,8 +193,27 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
         </Box>
 
         {!marketplace && (
-          <Alert severity="info" sx={{ mt: 1.25 }}>
-            This PG is management-only. Guests cannot find it online. Upgrade to Silver to publish a listing and take bookings.
+          <Alert
+            severity="info"
+            sx={{ mt: 1.25 }}
+            action={isSuperAdmin ? (
+              <Button size="small" color="inherit" component={RouterLink} to="/hostels">
+                Assign plan
+              </Button>
+            ) : null}
+          >
+            This PG is management-only. Guests cannot find it online. Assign Silver or Gold to publish a listing and take bookings.
+          </Alert>
+        )}
+
+        {!kycOk && (
+          <Alert severity="warning" sx={{ mt: 1.25 }} action={(
+            <Button size="small" color="inherit" component={RouterLink} to={`/hostels/${hostelId}/media#owner-kyc`}>
+              Verify owner
+            </Button>
+          )}
+          >
+            Owner PAN and a UPI ID or cancelled cheque must be verified before this listing can go public.
           </Alert>
         )}
 

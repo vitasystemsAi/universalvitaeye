@@ -169,7 +169,7 @@ const SuperAdminDashboard = () => {
         <StatCard title="Active Hostels" value={stats.activeHostels || 0} icon={CheckCircleIcon} color="success" onClick={() => navigate('/hostels?status=active')} />
         <StatCard title="Pending Approval" value={stats.pendingApprovalHostels || 0} icon={HourglassTopIcon} color="warning" onClick={() => navigate('/hostels?status=pending_approval')} />
         <StatCard title="On Hold" value={stats.onHoldHostels || 0} icon={PauseCircleIcon} color="warning" onClick={() => navigate('/hostels?status=on_hold')} />
-        <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" onClick={() => navigate('/super-admin/users')} />
+        <StatCard title="Owners" value={stats.totalOwners || 0} icon={PeopleIcon} color="info" onClick={() => navigate('/super-admin/users?role=owner')} />
         <StatCard title="Users" value={stats.totalUsers || 0} icon={PeopleIcon} color="primary" onClick={() => navigate('/super-admin/users')} />
         <StatCard title="Active Tenants" value={stats.totalTenants || 0} icon={HotelIcon} color="success" onClick={() => navigate('/tenants?status=active')} />
         <StatCard title="Pending Rent" value={formatCurrency(stats.pendingRent)} icon={PaymentsIcon} color="warning" onClick={() => navigate('/rent?status=unpaid')} />

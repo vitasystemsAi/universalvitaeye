@@ -50,6 +50,16 @@ const resolveRoom = async (req, roomId, include = () => []) => {
     }
     return { status: 404, message: 'Room not found' };
   }
+  const { contextsFor } = require('../helpers/deskDb');
+  const contexts = await contextsFor(req);
+  for (const ctx of contexts) {
+    const branchRoom = await ctx.models.Room.findByPk(roomId, { include: include(ctx.models) });
+    if (branchRoom) {
+      const hostel = ctx.hostel || await Hostel.findByPk(branchRoom.hostel_id);
+      if (!(await canAccessHostel(req, hostel))) return { status: 403, message: 'Forbidden' };
+      return { ctx, room: branchRoom, hostel };
+    }
+  }
   const room = await Room.findByPk(roomId, { include: include(masterDb) });
   if (!room) return { status: 404, message: 'Room not found' };
   const hostel = await Hostel.findByPk(room.hostel_id);

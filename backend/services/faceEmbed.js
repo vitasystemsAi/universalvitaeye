@@ -1,13 +1,13 @@
 /**
- * v1 still descriptor for Vita Eye. On-prem RGB vector — no third-party face API.
- * Cosine match is PKG-011. Not a commercial identity model.
+ * Face vectors for Vita Eye. Production and development call Vita Eye's embed API.
+ * Tests keep the local 16×16 RGB descriptor when VITA_EYE_URL is unset.
  */
 const sharp = require('sharp');
 
 const SIZE = 16;
 const CHANNELS = 3;
 
-const embedStill = async (buffer) => {
+const localEmbed = async (buffer) => {
   let pixels;
   try {
     pixels = await sharp(buffer)
@@ -35,7 +35,48 @@ const embedStill = async (buffer) => {
     sum += v * v;
   }
   const norm = Math.sqrt(sum) || 1;
-  return vector.map((v) => Number((v / norm).toFixed(6)));
+  return {
+    vector: vector.map((v) => Number((v / norm).toFixed(6))),
+    modelName: 'local-rgb',
+    modelVersion: '16x16',
+    provider: 'local',
+  };
+};
+
+const useLocalFallback = () => process.env.NODE_ENV === 'test'
+  && !String(process.env.VITA_EYE_URL || process.env.VITA_EYE_API_URL || '').trim();
+
+const embedStillMeta = async (buffer, mimeType = 'image/jpeg') => {
+  if (useLocalFallback()) return localEmbed(buffer);
+  const client = require('./vitaEyeClient');
+  const form = new FormData();
+  form.append('image', new Blob([new Uint8Array(buffer)], { type: mimeType || 'image/jpeg' }), 'face.jpg');
+  const result = await client.request('/api/v1/link/embed', {
+    method: 'POST',
+    timeoutMs: 15000,
+    retries: 1,
+    body: form,
+  });
+  const data = result.body?.data || result.body || {};
+  const vector = data.embedding;
+  if (!Array.isArray(vector) || !vector.length) {
+    const err = new Error('Vita Eye did not return a face vector');
+    err.statusCode = 422;
+    err.code = 'vita_eye_rejected';
+    throw err;
+  }
+  return {
+    vector,
+    modelName: data.modelName || data.model_name || 'vita-eye',
+    modelVersion: data.modelVersion || data.model_version || 'unknown',
+    provider: data.provider || 'vita-eye',
+    quality: data.quality || null,
+  };
+};
+
+const embedStill = async (buffer, mimeType) => {
+  const meta = await embedStillMeta(buffer, mimeType);
+  return meta.vector;
 };
 
 const cosine = (a, b) => {
@@ -59,4 +100,11 @@ const stillJpeg = async (buffer) => {
   }
 };
 
-module.exports = { embedStill, stillJpeg, cosine, EMBED_SIZE: SIZE, EMBED_DIM: SIZE * SIZE * CHANNELS };
+module.exports = {
+  embedStill,
+  embedStillMeta,
+  stillJpeg,
+  cosine,
+  EMBED_SIZE: SIZE,
+  EMBED_DIM: SIZE * SIZE * CHANNELS,
+};

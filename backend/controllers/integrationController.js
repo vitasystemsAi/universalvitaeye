@@ -1,13 +1,23 @@
+const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { Hostel, User, GatePass } = require('../models');
-const { success, error } = require('../utils/response');
+const { success } = require('../utils/response');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { ensureEyeLinkCode } = require('../services/eyeLinkCode');
 const dayjs = require('dayjs');
 const { tenantStanding, standingsByMobile, mobileDigits } = require('../services/eyeStanding');
 const { rentStanding } = require('../services/gateRules');
 
+const ACTIVE_TENANT = { [Op.in]: ['active', 'pending'] };
+
 const likeOf = (q) => `%${String(q).replace(/[\\%_]/g, '').slice(0, 80)}%`;
+
+const linkError = (res, message, statusCode, code) => res.status(statusCode).json({
+  success: false,
+  message,
+  code,
+  errors: { code, reason: code },
+});
 
 const findHostel = (code) => {
   if (!/^\d{12}$/.test(code || '')) return null;
@@ -34,11 +44,47 @@ const presentHostel = (hostel) => ({
   status: hostel.status,
 });
 
-const unknownCode = (res) => error(res, 'No Vita Stay hostel uses that code', 404, { reason: 'link_code_unknown' });
+const unknownCode = (res) => linkError(res, 'No Vita Stay hostel uses that code', 404, 'link_code_unknown');
+
+const tenantWhere = (ctx, hostel, extra = {}) => ({
+  ...extra,
+  ...(ctx.isolated ? {} : { hostel_id: hostel.id }),
+});
+
+const invoiceWhere = (ctx, hostel, extra = {}) => ({
+  ...extra,
+  ...(ctx.isolated ? {} : { hostel_id: hostel.id }),
+});
+
+const stampOf = (value) => {
+  if (!value) return 0;
+  const time = new Date(value).getTime();
+  return Number.isFinite(time) ? time : 0;
+};
+
+const updatedAtOf = (row) => row?.updatedAt || row?.updated_at || null;
+
+const isoOf = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+const latestStamp = (...values) => values.reduce((max, value) => Math.max(max, stampOf(value)), 0);
+
+const parseUpdatedSince = (raw) => {
+  if (raw == null || raw === '') return { since: null };
+  const date = new Date(String(raw));
+  if (Number.isNaN(date.getTime())) return { error: true };
+  return { since: date };
+};
+
+const etagOf = (parts) => `"${crypto.createHash('sha256').update(parts.join('|')).digest('hex')}"`;
+
+const noneMatch = (header, etag) => {
+  const incoming = String(header || '').split(',').map((part) => part.trim().replace(/^W\//, '')).filter(Boolean);
+  return incoming.includes('*') || incoming.includes(etag);
+};
 
 async function loadTenants(hostel, where, limit) {
   const ctx = await getModelsForHostel(hostel);
-  const scoped = { ...where, hostel_id: hostel.id, status: { [Op.in]: ['active', 'pending'] } };
+  const scoped = tenantWhere(ctx, hostel, { ...where, status: ACTIVE_TENANT });
   const tenants = await ctx.models.Tenant.findAll({
     where: scoped,
     include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
@@ -61,6 +107,30 @@ async function loadTenants(hostel, where, limit) {
   });
 }
 
+async function standingsVersion(hostel, ctx, queryKey) {
+  const scope = tenantWhere(ctx, hostel);
+  const invoiceScope = invoiceWhere(ctx, hostel);
+  const [tenantStamp, invoiceStamp, passStamp, tenantUsers] = await Promise.all([
+    ctx.models.Tenant.max('updatedAt', { where: scope }),
+    ctx.models.RentPayment.max('updatedAt', { where: invoiceScope }),
+    GatePass.max('updatedAt', { where: { hostel_id: hostel.id, person_type: 'resident' } }),
+    ctx.models.Tenant.findAll({ where: scope, attributes: ['user_id'] }),
+  ]);
+  const userIds = [...new Set(tenantUsers.map((row) => row.user_id).filter(Boolean))];
+  const userStamp = userIds.length ? await User.max('updatedAt', { where: { id: userIds } }) : null;
+  const day = dayjs().format('YYYY-MM-DD');
+  return etagOf([
+    hostel.id,
+    day,
+    stampOf(tenantStamp),
+    stampOf(invoiceStamp),
+    stampOf(passStamp),
+    stampOf(userStamp),
+    stampOf(updatedAtOf(hostel)),
+    queryKey,
+  ]);
+}
+
 exports.hostel = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
@@ -74,9 +144,9 @@ exports.hostel = async (req, res, next) => {
 exports.hostelById = async (req, res, next) => {
   try {
     const hostelId = Number(req.params.hostelId);
-    if (!Number.isInteger(hostelId) || hostelId < 1) return error(res, 'Hostel not found', 404);
+    if (!Number.isInteger(hostelId) || hostelId < 1) return linkError(res, 'Hostel not found', 404, 'hostel_not_found');
     const hostel = await Hostel.findByPk(hostelId);
-    if (!hostel) return error(res, 'Hostel not found', 404);
+    if (!hostel) return linkError(res, 'Hostel not found', 404, 'hostel_not_found');
     const linkCode = await ensureEyeLinkCode(hostel);
     return success(res, { ...presentHostel(hostel), linkCode });
   } catch (err) {
@@ -106,7 +176,7 @@ exports.tenants = async (req, res, next) => {
 
     const q = String(req.query.q || '').trim();
     const safe = q.replace(/[\\%_]/g, '');
-    if (safe.length < 2) return error(res, 'Type at least 2 letters of the name', 400);
+    if (safe.length < 2) return linkError(res, 'Type at least 2 letters of the name', 400, 'query_too_short');
     const like = likeOf(q);
     const namedUsers = await User.findAll({
       where: { [Op.or]: [{ first_name: { [Op.like]: like } }, { last_name: { [Op.like]: like } }] },
@@ -130,16 +200,95 @@ exports.standings = async (req, res, next) => {
   try {
     const hostel = await findHostel(req.params.code);
     if (!hostel) return unknownCode(res);
+
+    const parsed = parseUpdatedSince(req.query.updatedSince);
+    if (parsed.error) return linkError(res, 'updatedSince must be an ISO date', 400, 'invalid_updated_since');
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limitRaw = parseInt(req.query.limit, 10);
+    const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : null;
+    const queryKey = [
+      parsed.since ? parsed.since.toISOString() : '',
+      limit ? String(page) : '',
+      limit ? String(limit) : '',
+    ].join(':');
+
     const ctx = await getModelsForHostel(hostel);
-    const tenantWhere = ctx.isolated ? {} : { hostel_id: hostel.id };
+    const etag = await standingsVersion(hostel, ctx, queryKey);
+    res.set('ETag', etag);
+    res.set('Cache-Control', 'private, must-revalidate');
+    if (noneMatch(req.get('If-None-Match'), etag)) return res.status(304).end();
+
+    const scope = tenantWhere(ctx, hostel);
+    const invoiceScope = invoiceWhere(ctx, hostel, { status: { [Op.ne]: 'cancelled' } });
+    const since = parsed.since;
+
+    let tenantIds = null;
+    if (since) {
+      const sinceWhere = { updatedAt: { [Op.gt]: since } };
+      const [changedTenants, changedInvoices, changedPasses, scopedTenants] = await Promise.all([
+        ctx.models.Tenant.findAll({ where: { ...scope, ...sinceWhere }, attributes: ['id', 'user_id'] }),
+        ctx.models.RentPayment.findAll({ where: { ...invoiceScope, ...sinceWhere }, attributes: ['tenant_id'] }),
+        GatePass.findAll({
+          where: { hostel_id: hostel.id, person_type: 'resident', ...sinceWhere },
+          attributes: ['person_id'],
+        }),
+        ctx.models.Tenant.findAll({ where: scope, attributes: ['id', 'user_id'] }),
+      ]);
+      const hostelUserIds = [...new Set(scopedTenants.map((row) => row.user_id).filter(Boolean))];
+      const changedUsers = hostelUserIds.length
+        ? await User.findAll({
+          where: { id: hostelUserIds, updatedAt: { [Op.gt]: since } },
+          attributes: ['id'],
+        })
+        : [];
+      const changedUserIds = new Set(changedUsers.map((user) => user.id));
+      const ids = new Set([
+        ...changedTenants.map((row) => row.id),
+        ...changedInvoices.map((row) => row.tenant_id),
+        ...changedPasses.map((row) => row.person_id),
+        ...scopedTenants.filter((row) => changedUserIds.has(row.user_id)).map((row) => row.id),
+      ]);
+      const seedUsers = scopedTenants.filter((row) => ids.has(row.id)).map((row) => row.user_id).filter(Boolean);
+      const seedPhones = seedUsers.length
+        ? await User.findAll({ where: { id: seedUsers }, attributes: ['id', 'phone'] })
+        : [];
+      const mobiles = new Set(seedPhones.map((user) => mobileDigits(user.phone)).filter(Boolean));
+      if (mobiles.size) {
+        const allUsers = hostelUserIds.length
+          ? await User.findAll({ where: { id: hostelUserIds }, attributes: ['id', 'phone'] })
+          : [];
+        const sameMobileUsers = new Set(
+          allUsers.filter((user) => mobiles.has(mobileDigits(user.phone))).map((user) => user.id)
+        );
+        scopedTenants.forEach((row) => {
+          if (sameMobileUsers.has(row.user_id)) ids.add(row.id);
+        });
+      }
+      tenantIds = [...ids];
+      if (!tenantIds.length) {
+        return success(res, {
+          checkedAt: new Date().toISOString(),
+          version: etag,
+          delta: true,
+          updatedSince: since.toISOString(),
+          standings: [],
+        });
+      }
+    }
+
+    const tenantFilter = tenantIds ? { ...scope, id: { [Op.in]: tenantIds } } : scope;
     const tenants = await ctx.models.Tenant.findAll({
-      where: tenantWhere,
-      attributes: ['id', 'user_id', 'full_name', 'status'],
+      where: tenantFilter,
+      attributes: ['id', 'user_id', 'full_name', 'status', 'room_id', 'updatedAt'],
+      include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number', 'updatedAt'], required: false }],
       limit: 10000,
     });
     const invoices = await ctx.models.RentPayment.findAll({
-      where: { ...tenantWhere, status: { [Op.ne]: 'cancelled' } },
-      attributes: ['tenant_id', 'status', 'due_date', 'total_amount', 'paid_amount'],
+      where: tenantIds
+        ? { ...invoiceScope, tenant_id: { [Op.in]: tenantIds } }
+        : invoiceScope,
+      attributes: ['tenant_id', 'status', 'due_date', 'total_amount', 'paid_amount', 'updatedAt'],
     });
     const invoicesOf = new Map();
     invoices.forEach((invoice) => {
@@ -149,12 +298,17 @@ exports.standings = async (req, res, next) => {
     });
     const userIds = [...new Set(tenants.map((tenant) => tenant.user_id).filter(Boolean))];
     const users = userIds.length
-      ? await User.findAll({ where: { id: userIds }, attributes: ['id', 'first_name', 'last_name', 'phone'] })
+      ? await User.findAll({
+        where: { id: userIds },
+        attributes: ['id', 'first_name', 'last_name', 'phone', 'updatedAt'],
+      })
       : [];
     const byUser = new Map(users.map((user) => [user.id, user]));
+    const passWhere = { hostel_id: hostel.id, person_type: 'resident' };
+    if (tenantIds) passWhere.person_id = { [Op.in]: tenantIds };
     const passes = await GatePass.findAll({
-      where: { hostel_id: hostel.id, person_type: 'resident' },
-      attributes: ['person_id', 'access', 'hold_reason', 'exemption_until'],
+      where: passWhere,
+      attributes: ['person_id', 'access', 'hold_reason', 'exemption_until', 'updatedAt'],
     });
     const passesOf = new Map();
     passes.forEach((pass) => {
@@ -165,8 +319,9 @@ exports.standings = async (req, res, next) => {
     const rows = tenants.map((tenant) => {
       const user = byUser.get(tenant.user_id);
       const passesFor = passesOf.get(tenant.id) || [];
+      const invoicesFor = invoicesOf.get(tenant.id) || [];
       const standing = tenantStanding(tenant.status, passesFor);
-      const rent = rentStanding(invoicesOf.get(tenant.id) || []);
+      const rent = rentStanding(invoicesFor);
       const today = dayjs().startOf('day');
       const exempt = passesFor.some((pass) => {
         if (!pass.exemption_until) return false;
@@ -176,14 +331,39 @@ exports.standings = async (req, res, next) => {
       const restricted = standing.status === 'ACTIVE' && rent.state === 'hold' && !exempt
         ? { status: 'SUSPENDED', reason: `Rent due ${rent.due} is unpaid after the 3-day grace` }
         : standing;
+      const updatedAt = latestStamp(
+        updatedAtOf(tenant),
+        updatedAtOf(tenant.room),
+        updatedAtOf(user),
+        ...invoicesFor.map((invoice) => updatedAtOf(invoice)),
+        ...passesFor.map((pass) => updatedAtOf(pass)),
+      );
       return {
         stayTenantId: tenant.id,
         name: tenantName(tenant, user),
         mobile: mobileDigits(user?.phone),
+        roomNumber: tenant.room?.room_number || '',
+        updatedAt: isoOf(updatedAt),
         ...restricted,
       };
     });
-    return success(res, { checkedAt: new Date().toISOString(), standings: standingsByMobile(rows) });
+    let standings = standingsByMobile(rows);
+    if (since) {
+      const sinceMs = since.getTime();
+      standings = standings.filter((row) => !row.updatedAt || stampOf(row.updatedAt) > sinceMs);
+    }
+    const total = standings.length;
+    if (limit) standings = standings.slice((page - 1) * limit, page * limit);
+    return success(res, {
+      checkedAt: new Date().toISOString(),
+      version: etag,
+      delta: Boolean(since),
+      updatedSince: since ? since.toISOString() : null,
+      page: limit ? page : 1,
+      limit: limit || total,
+      total,
+      standings,
+    });
   } catch (err) {
     next(err);
   }
@@ -194,11 +374,15 @@ exports.tenant = async (req, res, next) => {
     const hostel = await findHostel(req.params.code);
     if (!hostel) return unknownCode(res);
     const stayTenantId = Number(req.params.tenantId);
-    if (!Number.isInteger(stayTenantId) || stayTenantId < 1) return error(res, 'Tenant not found', 404);
+    if (!Number.isInteger(stayTenantId) || stayTenantId < 1) {
+      return linkError(res, 'Tenant not found', 404, 'tenant_not_found');
+    }
     const rows = await loadTenants(hostel, { id: stayTenantId }, 1);
-    if (!rows.length) return error(res, 'That tenant is not in this hostel', 404);
+    if (!rows.length) return linkError(res, 'That tenant is not in this hostel', 404, 'tenant_not_found');
     return success(res, rows[0]);
   } catch (err) {
     next(err);
   }
 };
+
+exports.linkError = linkError;

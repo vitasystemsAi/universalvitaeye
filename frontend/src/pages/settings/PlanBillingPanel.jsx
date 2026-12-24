@@ -2,7 +2,7 @@
  * PKG-006 — Settings → Plan. Copy from docs/17. Downgrade to Regular unpublishes.
  */
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions,
@@ -23,10 +23,16 @@ const PLAN_COPY = {
   gold: 'Everything in Vita Stay, plus Vita Eye at the gate.',
 };
 
+const PLAN_ADMIN_COPY = {
+  regular: 'This PG is management-only. Guests cannot find it online.',
+  silver: 'Guests can search, open the listing, and request a bed.',
+  gold: 'Marketplace listing plus Vita Eye at the gate.',
+};
+
 const RANK = { regular: 0, silver: 1, gold: 2 };
 const money = (value) => (value == null ? 'Price not set' : formatCurrency(value));
 const periodLabel = (period) => (period === 'year' ? 'Yearly' : period === 'month' ? 'Monthly' : 'Period not set');
-const fmtDate = (value) => (value ? dayjs(value).format('DD/MM/YYYY') : '—');
+const fmtDate = (value, empty = 'Not set') => (value ? dayjs(value).format('DD/MM/YYYY') : empty);
 const daysRemaining = (value) => {
   if (!value) return null;
   return dayjs(value).startOf('day').diff(dayjs().startOf('day'), 'day');
@@ -34,6 +40,9 @@ const daysRemaining = (value) => {
 
 const PlanBillingPanel = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const isSuperAdmin = user?.role === 'super_admin';
+  const planCopy = isSuperAdmin ? PLAN_ADMIN_COPY : PLAN_COPY;
   const [searchParams] = useSearchParams();
   const initialHostelParam = searchParams.get('hostelId');
   const { enqueueSnackbar } = useSnackbar();
@@ -160,11 +169,11 @@ const PlanBillingPanel = () => {
 
   return (
     <Box>
-      <Typography variant="h6" fontWeight={600} gutterBottom>Owner plan</Typography>
+      <Typography variant="h6" fontWeight={600} gutterBottom>{isSuperAdmin ? 'PG plan' : 'Owner plan'}</Typography>
       <Typography color="text.secondary" paragraph>
-        Vita Stay charges a subscription per PG — Regular, Silver, or Gold — monthly or yearly.
-        GST is added on the owner invoice. Pay again on the same package to renew — paid-until extends.
-        There is no commission on guest bookings.
+        {isSuperAdmin
+          ? 'Each PG is on Regular, Silver, or Gold. Assign a complimentary or paid package from Subscriptions. Save INR amounts on Owner packages before checkout can open.'
+          : 'Vita Stay charges a subscription per PG — Regular, Silver, or Gold — monthly or yearly. GST is added on the owner invoice. Pay again on the same package to renew — paid-until extends. There is no commission on guest bookings.'}
       </Typography>
 
       <TextField
@@ -196,19 +205,21 @@ const PlanBillingPanel = () => {
               )}
             </Box>
             <Typography variant="body2" color="text.secondary">
-              {payload.copy || PLAN_COPY[payload.plan] || PLAN_COPY.regular}
+              {isSuperAdmin
+                ? (planCopy[payload.plan] || planCopy.regular)
+                : (payload.copy || PLAN_COPY[payload.plan] || PLAN_COPY.regular)}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               {periodLabel(payload.plan_period)}
               {payload.current_price != null ? ` · ${formatCurrency(payload.current_price)} excl. GST` : ' · Price not set yet'}
               {payload.plan_expires_at
-                ? ` · ${payload.plan_status === 'comp' ? 'Complimentary until' : 'Paid until'} ${String(payload.plan_expires_at).slice(0, 10)}`
-                : ' · Complimentary or unpaid starter'}
+                ? ` · ${payload.plan_status === 'comp' ? 'Complimentary until' : 'Paid until'} ${fmtDate(payload.plan_expires_at)}`
+                : payload.plan_status === 'comp' ? ' · No end date' : ' · Complimentary or unpaid starter'}
             </Typography>
             <Grid container spacing={1.5} sx={{ mt: 1.25 }}>
               {[
                 { label: 'Start Date', value: fmtDate(payload.plan_starts_at) },
-                { label: payload.plan_status === 'comp' ? 'Complimentary until' : 'End / Paid Until', value: fmtDate(payload.plan_expires_at) },
+                { label: payload.plan_status === 'comp' ? 'Complimentary until' : 'End / Paid Until', value: fmtDate(payload.plan_expires_at, payload.plan_status === 'comp' ? 'No end date' : 'Not set') },
                 { label: 'Grace Ends', value: fmtDate(payload.plan_grace_ends_at) },
                 {
                   label: 'Days Left',
@@ -271,7 +282,7 @@ const PlanBillingPanel = () => {
               <CardContent>
                 <Typography fontWeight={700}>{row.name}</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ minHeight: 48 }}>
-                  {row.copy || PLAN_COPY[row.code]}
+                  {isSuperAdmin ? (planCopy[row.code] || row.copy) : (row.copy || PLAN_COPY[row.code])}
                 </Typography>
                 <Typography sx={{ mt: 1 }}>Monthly {money(row.monthly_inr)}</Typography>
                 <Typography>
@@ -285,40 +296,13 @@ const PlanBillingPanel = () => {
         ))}
       </Grid>
 
-      {user?.role === 'super_admin' ? (
+      {isSuperAdmin ? (
         <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', mb: 2 }}>
-          <TextField
-            select
-            size="small"
-            label="Package"
-            value={plan}
-            onChange={(event) => setPlan(event.target.value)}
-            sx={{ minWidth: 160, ...atmosphereFilterSx }}
-            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-          >
-            {(payload?.catalog || []).map((row) => (
-              <MenuItem key={row.code} value={row.code}>{row.name}</MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            size="small"
-            label="Period"
-            value={period}
-            onChange={(event) => setPeriod(event.target.value)}
-            sx={{ minWidth: 140, ...atmosphereFilterSx }}
-            SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-          >
-            <MenuItem value="month">Monthly</MenuItem>
-            <MenuItem value="year">Yearly</MenuItem>
-          </TextField>
-          <Button
-            variant="contained"
-            color={losesListing ? 'warning' : 'primary'}
-            onClick={onSubmit}
-            disabled={!actionEnabled}
-          >
-            {actionLabel()}
+          <Button variant="contained" onClick={() => navigate('/super-admin/subscriptions')}>
+            Assign subscription
+          </Button>
+          <Button variant="outlined" onClick={() => navigate('/super-admin/plans')}>
+            Owner packages
           </Button>
         </Box>
       ) : (
@@ -328,7 +312,9 @@ const PlanBillingPanel = () => {
       )}
       {!checkoutOpen && !isDowngrade && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          This package cannot be paid until a price is saved.
+          {isSuperAdmin
+            ? 'Checkout stays off until INR amounts are saved on Owner packages.'
+            : 'This package cannot be paid until a price is saved.'}
         </Typography>
       )}
 

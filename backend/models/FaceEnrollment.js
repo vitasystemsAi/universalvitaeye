@@ -11,6 +11,9 @@ module.exports = (sequelize, DataTypes) => {
     consent_at: { type: DataTypes.DATE, allowNull: false },
     still_path: { type: DataTypes.STRING(500), allowNull: true },
     enrolled_by: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    model_name: { type: DataTypes.STRING(64), allowNull: true },
+    model_version: { type: DataTypes.STRING(64), allowNull: true },
+    embed_provider: { type: DataTypes.STRING(32), allowNull: true },
   }, {
     tableName: 'face_enrollments',
     paranoid: false,
