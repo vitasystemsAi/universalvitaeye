@@ -17,8 +17,8 @@ const schema = z.object({
   LOG_LEVEL: z.string().default('info'),
   BACKEND_HOST: z.string().min(1).default('127.0.0.1'),
   BACKEND_PORT: z.coerce.number().int().positive().default(5000),
-  FRONTEND_ORIGIN: z.string().default('http://localhost:3002'),
-  PUBLIC_APP_URL: z.string().url().default('http://localhost:3002'),
+  FRONTEND_ORIGIN: z.string().default('http://localhost:3001'),
+  PUBLIC_APP_URL: z.string().url().default('http://localhost:3001'),
   TRUST_PROXY: bool(false),
   COOKIE_SECURE: bool(false),
 
@@ -48,9 +48,6 @@ const schema = z.object({
 
   CAMERA_ALLOWED_NETWORKS: z.string().default('10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8'),
   CAMERA_BLOCKED_NETWORKS: z.string().default('169.254.0.0/16'),
-  // Office PC address, set only on the Vita Eye stack that runs on that PC.
-  // Docker has no 10.0.50.x interface, so streams aimed at this address open via the host.
-  HOST_LAN_IP: z.string().default(''),
 
   EVIDENCE_STORAGE_DIR: z.string().default('./storage/evidence'),
   EVIDENCE_URL_TTL_SECONDS: z.coerce.number().int().positive().default(60),

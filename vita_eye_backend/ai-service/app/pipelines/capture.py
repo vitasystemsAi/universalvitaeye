@@ -493,17 +493,9 @@ def _replace_rtsp_path(url: str, path: str) -> str:
     return urlunparse(parsed._replace(path=path or "/", query=query))
 
 
-# A named relay path such as /cam12 is the stream. Only a generic default path
-# should be rewritten to the paths CP Plus and other cameras publish.
-GENERIC_RTSP_PATHS = {"", "/", "/stream1", "/stream", "/live", "/live.sdp"}
-
-
 def rtsp_candidates(url: str) -> list[str]:
-    """The address the operator typed, then vendor paths when that address is only a default path."""
+    """The address the operator typed, then the paths CP Plus and other LAN cameras actually publish."""
     found = [url]
-    parsed = urlparse(url)
-    if (parsed.path or "/") not in GENERIC_RTSP_PATHS:
-        return found
     for path in VENDOR_RTSP_PATHS:
         alt = _replace_rtsp_path(url, path)
         if alt not in found:

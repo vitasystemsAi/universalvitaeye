@@ -7,9 +7,9 @@ import { emitToOrg, emitToPreview, previewWatcherCount } from '../sockets/emitte
 import { rememberPreview } from '../sockets/previewCache';
 import { cipher, credentialsAad } from '../utils/cipher';
 import { AppError } from '../utils/errors';
-import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, pinRelayHost, streamUrlFromHere, withCredentials } from '../utils/network';
+import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
-import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, zonesFrom, type FrameFace } from './ai.client';
+import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, type FrameFace } from './ai.client';
 import { recordEvents } from './detections.service';
 import { galleryVersion } from './gallery.service';
 import { cameraInScope } from './scope';
@@ -67,8 +67,7 @@ export async function resolveStreamUrl(cameraId: string): Promise<string> {
   const cam = await Camera.scope('withCredentials').findByPk(cameraId);
   if (!cam?.streamReference) throw AppError.badRequest('Camera has no stream URL');
   const nets = urlNetworks(cam.cameraType);
-  const streamReference = pinRelayHost(cam.streamReference);
-  await assertCameraUrlAllowed(streamReference, cam.cameraType, nets.allowed, nets.blocked);
+  await assertCameraUrlAllowed(cam.streamReference, cam.cameraType, nets.allowed, nets.blocked);
   let creds: { username?: string; password?: string } | null = null;
   if (cam.encryptedCredentials) {
     try {
@@ -77,14 +76,17 @@ export async function resolveStreamUrl(cameraId: string): Promise<string> {
       throw new AppError(409, 'CAMERA_LOGIN_UNREADABLE', 'The saved camera login cannot be opened. Enter the username and password again.');
     }
   }
-  return streamUrlFromHere(withCredentials(streamReference, creds), env.HOST_LAN_IP);
+  return withCredentials(cam.streamReference, creds);
 }
 
 export async function startNetworkStream(camera: Camera): Promise<'started' | 'offsite'> {
   if (camera.streamReference) {
-    const reach = await describeCameraReachability(new URL(pinRelayHost(camera.streamReference)), env.HOST_LAN_IP);
+    const reach = await describeCameraReachability(new URL(camera.streamReference));
     // The cloud server must not mark the camera failed when only the office PC can see it.
-    if (reach.offsite) return 'offsite';
+    if (reach.offsite) {
+      if (camera.status !== 'OFFLINE' || camera.lastError !== reach.message) await setCameraStatus(camera, 'OFFLINE', reach.message);
+      return 'offsite';
+    }
   }
   const settings = await getSettings(camera.organizationId);
   await startStream({
@@ -94,7 +96,6 @@ export async function startNetworkStream(camera: Camera): Promise<'started' | 'o
     samplingFps: camera.samplingFps,
     galleryVersion: await galleryVersion(camera.organizationId),
     policy: policyFrom(settings),
-    zones: zonesFrom(camera.detectionZones),
   });
   return 'started';
 }
@@ -118,11 +119,11 @@ export interface FrameAck {
   ok: boolean;
   dropped?: boolean;
   error?: string;
-  faces?: Array<FrameFace & { personName?: string | null; personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null }>;
+  faces?: Array<FrameFace & { personName?: string | null }>;
   frameSize?: [number, number];
   events?: number;
-  /** Confirmed unknown / uncertain / restricted-known events from this frame, so the monitoring device can sound an alarm. */
-  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' | 'KNOWN'; personStatus?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null }>;
+  /** Confirmed unknown / uncertain events from this frame, so the monitoring device can sound an alarm. */
+  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' }>;
 }
 
 /** Forwards one recognized JPEG. Boxes are only sent with the picture they were measured on. */
@@ -171,31 +172,19 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
       cameraId,
       galleryVersion: await galleryVersion(camera.organizationId),
       policy: policyFrom(settings),
-      zones: zonesFrom(camera.detectionZones),
     });
     const saved = result.events.length ? await recordEvents(camera.organizationId, camera, result.events) : [];
-    const alerts = saved
-      .filter((e) => e.eventType !== 'KNOWN' || (e.personStatus != null && e.personStatus !== 'ACTIVE'))
-      .map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' | 'KNOWN', personStatus: e.personStatus ?? null }));
+    const alerts = saved.filter((e) => e.eventType !== 'KNOWN').map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' }));
 
-    let people = new Map<string, { name: string; status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' }>();
+    let names = new Map<string, string>();
     const ids = [...new Set(result.faces.map((f) => f.personId).filter((x): x is string => !!x))];
     if (ids.length && ctx.permissions.has('persons:view')) {
-      const persons = await RegisteredPerson.findAll({
-        where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId },
-        attributes: ['id', 'personName', 'status'],
-      });
-      people = new Map(persons.map((p) => [p.id, { name: p.personName, status: p.status }]));
+      const persons = await RegisteredPerson.findAll({ where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId }, attributes: ['id', 'personName'] });
+      names = new Map(persons.map((p) => [p.id, p.personName]));
     }
     const faces = result.faces.map((f) => {
       const personId = f.label === 'KNOWN' ? f.personId : null;
-      const person = personId ? people.get(personId) : undefined;
-      return {
-        ...f,
-        personId,
-        personName: person?.name ?? f.personName ?? null,
-        personStatus: person?.status ?? f.personStatus ?? null,
-      };
+      return { ...f, personId, personName: personId ? (names.get(personId) ?? null) : null };
     });
     relayPreview(cameraId, jpeg, { faces, frameSize: result.frameSize });
     return {
@@ -266,6 +255,9 @@ async function reconcileTenantCameras(getRunning: RunningStreams, organizationAc
   if (!running) {
     if (!reportDown) return;
     for (const cam of network) {
+      // Keep a specific reason (camera on another network, bad login). Only a camera we were
+      // actually streaming, or one with no reason yet, is reported as the recognition service being down.
+      if (cam.lastError && cam.lastError !== 'AI service unavailable') continue;
       if (cam.status !== 'ERROR') await setCameraStatus(cam, 'ERROR', 'AI service unavailable');
     }
     return;

@@ -1,14 +1,13 @@
 import crypto from 'node:crypto';
 import { Op, type WhereOptions } from 'sequelize';
 import { Organization, Camera, DetectionEvent, sequelize } from '../models';
-import type { CameraSchedule, CameraType, DetectionZone } from '../models/Camera';
+import type { CameraSchedule, CameraType } from '../models/Camera';
 import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
-import { env } from '../config/env';
-import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, pinRelayHost, streamUrlFromHere, withCredentials } from '../utils/network';
+import { assertCameraUrlAllowed, computerIpv4, describeCameraReachability, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
-import { snapshotStream, testStream } from './ai.client';
+import { testStream } from './ai.client';
 import { audit } from './audit.service';
 import {
   LOCAL_TYPES,
@@ -24,7 +23,7 @@ import {
 import { alignEthernetTo, discoverLanPortCameras, prepareDirectEthernet } from './lanPortDiscover';
 import { signMonitorTicket } from './monitorTicket.service';
 import { emitToPreview } from '../sockets/emitter';
-import { forgetPreview, latestPreview } from '../sockets/previewCache';
+import { forgetPreview } from '../sockets/previewCache';
 import { assertCameraInScope, cameraScopeWhere } from './scope';
 import type { AuthContext } from '../types/auth';
 
@@ -35,13 +34,12 @@ export function presentCamera(c: Camera) {
     cameraType: c.cameraType,
     location: c.location,
     site: c.site,
-    streamReference: c.streamReference ? pinRelayHost(c.streamReference) : c.streamReference,
+    streamReference: c.streamReference,
     hasCredentials: Boolean(c.getDataValue('encryptedCredentials')),
     status: c.status,
     isActive: c.isActive,
     monitoringEnabled: c.monitoringEnabled,
     schedule: c.schedule,
-    detectionZones: c.detectionZones ?? null,
     withinSchedule: isWithinSchedule(c.schedule),
     samplingFps: c.samplingFps,
     lastError: c.lastError,
@@ -94,10 +92,10 @@ export async function discoverLanPorts() {
 async function reachable(url: URL) {
   const setup = await prepareDirectEthernet();
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  let result = await describeCameraReachability(url, env.HOST_LAN_IP);
+  let result = await describeCameraReachability(url);
   if (result.open || result.offsite) return result;
   const aligned = await alignEthernetTo(host);
-  result = await describeCameraReachability(url, env.HOST_LAN_IP);
+  result = await describeCameraReachability(url);
   if (result.open || result.offsite) return result;
   const message = [aligned, setup, result.message].filter(Boolean).join(' ');
   throw AppError.validation([{ path: 'streamUrl', message }], message);
@@ -117,13 +115,9 @@ interface CameraInput {
   password?: string | null;
   schedule?: CameraSchedule | null;
   samplingFps?: number;
-  detectionZones?: DetectionZone[] | null;
   isActive?: boolean;
   clearCredentials?: boolean;
 }
-
-/** No zone, or an empty list, means faces are detected in the whole picture. */
-const zonesOrNull = (zones: DetectionZone[] | null | undefined) => (zones?.length ? zones : null);
 
 /** Device id chosen in the browser for a camera plugged in by USB or USB-C. Never fetched as a URL. */
 function usbDeviceReference(raw: string | null | undefined): string | null {
@@ -140,7 +134,7 @@ export async function createCamera(ctx: AuthContext, input: CameraInput & { came
   let streamReference: string | null = null;
   if (NETWORK_TYPES.has(input.cameraType)) {
     const nets = urlNetworks(input.cameraType);
-    streamReference = pinRelayHost((await assertCameraUrlAllowed(input.streamUrl!, input.cameraType, nets.allowed, nets.blocked)).toString());
+    streamReference = (await assertCameraUrlAllowed(input.streamUrl!, input.cameraType, nets.allowed, nets.blocked)).toString();
     await reachable(new URL(streamReference));
   } else if (input.cameraType === 'USB') {
     streamReference = usbDeviceReference(input.streamUrl);
@@ -160,7 +154,6 @@ export async function createCamera(ctx: AuthContext, input: CameraInput & { came
         site: input.site || null,
         streamReference,
         schedule: input.schedule ?? null,
-        detectionZones: zonesOrNull(input.detectionZones),
         samplingFps: input.samplingFps ?? 8,
       },
       { transaction },
@@ -185,7 +178,6 @@ export async function updateCamera(ctx: AuthContext, id: string, input: CameraIn
   if (input.site !== undefined) changes.site = input.site || null;
   if (input.schedule !== undefined) changes.schedule = input.schedule;
   if (input.samplingFps !== undefined) changes.samplingFps = input.samplingFps;
-  if (input.detectionZones !== undefined) changes.detectionZones = zonesOrNull(input.detectionZones);
   if (input.isActive !== undefined) {
     changes.isActive = input.isActive;
     if (!input.isActive) Object.assign(changes, { monitoringEnabled: false, monitorTicketId: null, status: 'DISABLED' });
@@ -197,7 +189,7 @@ export async function updateCamera(ctx: AuthContext, id: string, input: CameraIn
   if (NETWORK_TYPES.has(cam.cameraType)) {
     if (input.streamUrl) {
       const nets = urlNetworks(cam.cameraType);
-      changes.streamReference = pinRelayHost((await assertCameraUrlAllowed(input.streamUrl, cam.cameraType, nets.allowed, nets.blocked)).toString());
+      changes.streamReference = (await assertCameraUrlAllowed(input.streamUrl, cam.cameraType, nets.allowed, nets.blocked)).toString();
       await reachable(new URL(changes.streamReference));
     }
     if (input.clearCredentials) changes.encryptedCredentials = null;
@@ -205,7 +197,7 @@ export async function updateCamera(ctx: AuthContext, id: string, input: CameraIn
       changes.encryptedCredentials = cipher.encryptString(JSON.stringify({ username: input.username, password: input.password ?? '' }), credentialsAad(cam.id));
     }
   }
-  const streamAffected = ['streamReference', 'encryptedCredentials', 'samplingFps', 'isActive', 'detectionZones'].some((key) => key in changes);
+  const streamAffected = 'streamReference' in changes || 'encryptedCredentials' in changes || 'samplingFps' in changes || 'isActive' in changes;
   await sequelize.transaction(async (transaction) => {
     await cam.update(changes, { transaction });
     await audit(
@@ -292,9 +284,8 @@ export async function testDraftConnection(
   ip: string | null,
 ) {
   const nets = urlNetworks(input.cameraType);
-  const streamUrl = pinRelayHost(input.streamUrl);
-  await assertCameraUrlAllowed(streamUrl, input.cameraType, nets.allowed, nets.blocked);
-  const reach = await reachable(new URL(streamUrl));
+  await assertCameraUrlAllowed(input.streamUrl, input.cameraType, nets.allowed, nets.blocked);
+  const reach = await reachable(new URL(input.streamUrl));
   if (reach.offsite) {
     return { ok: true, tested: false, message: reach.message };
   }
@@ -305,7 +296,7 @@ export async function testDraftConnection(
     const cam = await load(ctx, input.cameraId);
     if (cam.encryptedCredentials) creds = JSON.parse(cipher.decryptString(cam.encryptedCredentials, credentialsAad(cam.id))) as { username?: string; password?: string };
   }
-  const result = await testStream(streamUrlFromHere(withCredentials(streamUrl, creds), env.HOST_LAN_IP));
+  const result = await testStream(withCredentials(input.streamUrl, creds));
   await audit({
     organizationId: ctx.organizationId,
     userId: ctx.userId,
@@ -316,23 +307,6 @@ export async function testDraftConnection(
     metadata: { ok: result.ok, draft: true },
   });
   return { ...result, tested: true };
-}
-
-const SNAPSHOT_PREVIEW_AGE_MS = 15_000;
-
-/** One picture from the camera, for drawing its detection area. Uses the live picture when one is flowing. */
-export async function cameraSnapshot(ctx: AuthContext, id: string) {
-  const cam = await load(ctx, id);
-  const live = latestPreview(cam.id, SNAPSHOT_PREVIEW_AGE_MS) as { image?: Uint8Array; frameSize?: [number, number] } | null;
-  if (live?.image && live.frameSize) {
-    return { image: Buffer.from(live.image).toString('base64'), width: live.frameSize[0], height: live.frameSize[1], source: 'live' as const };
-  }
-  if (LOCAL_TYPES.has(cam.cameraType)) {
-    throw AppError.conflict('Open this page on the computer the camera is connected to, or start monitoring the camera, to see its picture');
-  }
-  const shot = await snapshotStream(await resolveStreamUrl(cam.id));
-  if (!shot.ok || !shot.jpegB64) throw AppError.badRequest(shot.error ?? 'The camera did not send a picture');
-  return { image: shot.jpegB64, width: shot.width ?? 0, height: shot.height ?? 0, source: 'camera' as const };
 }
 
 export async function startMonitoring(ctx: AuthContext, id: string, ip: string | null) {

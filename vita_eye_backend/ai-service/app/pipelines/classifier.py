@@ -7,16 +7,29 @@ from typing import Optional
 from app.models.schemas import Policy
 
 
+def gallery_lift(person_count: int) -> float:
+    """Extra cosine similarity demanded as the enrolled population grows.
+
+    Zero at 10 people, about +0.04 at 1,500, about +0.06 at 10,000. Capped so a genuine
+    match in ordinary light still clears the bar.
+    """
+    return min(0.08, 0.018 * math.log10(max(int(person_count), 10) / 10.0))
+
+
+def required_known_threshold(policy: Policy, person_count: int) -> float:
+    """Naming bar for this gallery. The configured threshold is the floor for a small roster."""
+    return min(0.62, policy.known_threshold + gallery_lift(person_count))
+
+
 def required_margin(policy: Policy, person_count: int) -> float:
     """Lead the best person must have over the next person.
 
     The configured margin is the floor. It widens with gallery size so a lookalike is not
-    named once thousands of people are enrolled: +0 at 10 people, about +0.06 at 10,000.
+    named once hundreds of people are enrolled: +0 at 10 people, about +0.04 at 1,500,
+    about +0.06 at 10,000.
     """
-    # Mild growth only: PG / hostel galleries of ~100 peers must not push the margin so high
-    # that every genuine door match collapses to Uncertain.
-    extra = 0.012 * math.log10(max(int(person_count), 10) / 10.0)
-    return max(policy.match_margin, min(0.16, policy.match_margin + extra))
+    extra = 0.02 * math.log10(max(int(person_count), 10) / 10.0)
+    return min(0.20, policy.match_margin + extra)
 
 
 def classify(
@@ -37,7 +50,7 @@ def classify(
         return "LOW_QUALITY"
     if best_similarity is None:
         return "UNKNOWN"
-    if best_similarity >= policy.known_threshold:
+    if best_similarity >= required_known_threshold(policy, person_count):
         margin = required_margin(policy, person_count)
         if second_similarity is None or (best_similarity - second_similarity) >= margin:
             return "KNOWN"
@@ -45,26 +58,3 @@ def classify(
     if best_similarity < policy.unknown_threshold:
         return "UNKNOWN"
     return "UNCERTAIN"
-
-
-def resolve_uncertain(
-    person_id: Optional[str],
-    best_similarity: Optional[float],
-    second_similarity: Optional[float],
-    policy: Policy,
-    person_count: int = 1,
-) -> tuple[str, Optional[str], Optional[float]]:
-    """Second gallery pass for an Uncertain track.
-
-    A clear enrolled hit becomes KNOWN. Anything that is still not a clear named match becomes
-    UNKNOWN (unrecognized) so alerts do not sit in the Uncertain list.
-    """
-    if best_similarity is None or person_id is None:
-        return "UNKNOWN", None, best_similarity
-    if best_similarity >= policy.known_threshold:
-        # Confirmation pass: allow a slightly softer margin so a genuine resident is not stuck
-        # Uncertain when a lookalike is close, but refuse to name when scores are nearly tied.
-        margin = max(0.03, required_margin(policy, person_count) * 0.7)
-        if second_similarity is None or (best_similarity - second_similarity) >= margin:
-            return "KNOWN", person_id, best_similarity
-    return "UNKNOWN", None, best_similarity

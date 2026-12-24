@@ -1,9 +1,8 @@
 'use client';
 
-import { Camera, CameraOff, Flashlight, FlashlightOff, ImagePlus, Maximize2, SwitchCamera, Trash2, Upload, Zap } from 'lucide-react';
+import { Camera, CameraOff, ImagePlus, Maximize2, SwitchCamera, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { coachCopy, FaceBlueprint, PoseCoach, StepRail } from '@/components/persons/FaceBlueprint';
 import { Badge, Button, Tabs } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import { useMonitor } from '@/lib/monitor';
@@ -26,21 +25,22 @@ const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
 type PoseId = 'straight' | 'left' | 'right' | 'up' | 'down';
 
 const POSES: Array<{ id: PoseId; title: string; hint: string }> = [
-  { id: 'straight', title: 'Look straight', hint: 'Fill the oval and look at the camera' },
-  { id: 'left', title: 'Turn left', hint: 'A small turn is enough' },
-  { id: 'right', title: 'Turn right', hint: 'A small turn is enough' },
-  { id: 'up', title: 'Chin up', hint: 'Lift your chin slightly' },
-  { id: 'down', title: 'Chin down', hint: 'Lower your chin slightly' },
+  { id: 'straight', title: '1 · Look straight', hint: 'Eyes on the line, face filling the guide' },
+  { id: 'left', title: '2 · Turn left', hint: 'Turn your head a little to your left. Both eyes stay visible' },
+  { id: 'right', title: '3 · Turn right', hint: 'Turn your head a little to your right. Both eyes stay visible' },
+  { id: 'up', title: '4 · Chin slightly up', hint: 'Lift your chin a little and look into the guide' },
+  { id: 'down', title: '5 · Chin slightly down', hint: 'Lower your chin a little. Both eyes stay visible' },
 ];
 
 const AUTO_SHOTS = POSES.length;
-const STILL_MAX = 11;
-const HOLD_MS = 520;
-const COUNT_MS = 700;
-const COOLDOWN_MS = 1100;
-const POSE_MATCHED_FRESH_MS = 3200;
-/** Pose-guide hits the AI service — local pose already unlocks capture; this only refines. */
-const POSE_POLL_MS = 1100;
+const STILL_MAX = 9;
+const HOLD_MS = 700;
+const COUNT_MS = 900;
+const COOLDOWN_MS = 1600;
+const POSE_FRESH_MS = 1800;
+const POSE_MATCHED_FRESH_MS = 2800;
+/** Pose-guide hits the AI service — poll only when the local frame is already clean. */
+const POSE_POLL_MS = 750;
 const CAMERA_RETRY_DELAYS_MS = [0, 450, 900];
 
 type AutoPhase = { kind: 'align'; text: string } | { kind: 'hold'; progress: number } | { kind: 'count'; n: number } | { kind: 'saved' } | { kind: 'done' };
@@ -121,44 +121,26 @@ function isCameraBusy(err: unknown): boolean {
   return name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError';
 }
 
-/** Hard blockers only — mild “a bit dark / a little closer” hints never stop a shot. */
-function captureQualityOk(quality: LocalQuality | null): boolean {
-  if (!quality) return false;
-  return !quality.warnings.some(
-    (w) =>
-      w.startsWith('Too dark') ||
-      w.startsWith('Over-exposed') ||
-      w.startsWith('Low resolution') ||
-      w.startsWith('Move closer') ||
-      w.startsWith('Hold still'),
-  );
-}
-
-/**
- * Easy on-device pose coach. Small turns are enough — enrollment should feel quick, not strict.
- * Up/down accept once the frame is clear (chin motion is hard to score from brightness alone).
- */
-function localPoseHint(target: PoseId, canvas: HTMLCanvasElement, mirrored: boolean): { ok: boolean; nudge: string } {
-  if (target === 'up') return { ok: true, nudge: 'Hold still' };
-  if (target === 'down') return { ok: true, nudge: 'Hold still' };
+/** Local turn check so we do not upload pose frames when the head is clearly on the wrong side. */
+function localPoseHint(target: PoseId, canvas: HTMLCanvasElement, mirrored: boolean): { ok: boolean; nudge: string } | null {
+  if (target === 'up' || target === 'down') return null;
   const raw = estimateGuideYaw(canvas);
-  if (raw == null) return { ok: target === 'straight', nudge: coachCopy(target) };
+  if (raw == null) return null;
   // Preview is mirrored for the front camera; flip so "your left" matches the on-screen command.
   const yaw = mirrored ? -raw : raw;
   if (target === 'straight') {
-    if (Math.abs(yaw) > 0.28) return { ok: false, nudge: yaw < 0 ? 'Look straight' : 'Look straight' };
+    if (Math.abs(yaw) > 0.18) return { ok: false, nudge: yaw < 0 ? 'Look straight — turn a little to your right' : 'Look straight — turn a little to your left' };
     return { ok: true, nudge: 'Hold still' };
   }
   if (target === 'left') {
-    // Easy: any clear lean to the person's left counts.
-    if (yaw > -0.02) return { ok: false, nudge: coachCopy('left') };
+    if (yaw > -0.06) return { ok: false, nudge: 'Turn your head a little to your left' };
     return { ok: true, nudge: 'Hold still' };
   }
   if (target === 'right') {
-    if (yaw < 0.02) return { ok: false, nudge: coachCopy('right') };
+    if (yaw < 0.06) return { ok: false, nudge: 'Turn your head a little to your right' };
     return { ok: true, nudge: 'Hold still' };
   }
-  return { ok: true, nudge: 'Hold still' };
+  return null;
 }
 
 function denied(err: unknown): boolean {
@@ -218,23 +200,6 @@ async function acquireCamera(facing: Facing, previousId?: string): Promise<Media
   throw lastErr instanceof Error ? lastErr : new DOMException('The camera is in use by another app. Close it and try again.', 'NotReadableError');
 }
 
-function trackSupportsTorch(track: MediaStreamTrack | undefined): boolean {
-  if (!track || typeof track.getCapabilities !== 'function') return false;
-  const caps = track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
-  return Boolean(caps.torch);
-}
-
-async function setTorch(stream: MediaStream | null, on: boolean): Promise<boolean> {
-  const track = stream?.getVideoTracks()[0];
-  if (!trackSupportsTorch(track)) return false;
-  try {
-    await track!.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 interface PoseReading {
   target: PoseId;
   matched: boolean;
@@ -254,16 +219,7 @@ function guideJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/jpeg', 0.72));
 }
 
-export function FaceCapture({
-  images,
-  onChange,
-  poseGuidePath = '/persons/pose-guide',
-}: {
-  images: CapturedImage[];
-  onChange: (imgs: CapturedImage[]) => void;
-  /** Override for public QR self-enrollment (session-scoped pose guide). */
-  poseGuidePath?: string;
-}) {
+export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onChange: (imgs: CapturedImage[]) => void }) {
   const { releaseDeviceCamera, restoreDeviceCamera } = useMonitor();
   const cameraHeld = useRef(false);
   const [mode, setMode] = useState<'camera' | 'upload'>('camera');
@@ -278,10 +234,6 @@ export function FaceCapture({
   const [mobile, setMobile] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [layout, setLayout] = useState<StageLayout | null>(null);
-  /** Screen fill-light (front camera) and/or hardware torch (back camera). Improves dark enrollments. */
-  const [flashOn, setFlashOn] = useState(false);
-  const [torchAvailable, setTorchAvailable] = useState(false);
-  const [burstFlash, setBurstFlash] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -298,10 +250,8 @@ export function FaceCapture({
   const facingRef = useRef<Facing>('user');
   const switchingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
-  const flashOnRef = useRef(false);
   const aliveRef = useRef(true);
   const runRef = useRef(0);
-  flashOnRef.current = flashOn;
   useEffect(() => {
     imagesRef.current = images;
   }, [images]);
@@ -310,14 +260,10 @@ export function FaceCapture({
     runRef.current += 1;
     const current = streamRef.current;
     streamRef.current = null;
-    void setTorch(current, false);
     current?.getTracks().forEach((track) => track.stop());
     if (videoRef.current) videoRef.current.srcObject = null;
     setLive(null);
     setStream(null);
-    setFlashOn(false);
-    setTorchAvailable(false);
-    setBurstFlash(false);
     if (cameraHeld.current) {
       cameraHeld.current = false;
       restoreDeviceCamera();
@@ -387,32 +333,34 @@ export function FaceCapture({
           const motion = previous && signature ? signatureMotion(previous, signature) : 0;
           if (signature) previous = signature;
           const taken = imagesRef.current.length;
-          const softClear = captureQualityOk(quality);
+          const clear = Boolean(quality && quality.warnings.length === 0);
           const still = motion <= STILL_MAX;
+          const reading = poseRef.current;
           const commanded = POSES[Math.min(taken, POSES.length - 1)].id;
-          const localHint = softClear ? localPoseHint(commanded, canvas, facingRef.current === 'user') : null;
-          // Seed pose ref from the phone so capture never waits on the server.
-          if (localHint?.ok) {
-            poseRef.current = { target: commanded, matched: true, nudge: 'Hold still', at: now };
-          } else if (localHint && !localHint.ok) {
-            poseRef.current = { target: commanded, matched: false, nudge: localHint.nudge, at: now };
-          }
+          const freshWindow = reading?.matched ? POSE_MATCHED_FRESH_MS : POSE_FRESH_MS;
+          const poseFresh = Boolean(reading && reading.target === commanded && now - reading.at < freshWindow);
+          const localHint = clear ? localPoseHint(commanded, canvas, facingRef.current === 'user') : null;
           if (taken >= AUTO_SHOTS) {
             stableSince = 0;
             publish({ kind: 'done' });
           } else if (now < cooldownUntil || now < pauseUntilRef.current || inflightRef.current) {
             stableSince = 0;
             publish({ kind: 'saved' });
-          } else if (!softClear) {
+          } else if (!clear) {
             stableSince = 0;
-            const tip = quality?.warnings.find((w) => !w.startsWith('A bit dark') && !w.startsWith('A little closer')) ?? quality?.warnings[0] ?? coachCopy(commanded);
-            publish({ kind: 'align', text: tip });
+            publish({ kind: 'align', text: quality?.warnings[0] ?? 'Checking…' });
           } else if (localHint && !localHint.ok) {
             stableSince = 0;
             publish({ kind: 'align', text: localHint.nudge });
+          } else if (!poseFresh || !reading) {
+            stableSince = 0;
+            publish({ kind: 'align', text: 'Checking the turn…' });
+          } else if (!reading.matched) {
+            stableSince = 0;
+            publish({ kind: 'align', text: reading.nudge });
           } else if (!still) {
             stableSince = 0;
-            publish({ kind: 'align', text: 'Almost — hold still' });
+            publish({ kind: 'align', text: 'Hold still' });
           } else {
             if (!stableSince) stableSince = now;
             const held = now - stableSince;
@@ -455,19 +403,15 @@ export function FaceCapture({
       const canvas = canvasRef.current;
       if (!canvas?.width) return;
       const quality = assessCanvasGuide(canvas);
-      if (!captureQualityOk(quality)) return;
+      if (!quality || quality.warnings.length) return;
       const target = POSES[Math.min(imagesRef.current.length, POSES.length - 1)].id;
       const localHint = localPoseHint(target, canvas, facingRef.current === 'user');
-      if (!localHint.ok) {
+      if (localHint && !localHint.ok) {
         poseRef.current = { target, matched: false, nudge: localHint.nudge, at: performance.now() };
         return;
       }
-      // Local already unlocked capture — server only confirms / refreshes nudge copy.
-      poseRef.current = { target, matched: true, nudge: 'Hold still', at: performance.now() };
       const existing = poseRef.current;
-      if (existing && existing.target === target && existing.matched && performance.now() - existing.at < POSE_MATCHED_FRESH_MS - 400) {
-        /* still poll occasionally for better nudges */
-      }
+      if (existing && existing.target === target && existing.matched && performance.now() - existing.at < POSE_MATCHED_FRESH_MS) return;
       busy = true;
       try {
         const blob = await guideJpeg(canvas);
@@ -475,18 +419,11 @@ export function FaceCapture({
         const form = new FormData();
         form.append('image', blob, 'pose.jpg');
         form.append('target', target);
-        const { data } = await api.post<{ matched: boolean; nudge: string }>(poseGuidePath, form);
-        // Never revoke a good local match — only keep a friendly nudge if server disagrees.
-        if (!stopped) {
-          poseRef.current = {
-            target,
-            matched: true,
-            nudge: data.matched ? 'Hold still' : data.nudge || 'Hold still',
-            at: performance.now(),
-          };
-        }
+        const { data } = await api.post<{ matched: boolean; nudge: string }>('/persons/pose-guide', form);
+        if (!stopped) poseRef.current = { target, matched: data.matched, nudge: data.nudge, at: performance.now() };
       } catch {
-        if (!stopped) poseRef.current = { target, matched: true, nudge: 'Hold still', at: performance.now() };
+        // Prefer local readiness over blocking enroll when the pose service is down.
+        if (!stopped) poseRef.current = { target, matched: Boolean(localHint?.ok ?? target === 'straight'), nudge: localHint?.ok || target === 'straight' ? 'Hold still' : 'Pose check unavailable — use Capture now', at: performance.now() };
       } finally {
         busy = false;
       }
@@ -496,7 +433,7 @@ export function FaceCapture({
       stopped = true;
       window.clearInterval(id);
     };
-  }, [stream, poseGuidePath]);
+  }, [stream]);
 
   useEffect(() => {
     if (mode !== 'camera') stopCamera();
@@ -587,28 +524,9 @@ export function FaceCapture({
     facingRef.current = actual;
     setFacing(actual);
     const current = streamRef.current;
-    if (current && current !== nextStream) {
-      void setTorch(current, false);
-      current.getTracks().forEach((track) => track.stop());
-    }
+    if (current && current !== nextStream) current.getTracks().forEach((track) => track.stop());
     streamRef.current = nextStream;
     setStream(nextStream);
-    const hasTorch = trackSupportsTorch(nextStream.getVideoTracks()[0]);
-    setTorchAvailable(hasTorch);
-    if (flashOnRef.current && hasTorch) void setTorch(nextStream, true);
-    else if (!hasTorch && actual === 'environment') setFlashOn(false);
-  }
-
-  async function toggleFlash() {
-    const next = !flashOn;
-    setFlashOn(next);
-    if (facingRef.current === 'environment') {
-      const ok = await setTorch(streamRef.current, next);
-      if (next && !ok) {
-        setFlashOn(false);
-        setFileError('This camera has no torch. Use the front camera with screen Flash, or move to better light.');
-      }
-    }
   }
 
   function currentRunOpen(run: number) {
@@ -731,60 +649,22 @@ export function FaceCapture({
 
   shootRef.current = () => {
     const canvas = canvasRef.current;
-    const video = videoRef.current;
     if (!canvas?.width || inflightRef.current || imagesRef.current.length >= MAX_IMAGES) return false;
     const current = assessCanvasGuide(canvas);
     setLive(current);
-    if (!captureQualityOk(current)) return false;
+    if (current?.warnings.length) return false;
+    const { sx, sy, sw, sh } = guideCrop(canvas.width, canvas.height);
+    const out = document.createElement('canvas');
+    out.width = sw;
+    out.height = sh;
+    out.getContext('2d')?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
     const pose = POSES[Math.min(imagesRef.current.length, POSES.length - 1)].title;
     const mirror = facingRef.current === 'user';
-    const useBurst = flashOnRef.current && facingRef.current === 'user';
     inflightRef.current = true;
-
-    const grab = () => {
-      const liveCanvas = canvasRef.current;
-      if (!liveCanvas?.width) {
-        inflightRef.current = false;
-        setBurstFlash(false);
-        return;
-      }
-      // Re-check after the burst so a flash-lit frame is what we keep.
-      const quality = assessCanvasGuide(liveCanvas);
-      setLive(quality);
-      if (!captureQualityOk(quality)) {
-        inflightRef.current = false;
-        setBurstFlash(false);
-        return;
-      }
-      const { sx, sy, sw, sh } = guideCrop(liveCanvas.width, liveCanvas.height);
-      const out = document.createElement('canvas');
-      out.width = sw;
-      out.height = sh;
-      const ctx = out.getContext('2d');
-      if (video && video.videoWidth > 0) {
-        // Prefer a fresh video frame after flash so the JPEG is as sharp/bright as the preview.
-        const full = document.createElement('canvas');
-        full.width = video.videoWidth;
-        full.height = video.videoHeight;
-        full.getContext('2d')?.drawImage(video, 0, 0);
-        const crop = guideCrop(full.width, full.height);
-        ctx?.drawImage(full, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, sw, sh);
-      } else {
-        ctx?.drawImage(liveCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-      }
-      out.toBlob((blob) => {
-        inflightRef.current = false;
-        setBurstFlash(false);
-        if (blob) void add(new File([blob], `capture-${pose.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror);
-      }, 'image/jpeg', 0.96);
-    };
-
-    if (useBurst) {
-      setBurstFlash(true);
-      window.setTimeout(grab, 120);
-    } else {
-      grab();
-    }
+    out.toBlob((blob) => {
+      inflightRef.current = false;
+      if (blob) void add(new File([blob], `capture-${pose.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror);
+    }, 'image/jpeg', 0.95);
     return true;
   };
 
@@ -827,18 +707,10 @@ export function FaceCapture({
   }
 
   const full = images.length >= MAX_IMAGES;
-  const pose = images.length >= AUTO_SHOTS ? { title: 'All set', hint: 'Enroll these photos.' } : POSES[images.length];
-  const activePoseId: PoseId = images.length >= AUTO_SHOTS ? 'straight' : POSES[images.length].id;
-  const phaseHint =
-    phase.kind === 'done'
-      ? 'All five photos ready — enroll when you’re set'
-      : phase.kind === 'saved'
-        ? `Nice · next: ${pose.hint}`
-        : phase.kind === 'count' || phase.kind === 'hold'
-          ? 'Hold still'
-          : phase.text;
+  const pose = images.length >= AUTO_SHOTS ? { title: 'Five guided photos ready', hint: 'Enroll these photos.' } : POSES[images.length];
+  const phaseLabel = phase.kind === 'done' ? '5 photos ready' : phase.kind === 'saved' ? 'Saved' : phase.kind === 'count' ? 'Capturing' : phase.kind === 'hold' ? 'Hold still' : phase.text;
+  const phaseHint = phase.kind === 'done' ? 'All five guided photos are ready. You can enroll.' : phase.kind === 'saved' ? `Saved. ${pose.hint}` : phase.kind === 'count' || phase.kind === 'hold' ? 'Hold still — taking the photo' : phase.text;
   const phaseReady = phase.kind === 'hold' || phase.kind === 'count' || phase.kind === 'saved' || phase.kind === 'done';
-  const holdProgress = phase.kind === 'hold' ? phase.progress : undefined;
 
   const stage = (
     <div
@@ -857,25 +729,20 @@ export function FaceCapture({
             className={`absolute max-w-none object-contain ${layout ? '' : 'inset-0 h-full w-full'} ${facing === 'user' ? 'scale-x-[-1]' : ''}`}
             style={layout ? { left: layout.canvasLeft, top: layout.canvasTop, width: layout.canvasW, height: layout.canvasH } : undefined}
           />
-          {burstFlash && <div aria-hidden className="pointer-events-none absolute inset-0 z-[8] bg-white" />}
           {layout && (
-            <div className="pointer-events-none absolute z-[6]" style={{ left: layout.guideLeft, top: layout.guideTop, width: layout.guideW, height: layout.guideH }}>
-              {/* Outside the oval: bright fill-light when Flash is on (front camera lights the face from the screen). */}
-              <div
-                className={`absolute inset-0 rounded-[46%] border-[3px] ${phaseReady ? 'border-emerald-300/95' : 'border-sky-300/95'}`}
-                style={{
-                  boxShadow: flashOn && facing === 'user'
-                    ? '0 0 0 9999px rgba(255,255,255,0.92)'
-                    : '0 0 0 9999px rgba(2,6,16,0.58)',
-                }}
-              />
-              <FaceBlueprint pose={activePoseId} ready={phaseReady} dimmed={phase.kind === 'count'} />
-              <PoseCoach pose={activePoseId} ready={phaseReady} holdProgress={holdProgress} />
-              {/* Soft eye-level guide — no competing labels. */}
-              <div className="absolute inset-x-[22%] top-[40%] border-t border-white/55" />
+            <div className="pointer-events-none absolute" style={{ left: layout.guideLeft, top: layout.guideTop, width: layout.guideW, height: layout.guideH }}>
+              <div className="absolute inset-0 rounded-[46%] border-[3px] border-brand-300/95 shadow-[0_0_0_9999px_rgba(2,6,16,0.55)]" />
+              <div className="absolute inset-x-[18%] top-[40%] border-t-2 border-brand-200/95" />
+              <div className="absolute top-[40%] left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-200 shadow-[0_0_0_4px_rgba(147,197,253,0.35)]" />
+              <span className="absolute top-[15%] left-1/2 -translate-x-1/2 rounded bg-black/60 px-2 py-0.5 text-[11px] font-medium tracking-wide text-white uppercase">Eyes on the line</span>
+              {phase.kind === 'hold' && (
+                <div className="absolute inset-x-5 -top-4 h-1.5 overflow-hidden rounded-full bg-white/25">
+                  <div className="h-full bg-emerald-400" style={{ width: `${Math.round(phase.progress * 100)}%` }} />
+                </div>
+              )}
               {phase.kind === 'count' && (
                 <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-7xl font-semibold text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">{phase.n}</span>
+                  <span className="text-8xl font-semibold text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">{phase.n}</span>
                 </div>
               )}
             </div>
@@ -894,21 +761,9 @@ export function FaceCapture({
                   {images.length >= AUTO_SHOTS ? 'Continue' : 'Back'}
                 </button>
               )}
-              <div className="rounded-full bg-black/70 px-2.5 py-1.5">
-                <StepRail step={Math.min(images.length, AUTO_SHOTS)} total={AUTO_SHOTS} />
-              </div>
+              <p className="min-w-0 truncate rounded bg-black/70 px-2 py-1 text-xs font-medium text-white">{pose.title}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void toggleFlash()}
-                disabled={switching || (facing === 'environment' && !torchAvailable && !flashOn)}
-                aria-label={flashOn ? 'Turn flash off' : 'Turn flash on'}
-                title={facing === 'user' ? (flashOn ? 'Fill light off' : 'Fill light on') : (flashOn ? 'Torch off' : 'Torch on')}
-                className={`rounded-full p-2.5 text-white transition disabled:opacity-50 ${flashOn ? 'bg-amber-400 text-ink-950 hover:bg-amber-300' : 'bg-black/70 hover:bg-black/85'}`}
-              >
-                {flashOn ? <Flashlight className="h-5 w-5" /> : <FlashlightOff className="h-5 w-5" />}
-              </button>
               <button
                 type="button"
                 onClick={() => void switchCamera()}
@@ -919,6 +774,7 @@ export function FaceCapture({
               >
                 <SwitchCamera className="h-5 w-5" />
               </button>
+              <p className={`rounded px-2 py-1 text-xs font-medium ${phaseReady ? 'bg-emerald-500/90 text-ink-950' : 'bg-amber-500/90 text-ink-950'}`}>{phaseLabel}</p>
             </div>
           </div>
           <div className={`absolute inset-x-0 bottom-0 z-10 space-y-2 ${fullscreen ? 'bg-gradient-to-t from-black via-black/80 to-transparent px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'px-2 pb-2'}`}>
@@ -932,12 +788,12 @@ export function FaceCapture({
                 ))}
               </ul>
             )}
-            <p className="rounded-lg bg-black/75 px-3 py-2 text-center text-base font-medium tracking-tight text-white">{phaseHint}</p>
+            <p className="rounded bg-black/70 px-2 py-1.5 text-center text-sm text-white">{phaseHint}</p>
             {fullscreen && fileError && <p className="rounded bg-red-950/80 px-2 py-1.5 text-center text-sm text-red-200">{fileError}</p>}
             {fullscreen && (
               <div className="flex gap-2">
                 <Button className="min-w-0 flex-1" onClick={capture} disabled={full || switching} icon={<ImagePlus className="h-4 w-4" />}>
-                  Capture now ({images.length}/{MAX_IMAGES})
+                  Capture ({images.length}/{MAX_IMAGES})
                 </Button>
                 <Button variant="secondary" onClick={stopCamera} disabled={switching} icon={<CameraOff className="h-4 w-4" />}>
                   Stop
@@ -1005,14 +861,6 @@ export function FaceCapture({
                 <Button onClick={capture} disabled={full || switching} icon={<ImagePlus className="h-4 w-4" />}>
                   Capture now ({images.length}/{MAX_IMAGES})
                 </Button>
-                <Button
-                  variant={flashOn ? 'primary' : 'secondary'}
-                  onClick={() => void toggleFlash()}
-                  disabled={switching || (facing === 'environment' && !torchAvailable && !flashOn)}
-                  icon={flashOn ? <Zap className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
-                >
-                  {flashOn ? (facing === 'user' ? 'Flash on' : 'Torch on') : 'Flash'}
-                </Button>
                 <Button variant="secondary" onClick={() => void switchCamera()} disabled={switching} icon={<SwitchCamera className="h-4 w-4" />}>
                   {switching ? 'Switching…' : facing === 'user' ? 'Use back camera' : 'Use front camera'}
                 </Button>
@@ -1020,9 +868,7 @@ export function FaceCapture({
                   Stop camera
                 </Button>
               </div>
-              <p className="text-xs text-ink-400">
-                Follow the one instruction on screen. Small turns are enough. Tap Flash if the room is dark.
-              </p>
+              <p className="text-xs text-ink-400">On a phone, use the back camera for a sharper enrollment photo. {facing === 'user' ? 'This preview is the front camera.' : 'This preview is the back camera.'}</p>
             </div>
           )}
         </div>
@@ -1070,10 +916,7 @@ export function FaceCapture({
           ))}
         </ul>
       )}
-      <p className="text-xs text-ink-400">
-        Five quick photos: look straight, turn left, turn right, chin up, chin down. Small moves are enough — hold still when it turns green.
-        Use Flash in dark rooms. Only encrypted templates are stored.
-      </p>
+      <p className="text-xs text-ink-400">Fill the oval in even light, eyes on the line. The phone pre-checks blur, brightness, and fill before asking the server for a pose check — this keeps enrollment sharper and reduces server load. Photos auto-capture for straight, left, right, chin up, then chin down. Only encrypted templates are stored.</p>
     </div>
   );
 }

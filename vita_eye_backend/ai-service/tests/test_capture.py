@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 
-from app.pipelines.capture import open_working_capture, rtsp_candidates, stream_candidates
+from app.pipelines.capture import open_working_capture, rtsp_candidates
 
 JPEG = cv2.imencode(".jpg", np.full((48, 64, 3), 40, dtype=np.uint8))[1].tobytes()
 
@@ -75,11 +75,6 @@ def test_cp_plus_path_is_tried_when_the_typed_path_is_generic():
     assert found[0].endswith("/stream1")
     assert any(item.endswith("/cam/realmonitor?channel=1&subtype=1") and "secret" in item for item in found)
     assert all("192.168.1.64" in item for item in found)
-
-
-def test_named_relay_path_is_not_rewritten():
-    found = rtsp_candidates("rtsp://10.0.50.1:8554/cam12")
-    assert found == ["rtsp://10.0.50.1:8554/cam12"]
 
 
 def test_offline_host_fails_without_trying_every_path():

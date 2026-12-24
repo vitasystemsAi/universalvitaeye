@@ -2,7 +2,7 @@
 // Uses the locally installed Microsoft Edge (or Chrome) through playwright-core, with Chromium's
 // fake webcam fed from tests/fixtures/fake-camera.y4m (built by tests/tools/make_fake_camera.py).
 //
-// Usage: ADMIN_PASSWORD=... node tests/ui-e2e.mjs   (APP_URL defaults to http://localhost:3002)
+// Usage: ADMIN_PASSWORD=... node tests/ui-e2e.mjs   (APP_URL defaults to http://localhost:3001)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { chromium } from 'playwright-core';
 import { ApiClient, check, summary } from './lib/client.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const APP = process.env.APP_URL ?? 'http://localhost:3002';
+const APP = process.env.APP_URL ?? 'http://localhost:3001';
 const email = process.env.ADMIN_EMAIL ?? 'admin@example.com';
 const password = process.env.ADMIN_PASSWORD;
 const video = path.join(here, 'fixtures', 'fake-camera.y4m');

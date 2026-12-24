@@ -13,12 +13,6 @@ export interface CameraSchedule {
   timezone: string;
 }
 
-/** Polygon in normalised frame coordinates (0..1, origin top-left of the unmirrored picture). */
-export interface DetectionZone {
-  name: string;
-  points: Array<[number, number]>;
-}
-
 export class Camera extends Model<InferAttributes<Camera>, InferCreationAttributes<Camera>> {
   declare id: CreationOptional<string>;
   declare organizationId: string;
@@ -33,7 +27,6 @@ export class Camera extends Model<InferAttributes<Camera>, InferCreationAttribut
   declare monitoringEnabled: CreationOptional<boolean>;
   declare monitorTicketId: CreationOptional<string | null>;
   declare schedule: CreationOptional<CameraSchedule | null>;
-  declare detectionZones: CreationOptional<DetectionZone[] | null>;
   declare samplingFps: CreationOptional<number>;
   declare lastError: CreationOptional<string | null>;
   declare lastConnectedAt: CreationOptional<Date | null>;
@@ -57,7 +50,6 @@ Camera.init(
     monitoringEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     monitorTicketId: { type: DataTypes.CHAR(36), allowNull: true },
     schedule: { type: DataTypes.JSON, allowNull: true },
-    detectionZones: { type: DataTypes.JSON, allowNull: true },
     samplingFps: {
       type: DataTypes.DECIMAL(4, 2),
       allowNull: false,

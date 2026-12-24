@@ -10,7 +10,6 @@ import { closeQueues, scheduleMaintenance } from './jobs/queues';
 import { startNotificationWorker } from './jobs/notification.worker';
 import { startMaintenanceWorker } from './jobs/maintenance.worker';
 import { syncRbacCatalogue } from './db/syncRbac';
-import { reconcileCameras } from './services/ingestion.service';
 import { startLocalLanPortDiscover } from './services/lanPortDiscover';
 
 async function main() {
@@ -29,10 +28,6 @@ async function main() {
 
   const workers = [startNotificationWorker(), startMaintenanceWorker()];
   await scheduleMaintenance();
-
-  // After a power cut / process crash, bring network camera streams back immediately instead of waiting
-  // for the first 30s camera-health tick.
-  void reconcileCameras().catch((err) => logger.warn({ err }, 'Startup camera reconcile failed'));
 
   server.listen(env.BACKEND_PORT, env.BACKEND_HOST, () => logger.info(`VITA EYE API listening on http://${env.BACKEND_HOST}:${env.BACKEND_PORT}`));
   startLocalLanPortDiscover();

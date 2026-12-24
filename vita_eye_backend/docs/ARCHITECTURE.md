@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
     subgraph Client["Operator devices"]
-        B["Next.js frontend<br/>(React, Tailwind, Socket.IO client)<br/>:3002"]
+        B["Next.js frontend<br/>(React, Tailwind, Socket.IO client)<br/>:3001"]
         CAM_B["Browser camera<br/>getUserMedia()"]
         CAM_B --> B
     end
