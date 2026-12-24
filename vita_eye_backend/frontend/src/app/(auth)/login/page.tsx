@@ -79,9 +79,14 @@ function LoginForm() {
         <Button type="submit" className="w-full" loading={isSubmitting} icon={<LogIn className="h-4 w-4" />}>
           Sign in
         </Button>
-        <Link href="/forgot-password" className="inline-block text-sm text-brand-400 hover:text-brand-300">
-          Forgot your password?
-        </Link>
+        <div className="flex flex-col gap-1">
+          <Link href="/forgot-password" className="inline-block text-sm text-brand-400 hover:text-brand-300">
+            Forgot your password?
+          </Link>
+          <Link href="/platform/forgot-password" className="inline-block text-sm text-ink-300 hover:text-brand-300">
+            Platform administrator? Reset that password
+          </Link>
+        </div>
       </form>
     </>
   );

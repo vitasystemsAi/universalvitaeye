@@ -116,6 +116,8 @@ async function standingsVersion(hostel, ctx, queryKey) {
     GatePass.max('updatedAt', { where: { hostel_id: hostel.id, person_type: 'resident' } }),
     ctx.models.Tenant.findAll({ where: scope, attributes: ['user_id'] }),
   ]);
+  const { FaceEnrollment } = require('../models');
+  const enrollStamp = await FaceEnrollment.max('updatedAt', { where: { hostel_id: hostel.id, person_type: 'resident' } });
   const userIds = [...new Set(tenantUsers.map((row) => row.user_id).filter(Boolean))];
   const userStamp = userIds.length ? await User.max('updatedAt', { where: { id: userIds } }) : null;
   const day = dayjs().format('YYYY-MM-DD');
@@ -126,7 +128,9 @@ async function standingsVersion(hostel, ctx, queryKey) {
     stampOf(invoiceStamp),
     stampOf(passStamp),
     stampOf(userStamp),
+    stampOf(enrollStamp),
     stampOf(updatedAtOf(hostel)),
+    hostel.require_vita_eye_before_gate ? '1' : '0',
     queryKey,
   ]);
 }
@@ -310,6 +314,13 @@ exports.standings = async (req, res, next) => {
       where: passWhere,
       attributes: ['person_id', 'access', 'hold_reason', 'exemption_until', 'updatedAt'],
     });
+    const { FaceEnrollment } = require('../models');
+    const enrollments = await FaceEnrollment.findAll({
+      where: { hostel_id: hostel.id, person_type: 'resident' },
+      attributes: ['person_id', 'vita_eye_face_count', 'updatedAt'],
+    });
+    const enrollOf = new Map(enrollments.map((row) => [row.person_id, row]));
+    const vitaEyeRequired = Boolean(hostel.require_vita_eye_before_gate);
     const passesOf = new Map();
     passes.forEach((pass) => {
       const list = passesOf.get(pass.person_id) || [];
@@ -338,12 +349,16 @@ exports.standings = async (req, res, next) => {
         ...invoicesFor.map((invoice) => updatedAtOf(invoice)),
         ...passesFor.map((pass) => updatedAtOf(pass)),
       );
+      const enroll = enrollOf.get(tenant.id);
+      const vitaEyeEnrolled = Number(enroll?.vita_eye_face_count) >= 5;
       return {
         stayTenantId: tenant.id,
         name: tenantName(tenant, user),
         mobile: mobileDigits(user?.phone),
         roomNumber: tenant.room?.room_number || '',
-        updatedAt: isoOf(updatedAt),
+        updatedAt: isoOf(Math.max(updatedAt, enroll ? stampOf(enroll.updatedAt) : 0)),
+        vitaEyeRequired,
+        vitaEyeEnrolled,
         ...restricted,
       };
     });
@@ -363,6 +378,78 @@ exports.standings = async (req, res, next) => {
       limit: limit || total,
       total,
       standings,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.recordEnrollment = async (req, res, next) => {
+  try {
+    const hostel = await findHostel(req.params.code);
+    if (!hostel) return unknownCode(res);
+    const embedding = Array.isArray(req.body?.embedding) ? req.body.embedding.map(Number) : [];
+    if (embedding.length < 8 || embedding.some((value) => !Number.isFinite(value))) {
+      return linkError(res, 'A face embedding is required', 422, 'embedding_required');
+    }
+    const mobile = mobileDigits(req.body?.mobile);
+    const stayTenantId = Number(req.body?.stayTenantId);
+    const ctx = await getModelsForHostel(hostel);
+    let tenant = null;
+    if (Number.isInteger(stayTenantId) && stayTenantId > 0) {
+      tenant = await ctx.models.Tenant.findByPk(stayTenantId);
+    }
+    if (!tenant && mobile) {
+      const users = await User.findAll({ where: { phone: { [Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone'], limit: 50 });
+      const userIds = users.filter((user) => mobileDigits(user.phone) === mobile).map((user) => user.id);
+      if (userIds.length) {
+        tenant = await ctx.models.Tenant.findOne({
+          where: { ...tenantWhere(ctx, hostel), user_id: { [Op.in]: userIds }, status: ACTIVE_TENANT },
+        });
+      }
+    }
+    if (!tenant || (ctx.isolated ? false : Number(tenant.hostel_id) !== Number(hostel.id))) {
+      return linkError(res, 'Tenant not found', 404, 'tenant_not_found');
+    }
+    const { encryptEmbedding } = require('../services/faceCrypto');
+    const { FaceEnrollment } = require('../models');
+    const cipher = encryptEmbedding(embedding);
+    const now = new Date();
+    let row = await FaceEnrollment.findOne({
+      where: { hostel_id: hostel.id, person_type: 'resident', person_id: tenant.id },
+    });
+    const faceCount = Math.max(0, Number(req.body?.faceCount ?? req.body?.face_count) || 0);
+    const engine = {
+      model_name: req.body?.modelName || 'vita-eye',
+      model_version: req.body?.modelVersion || null,
+      embed_provider: 'vita-eye',
+      vita_eye_face_count: faceCount,
+      vita_eye_enrolled_at: faceCount >= 5 ? now : null,
+    };
+    if (row) {
+      await row.update({ embedding_cipher: cipher, consent_at: row.consent_at || now, ...engine });
+    } else {
+      row = await FaceEnrollment.create({
+        hostel_id: hostel.id,
+        person_type: 'resident',
+        person_id: tenant.id,
+        embedding_cipher: cipher,
+        consent_at: now,
+        ...engine,
+      });
+    }
+    try {
+      await require('../services/vitaEyeOutbox').requeueHostelEvents(hostel.id);
+    } catch (requeueErr) {
+      require('../config/logger').warn(`Vita Eye outbox requeue skipped: ${requeueErr.message}`);
+    }
+    require('../services/gateSync').syncPerson(hostel.id, 'resident', tenant.id).catch(() => {});
+    return success(res, {
+      recorded: true,
+      enrollmentId: row.id,
+      personId: tenant.id,
+      faceCount,
+      complete: faceCount >= 5,
     });
   } catch (err) {
     next(err);

@@ -1,0 +1,153 @@
+import { Op } from 'sequelize';
+import { logger } from '../config/logger';
+import { FaceTemplate, Organization, RegisteredPerson } from '../models';
+import { cipher, templateAad } from '../utils/cipher';
+import { AppError } from '../utils/errors';
+import { bumpGalleryVersion } from './gallery.service';
+import { syncPolicyToStreams } from './ingestion.service';
+import { runInTenant } from './tenancy.service';
+import { fetchStayStandings, notifyStayEnrollment, type StayStanding } from './vitaStayLink';
+import { mobileDigits } from './vitaStayLinkCode';
+
+async function galleryChanged(organizationId: string) {
+  try {
+    const version = await bumpGalleryVersion(organizationId);
+    await syncPolicyToStreams(organizationId, version);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, 'Gallery version bump/sync failed after Stay sync');
+  }
+}
+
+export async function notifyStayOfEnrollment(organizationId: string, personId: string) {
+  const org = await Organization.findByPk(organizationId);
+  if (!org?.vitaStayLinkCode) return;
+  await runInTenant(organizationId, async () => {
+    const person = await RegisteredPerson.findOne({
+      where: { id: personId, organizationId },
+      include: [{ model: FaceTemplate.scope('withEmbedding'), as: 'templates' }],
+    });
+    if (!person || person.enrollmentStatus !== 'ENROLLED') return;
+    const mobile = mobileDigits(person.referenceId);
+    if (!mobile) return;
+    const templates = [...(person.templates ?? [])].sort((a, b) => (b.qualityScore ?? 0) - (a.qualityScore ?? 0));
+    const best = templates[0];
+    if (!best?.encryptedEmbedding) return;
+    const embedding = cipher.decryptEmbedding(best.encryptedEmbedding, templateAad(best.id, person.id));
+    await notifyStayEnrollment(org.vitaStayLinkCode!, {
+      mobile,
+      name: person.personName,
+      roomNumber: person.department,
+      embedding,
+      modelName: best.modelName,
+      modelVersion: best.modelVersion,
+      faceCount: templates.length,
+    });
+  });
+}
+
+export async function listStayEnrollments(hostelId: number | null, code: string | null) {
+  const org = await Organization.findOne({
+    where: {
+      [Op.or]: [
+        ...(hostelId ? [{ vitaStayHostelId: hostelId }] : []),
+        ...(code ? [{ vitaStayLinkCode: code }] : []),
+      ],
+    },
+  });
+  if (!org) throw new AppError(404, 'NOT_FOUND', 'This hostel is not linked to Vita Eye');
+  return runInTenant(org.id, async () => {
+    const persons = await RegisteredPerson.findAll({
+      where: { organizationId: org.id, enrollmentStatus: 'ENROLLED', deletedAt: { [Op.is]: null } },
+      include: [{ model: FaceTemplate.scope('withEmbedding'), as: 'templates' }],
+    });
+    return persons.flatMap((person) => {
+      const mobile = mobileDigits(person.referenceId);
+      const templates = [...(person.templates ?? [])].sort((a, b) => (b.qualityScore ?? 0) - (a.qualityScore ?? 0));
+      const best = templates[0];
+      if (!mobile || !best?.encryptedEmbedding) return [];
+      try {
+        return [{
+          mobile,
+          name: person.personName,
+          roomNumber: person.department,
+          status: person.status,
+          embedding: cipher.decryptEmbedding(best.encryptedEmbedding, templateAad(best.id, person.id)),
+          modelName: best.modelName,
+          modelVersion: best.modelVersion,
+          faceCount: templates.length,
+        }];
+      } catch {
+        return [];
+      }
+    });
+  });
+}
+
+export async function applyStayStandings(orgId: string, standings: StayStanding[]) {
+  let changed = 0;
+  await runInTenant(orgId, async () => {
+    for (const row of standings) {
+      const mobile = mobileDigits(row.mobile);
+      if (!mobile) continue;
+      const person = await RegisteredPerson.findOne({ where: { organizationId: orgId, referenceId: mobile } });
+      if (!person) continue;
+      const patch: { personName?: string; department?: string | null; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {};
+      if (row.name) patch.personName = String(row.name).slice(0, 160);
+      if (row.roomNumber !== undefined) patch.department = String(row.roomNumber || '').slice(0, 120) || null;
+      if (row.status && person.status !== row.status) {
+        patch.status = row.status;
+        patch.statusChangedAt = new Date();
+      }
+      if (!Object.keys(patch).length) continue;
+      const statusChanged = Boolean(patch.status);
+      await person.update(patch);
+      if (statusChanged) changed += 1;
+    }
+  });
+  if (changed) await galleryChanged(orgId);
+  return { updated: standings.length, statusChanged: changed };
+}
+
+export async function pullAndApplyStandings(code: string) {
+  const org = await Organization.findOne({ where: { vitaStayLinkCode: code } });
+  if (!org) throw new AppError(404, 'NOT_FOUND', 'This hostel is not linked to Vita Eye');
+  const standings = await fetchStayStandings(code);
+  return applyStayStandings(org.id, standings);
+}
+
+export async function rotateLinkedCode(input: { hostelId?: number; previous?: string | null; code: string }) {
+  const org = await Organization.findOne({
+    where: {
+      [Op.or]: [
+        ...(input.previous ? [{ vitaStayLinkCode: input.previous }] : []),
+        ...(input.hostelId ? [{ vitaStayHostelId: input.hostelId }] : []),
+      ],
+    },
+  });
+  if (!org) return { updated: false };
+  await org.update({ vitaStayLinkCode: input.code, vitaStayHostelId: input.hostelId ?? org.vitaStayHostelId });
+  return { updated: true, organizationId: org.id };
+}
+
+export async function eraseLinkedHostel(hostelId: number | null, code: string | null) {
+  const org = await Organization.findOne({
+    where: {
+      [Op.or]: [
+        ...(hostelId ? [{ vitaStayHostelId: hostelId }] : []),
+        ...(code ? [{ vitaStayLinkCode: code }] : []),
+      ],
+    },
+  });
+  if (!org) return { erased: 0 };
+  let erased = 0;
+  await runInTenant(org.id, async () => {
+    const persons = await RegisteredPerson.findAll({ where: { organizationId: org.id } });
+    for (const person of persons) {
+      await FaceTemplate.destroy({ where: { registeredPersonId: person.id } });
+      await person.update({ enrollmentStatus: 'REVOKED', status: 'INACTIVE', statusChangedAt: new Date() });
+      erased += 1;
+    }
+  });
+  if (erased) await galleryChanged(org.id);
+  return { erased };
+}

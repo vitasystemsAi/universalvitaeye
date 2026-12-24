@@ -1162,8 +1162,10 @@ exports.create = async (req, res, next) => {
     await t.commit();
     if (ctx.isolated && hostelTx) await hostelTx.commit();
     require('../services/occupancySnapshot').scheduleOccupancyRefresh(hostel_id);
-    require('../services/gateSync').syncPerson(hostel_id, 'resident', tenant.id).catch(() => {});
-    require('../services/vitaEyeOutbox').emitTenantEvent(hostel_id, tenant.id, 'tenant.created').catch(() => {});
+    require('../services/vitaEyeOutbox').emitTenantEvent(hostel_id, tenant.id, 'tenant.created')
+      .catch(() => {})
+      .then(() => require('../services/gateSync').syncPerson(hostel_id, 'resident', tenant.id))
+      .catch(() => {});
 
     const result = await db.Tenant.findByPk(tenant.id, {
       include: [
@@ -1240,6 +1242,7 @@ exports.update = async (req, res, next) => {
       return error(res, idError, 400);
     }
 
+    const previousMobile = user.phone;
     await user.update({
       first_name: names.first_name,
       last_name: names.last_name,
@@ -1340,7 +1343,10 @@ exports.update = async (req, res, next) => {
       ctx.hostel?.id || tenant.hostel_id,
       tenant.id,
       'tenant.updated',
-    ).catch(() => {});
+      { previousMobile },
+    ).catch(() => {})
+      .then(() => require('../services/gateSync').syncPerson(ctx.hostel?.id || tenant.hostel_id, 'resident', tenant.id))
+      .catch(() => {});
     return success(res, json, 'Tenant updated successfully');
   } catch (err) {
     await rollback();
@@ -1414,7 +1420,7 @@ exports.checkIn = async (req, res, next) => {
     }
 
     await tenant.update({ ...idPatch, status: 'active' });
-    require('../services/gateSync').syncPerson(ctx.hostel.id, 'resident', tenant.id).catch(() => {});
+    require('../services/vitaEyeGate').syncResidentAfterEye(ctx.hostel.id, tenant.id).catch(() => {});
     await createAuditLog({
       userId: req.user.id,
       action: 'TENANT_CHECK_IN',
@@ -1677,7 +1683,7 @@ exports.rejoin = async (req, res, next) => {
       );
     }
 
-    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
+    require('../services/vitaEyeGate').syncResidentAfterEye(tenant.hostel_id, tenant.id).catch(() => {});
 
     return success(res, { id: tenant.id, status: tenant.status, bed_id: restoredBed?.id || null }, restoredBed
       ? `Tenant rejoined on bed ${restoredBed.bed_number}`

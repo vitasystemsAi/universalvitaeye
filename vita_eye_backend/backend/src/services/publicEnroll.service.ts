@@ -1,0 +1,117 @@
+import { Organization, RegisteredPerson } from '../models';
+import type { AuthContext } from '../types/auth';
+import { AppError } from '../utils/errors';
+import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
+import { LINK_CODE, mobileDigits, stayTenantReady } from './vitaStayLinkCode';
+import { createPerson, enroll, type EnrollFile } from './persons.service';
+import { runInTenant } from './tenancy.service';
+
+export interface PublicEnrollOrg {
+  organizationId: string;
+  hostelName: string;
+  linkCode: string;
+}
+
+function publicCtx(organizationId: string): AuthContext {
+  return {
+    userId: null as unknown as string,
+    organizationId,
+    name: 'Tenant self-enrollment',
+    email: '',
+    role: 'PREVIEW',
+    permissions: new Set(),
+    features: new Set(),
+    siteScope: null,
+    sessionId: null,
+    impersonatedBy: null,
+  };
+}
+
+export async function resolvePublicEnrollOrg(code: string): Promise<PublicEnrollOrg> {
+  if (!LINK_CODE.test(code)) throw new AppError(404, 'ENROLL_LINK_UNKNOWN', 'This enrollment link is not active.');
+  const org = await Organization.findOne({ where: { vitaStayLinkCode: code } });
+  if (!org || org.status !== 'ACTIVE') {
+    throw new AppError(404, 'ENROLL_LINK_UNKNOWN', 'This enrollment link is not active.');
+  }
+  let hostelName = org.vitaStayHostelName || org.name;
+  try {
+    const stay = await lookupStayHostel(code);
+    if (stay.name) hostelName = stay.name;
+  } catch (err) {
+    if (err instanceof AppError && err.status === 404) {
+      throw new AppError(404, 'ENROLL_LINK_UNKNOWN', 'This enrollment link is not active.');
+    }
+    // The QR page can still open from the Eye hostel record when Stay is briefly down.
+  }
+  return { organizationId: org.id, hostelName, linkCode: code };
+}
+
+async function stayTenantForMobile(code: string, mobileRaw: string) {
+  const mobile = mobileDigits(mobileRaw);
+  if (!mobile) throw AppError.validation([{ path: 'mobile', message: 'Enter the 10-digit mobile registered at the hostel' }]);
+  const tenant = await fetchStayTenantByMobile(code, mobile);
+  if (!tenant) throw new AppError(404, 'TENANT_NOT_FOUND', 'This mobile is not registered at this hostel. Use the number given at SkyIn / the hostel.');
+  const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
+  if (!gate.ready) throw AppError.validation([{ path: 'mobile', message: gate.blockedReason || 'This tenant cannot enroll yet' }]);
+  return { mobile, tenant };
+}
+
+export async function lookupPublicTenant(code: string, mobileRaw: string) {
+  const org = await resolvePublicEnrollOrg(code);
+  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
+  return runInTenant(org.organizationId, async () => {
+    const person = await RegisteredPerson.findOne({
+      where: { organizationId: org.organizationId, referenceId: mobile },
+      attributes: ['id', 'personName', 'enrollmentStatus', 'status'],
+    });
+    const alreadyEnrolled = person?.enrollmentStatus === 'ENROLLED' && person.status === 'ACTIVE';
+    return {
+      hostelName: org.hostelName,
+      name: tenant.name,
+      roomNumber: tenant.roomNumber,
+      mobile,
+      alreadyEnrolled,
+    };
+  });
+}
+
+export async function submitPublicEnroll(
+  code: string,
+  mobileRaw: string,
+  files: EnrollFile[],
+  ip: string | null,
+) {
+  if (files.length !== 5) {
+    throw AppError.validation([{ path: 'images', message: 'Capture all five face angles before finishing' }]);
+  }
+  const org = await resolvePublicEnrollOrg(code);
+  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
+  return runInTenant(org.organizationId, async () => {
+    const ctx = publicCtx(org.organizationId);
+    let person = await RegisteredPerson.findOne({
+      where: { organizationId: org.organizationId, referenceId: mobile },
+    });
+    if (person?.enrollmentStatus === 'ENROLLED' && person.status === 'ACTIVE') {
+      throw new AppError(409, 'ALREADY_ENROLLED', 'You are already enrolled. You do not need to register your face again.');
+    }
+    if (!person) {
+      const created = await createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip, { fromStay: true });
+      person = await RegisteredPerson.findByPk(created.id);
+    }
+    if (!person) throw AppError.notFound('Person');
+    if (person.status !== 'ACTIVE') throw AppError.badRequest('This registration is not active. Ask the hostel office for help.');
+    const result = await enroll(
+      ctx,
+      person.id,
+      files,
+      { legalBasis: 'CONSENT', consentReference: `tenant-self-enroll:${mobile}`, replaceExisting: false, minAccepted: 5 },
+      ip,
+    );
+    return {
+      hostelName: org.hostelName,
+      name: tenant.name,
+      enrolled: true,
+      accepted: result.results.filter((row) => row.accepted).length,
+    };
+  });
+}

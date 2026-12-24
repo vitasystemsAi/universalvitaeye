@@ -5,6 +5,10 @@ import { Organization } from '../models/Organization';
 import { RegisteredPerson } from '../models/Person';
 import { AppError } from '../utils/errors';
 import { timingSafeEqualStr } from '../utils/crypto';
+import { bumpGalleryVersion } from './gallery.service';
+import { syncPolicyToStreams } from './ingestion.service';
+import { runInTenant } from './tenancy.service';
+import { logger } from '../config/logger';
 
 const EVENT_TYPES = new Set([
   'tenant.created',
@@ -28,6 +32,7 @@ type StayEvent = {
     name?: string;
     roomNumber?: string;
     mobile?: string | null;
+    previousMobile?: string | null;
     status?: string;
   };
   gate?: {
@@ -56,15 +61,29 @@ export function verifyStaySignature(rawBody: string, timestamp: string, signatur
   }
 }
 
+const digits = (value: string | null | undefined) => {
+  const raw = String(value || '').replace(/\D/g, '');
+  const ten = raw.length >= 10 ? raw.slice(-10) : '';
+  return /^\d{10}$/.test(ten) ? ten : null;
+};
+
 const statusOf = (event: StayEvent): 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | null => {
   if (event.type === 'tenant.inactive' || event.type === 'tenant.moved_out') return 'INACTIVE';
   if (event.gate?.access === 'removed') return 'INACTIVE';
   if (event.gate?.access === 'hold' && event.type !== 'gate.exemption_granted') return 'SUSPENDED';
   if (event.type === 'gate.exemption_granted' || event.gate?.access === 'open') return 'ACTIVE';
   if (event.tenant?.status === 'inactive' || event.tenant?.status === 'moved_out') return 'INACTIVE';
-  if (event.type === 'tenant.created' || event.type === 'tenant.updated') return 'ACTIVE';
   return null;
 };
+
+async function galleryChanged(organizationId: string) {
+  try {
+    const version = await bumpGalleryVersion(organizationId);
+    await syncPolicyToStreams(organizationId, version);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, 'Gallery version bump/sync failed after Stay event');
+  }
+}
 
 export async function applyStayEvent(event: StayEvent) {
   if (!event?.type || !EVENT_TYPES.has(event.type)) {
@@ -80,22 +99,28 @@ export async function applyStayEvent(event: StayEvent) {
   });
   if (!org) return { accepted: true, matched: false, reason: 'hostel_not_linked' };
 
-  const mobile = String(event.tenant?.mobile || '').replace(/\D/g, '').slice(-10);
-  if (!/^\d{10}$/.test(mobile)) return { accepted: true, matched: false, reason: 'tenant_mobile_missing' };
+  const mobile = digits(event.tenant?.mobile);
+  const previousMobile = digits(event.tenant?.previousMobile);
+  if (!mobile && !previousMobile) return { accepted: true, matched: false, reason: 'tenant_mobile_missing' };
 
-  const person = await RegisteredPerson.findOne({
-    where: { organizationId: org.id, referenceId: mobile },
+  return runInTenant(org.id, async () => {
+    const mobiles = [...new Set([mobile, previousMobile].filter((value): value is string => Boolean(value)))];
+    const person = await RegisteredPerson.findOne({
+      where: { organizationId: org.id, referenceId: { [Op.in]: mobiles } },
+    });
+    if (!person) return { accepted: true, matched: false, reason: 'person_not_enrolled' };
+
+    const patch: { personName?: string; department?: string | null; referenceId?: string; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {};
+    if (event.tenant?.name) patch.personName = String(event.tenant.name).slice(0, 160);
+    if (event.tenant?.roomNumber !== undefined) patch.department = String(event.tenant.roomNumber || '').slice(0, 120) || null;
+    if (mobile && person.referenceId !== mobile) patch.referenceId = mobile;
+    const nextStatus = statusOf(event);
+    if (nextStatus && person.status !== nextStatus) {
+      patch.status = nextStatus;
+      patch.statusChangedAt = new Date();
+    }
+    if (Object.keys(patch).length) await person.update(patch);
+    if (patch.status) await galleryChanged(org.id);
+    return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
   });
-  if (!person) return { accepted: true, matched: false, reason: 'person_not_enrolled' };
-
-  const patch: { personName?: string; department?: string | null; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {};
-  if (event.tenant?.name) patch.personName = String(event.tenant.name).slice(0, 160);
-  if (event.tenant?.roomNumber !== undefined) patch.department = String(event.tenant.roomNumber || '').slice(0, 120) || null;
-  const nextStatus = statusOf(event);
-  if (nextStatus && person.status !== nextStatus) {
-    patch.status = nextStatus;
-    patch.statusChangedAt = new Date();
-  }
-  if (Object.keys(patch).length) await person.update(patch);
-  return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
 }

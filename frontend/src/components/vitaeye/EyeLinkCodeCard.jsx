@@ -30,7 +30,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
       const next = extractData(res)?.eye_link_code;
       if (next) onRegenerated?.(next);
       setConfirmOpen(false);
-      enqueueSnackbar('New Vita Eye link code issued. Update Vita Eye and reprint the QR.', { variant: 'success' });
+      enqueueSnackbar('New Vita Eye link code issued. Reprint the enrollment QR.', { variant: 'success' });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -49,7 +49,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
       )}
       {!compact && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Paste this in the Vita Eye platform console under Clients → Update link, so tenant search works there.
+          Regenerating this code updates Vita Eye automatically. Reprint the enrollment QR after a regenerate.
         </Typography>
       )}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: compact ? 0 : 1 }}>
@@ -74,7 +74,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
         <DialogTitle>Issue a new link code?</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            The current code, printed QR, and Vita Eye tenant search will stop working until you paste the new code.
+            The current code and printed QR will stop working. Vita Eye will receive the new code automatically. Reprint the enrollment QR after this.
           </Typography>
         </DialogContent>
         <DialogActions>

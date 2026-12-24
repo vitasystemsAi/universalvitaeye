@@ -32,7 +32,7 @@ npm run db:seed    # DEV ONLY — sequelize.sync({ force: true })
 npm run dev
 ```
 
-API: **http://localhost:5000**  
+API: **http://localhost:5001**  
 Health: `GET /api/health`
 
 Do **not** run `db:seed` on production.

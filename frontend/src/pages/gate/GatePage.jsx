@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Badge, Box, Button, Chip, IconButton, MenuItem, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
+  Alert, Badge, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  IconButton, MenuItem, Switch, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
   TextField, Typography,
 } from '@mui/material';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -35,6 +36,23 @@ const standingChip = (person) => {
   return <Chip size="small" color="success" label="Fee clear" />;
 };
 
+const gateStatusChip = (person) => {
+  if (person.person_type === 'staff') return null;
+  if (person.hold_flags?.manual || person.gate_chip === 'Manual Hold') {
+    return <Chip size="small" color="error" label="Manual Hold" />;
+  }
+  if (person.standing?.state === 'hold' || person.gate_chip === 'Rent Hold') {
+    return <Chip size="small" color="error" label="Rent Hold" />;
+  }
+  if (person.vita_eye?.pending || person.gate_chip === 'Vita Eye Pending (Gate Blocked)') {
+    return <Chip size="small" color="warning" label="Vita Eye Pending (Gate Blocked)" />;
+  }
+  if (person.vita_eye?.required && person.vita_eye?.enrolled) {
+    return <Chip size="small" color="success" label="Vita Eye Ready" />;
+  }
+  return null;
+};
+
 const readerLabel = (pass) => {
   if (!pass || pass.access === 'removed') return 'No face';
   if (pass.sync_state !== 'acked') return 'Waiting for face';
@@ -64,6 +82,10 @@ const GatePage = () => {
   const [rosterQuery, setRosterQuery] = usePersistentState('rosterQuery', '');
   const [rosterFilter, setRosterFilter] = usePersistentState('rosterFilter', 'all');
   const [issueProgress, setIssueProgress] = useState(null);
+  const [ruleConfirm, setRuleConfirm] = useState(null);
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const ignoreRuleToggle = useRef(false);
+  const ruleConfirmMode = useRef(null);
   const seenScan = useRef(0);
   const load = useCallback(async (id) => {
     if (!id) return;
@@ -247,6 +269,41 @@ const GatePage = () => {
     }
   };
   const setupVisible = devices.length === 0 || setupOpen;
+  const eyeGate = desk?.vita_eye_gate;
+  const showEyeRule = Boolean(eyeGate?.can_enable || eyeGate?.enabled);
+  const requestRuleChange = (next) => {
+    if (ignoreRuleToggle.current || ruleConfirm || ruleBusy) return;
+    const mode = next ? 'on' : 'off';
+    ruleConfirmMode.current = mode;
+    setRuleConfirm(mode);
+  };
+  const closeRuleConfirm = (event) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    ignoreRuleToggle.current = true;
+    setRuleConfirm(null);
+    window.setTimeout(() => {
+      ignoreRuleToggle.current = false;
+    }, 400);
+  };
+  const applyRuleChange = async () => {
+    if (!hostelId || !ruleConfirm) return;
+    setRuleBusy(true);
+    try {
+      const enabled = ruleConfirm === 'on';
+      const { data } = await api.patch('/gate/settings', {
+        hostel_id: Number(hostelId),
+        require_vita_eye_before_gate: enabled,
+      });
+      enqueueSnackbar(data.message || (enabled ? 'Vita Eye is now required before gate access' : 'Vita Eye rule turned off'), { variant: 'success' });
+      setRuleConfirm(null);
+      await load(hostelId);
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    } finally {
+      setRuleBusy(false);
+    }
+  };
 
   return (
     <Box>
@@ -281,6 +338,35 @@ const GatePage = () => {
           <MenuItem key={hostel.id} value={String(hostel.id)}>{hostel.name}</MenuItem>
         ))}
       </TextField>
+
+      {showEyeRule && (
+        <Box sx={{ mb: 2, p: 2, border: '1px solid rgba(11, 29, 58, 0.12)', borderRadius: 2 }}>
+          <FormControlLabel
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!canEdit || ruleBusy || ruleConfirm) return;
+              if (!eyeGate?.can_enable && !eyeGate?.enabled) return;
+              requestRuleChange(!eyeGate?.enabled);
+            }}
+            control={(
+              <Switch
+                checked={Boolean(eyeGate?.enabled)}
+                disabled={!canEdit || ruleBusy || (!eyeGate?.can_enable && !eyeGate?.enabled)}
+                tabIndex={-1}
+                sx={{ pointerEvents: 'none' }}
+              />
+            )}
+            label="Require Vita Eye before Gate Access"
+          />
+          <Typography variant="body2" color="text.secondary">
+            Tenants must complete 5-angle Vita Eye enrollment before gate access is allowed on eSSL.
+          </Typography>
+          {eyeGate?.warning && (
+            <Alert severity="warning" sx={{ mt: 1 }}>{eyeGate.warning}</Alert>
+          )}
+        </Box>
+      )}
 
       {desk?.push && devices.length > 0 && (
         <Button size="small" sx={{ mb: 2 }} onClick={() => setSetupOpen((open) => !open)}>
@@ -400,6 +486,7 @@ const GatePage = () => {
                   <Typography variant="body2" color="text.secondary">{person.detail}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
                     {standingChip(person)}
+                    {gateStatusChip(person)}
                     <Typography variant="body2">Face ID {pass ? pass.pin : '—'}</Typography>
                     <Typography variant="body2">{readerLabel(pass)}</Typography>
                   </Box>
@@ -424,6 +511,7 @@ const GatePage = () => {
               <TableRow>
                 <TableCell>Person</TableCell>
                 <TableCell>Fee</TableCell>
+                <TableCell>Gate</TableCell>
                 <TableCell>Face ID</TableCell>
                 <TableCell>Reader</TableCell>
                 <TableCell />
@@ -436,6 +524,7 @@ const GatePage = () => {
                   <TableRow key={`${person.person_type}-${person.person_id}`}>
                     <TableCell>{person.name}<br />{person.detail}</TableCell>
                     <TableCell>{standingChip(person)}</TableCell>
+                    <TableCell>{gateStatusChip(person) || '—'}</TableCell>
                     <TableCell>{pass ? pass.pin : '—'}</TableCell>
                     <TableCell>{readerLabel(pass)}</TableCell>
                     <TableCell>
@@ -523,6 +612,30 @@ const GatePage = () => {
         </Box>
       )}
 
+      <Dialog
+        open={ruleConfirm === 'on' || ruleConfirm === 'off'}
+        disableRestoreFocus
+        onClose={(event) => !ruleBusy && closeRuleConfirm(event)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>
+          {(ruleConfirm || ruleConfirmMode.current) === 'on' ? 'Require Vita Eye before gate access?' : 'Turn off the Vita Eye gate rule?'}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            {(ruleConfirm || ruleConfirmMode.current) === 'on'
+              ? `${eyeGate?.preview?.held || 0} currently active tenant(s) with gate access are missing Vita Eye enrollment and will be placed on hold. ${eyeGate?.preview?.allowed || 0} already enrolled tenant(s) stay open.`
+              : 'Gate passes will re-sync. Only Vita Eye pending holds are cleared. Rent holds and manual holds stay in place.'}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onMouseDown={(event) => event.preventDefault()} onClick={closeRuleConfirm} disabled={ruleBusy}>Cancel</Button>
+          <Button variant="contained" onClick={applyRuleChange} disabled={ruleBusy}>
+            {(ruleConfirm || ruleConfirmMode.current) === 'on' ? 'Turn on' : 'Turn off'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

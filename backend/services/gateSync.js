@@ -43,15 +43,23 @@ const standingFor = async (ops, hostelId, personType, personId) => {
   });
   const standing = rentStanding(invoices.map((row) => row.toJSON()));
   const name = displayName(tenant, 'Resident');
-  if (standing.state === 'hold') {
-    return {
-      access: 'hold',
-      reason: `Rent due ${standing.due} is unpaid after the 3-day grace`,
-      standing,
+  const hostel = await master().Hostel.findByPk(hostelId);
+  const eyeGate = require('./vitaEyeGate');
+  const ruleOn = eyeGate.ruleActive(hostel);
+  const vitaEyeComplete = ruleOn ? await eyeGate.isVitaEyeEnrollmentComplete(hostelId, tenant.id) : true;
+  return {
+    ...eyeGate.decideResidentAccess({
+      tenantStatus: tenant.status,
+      rent: standing,
+      ruleOn,
+      vitaEyeComplete,
+      manualHoldReason: null,
+      exemptionActive: false,
+      vitaEyeOverride: false,
       name,
-    };
-  }
-  return { access: 'open', reason: null, standing, name };
+    }),
+    tenant,
+  };
 };
 
 /**
@@ -134,6 +142,7 @@ const isManualHoldReason = (reason) => {
   if (!text) return false;
   if (/manually restricted/i.test(text)) return true;
   if (/^Rent due .* unpaid after the 3-day grace/i.test(text)) return false;
+  if (/vita eye 5-face enrollment required/i.test(text)) return false;
   if (/^Deleted on the reader/i.test(text)) return false;
   if (/^Removed from the gate/i.test(text)) return false;
   return true;
@@ -147,26 +156,57 @@ const hasActiveExemption = (pass, today = new Date()) => {
 };
 
 const syncPass = async (pass, decision) => {
+  const eyeGate = require('./vitaEyeGate');
   let access = decision.access;
   let reason = access === 'hold' ? decision.reason : null;
   let clearExemption = false;
-  if (access === 'hold' && pass.exemption_until) {
+  const previousFlags = eyeGate.flagsOf(pass);
+  let holdFlags = decision.hold_flags || eyeGate.emptyFlags();
+
+  if (access !== 'removed' && pass.exemption_until) {
     if (hasActiveExemption(pass)) {
-      access = 'open';
-      reason = null;
+      holdFlags = { ...holdFlags, rent: false };
     } else {
       clearExemption = true;
     }
   }
-  if (pass.access === 'hold' && isManualHoldReason(pass.hold_reason) && access !== 'removed') {
-    access = 'hold';
-    reason = pass.hold_reason;
+
+  const manualReason = (pass.access === 'hold' && isManualHoldReason(pass.hold_reason))
+    ? pass.hold_reason
+    : (decision.hold_code === 'manual' ? decision.reason : null);
+  if (manualReason && access !== 'removed') {
+    holdFlags = { ...holdFlags, manual: true };
   }
+
+  if (access !== 'removed') {
+    if (holdFlags.manual) {
+      access = 'hold';
+      reason = manualReason || pass.hold_reason;
+    } else if (holdFlags.rent) {
+      access = 'hold';
+      reason = decision.standing?.due
+        ? `Rent due ${decision.standing.due} is unpaid after the 3-day grace`
+        : (decision.reason || pass.hold_reason);
+    } else if (holdFlags.vita_eye) {
+      access = 'hold';
+      reason = eyeGate.VITA_EYE_HOLD_REASON;
+    } else if (hasActiveExemption(pass) && decision.standing?.state === 'hold' && !holdFlags.vita_eye && !holdFlags.manual) {
+      access = 'open';
+      reason = null;
+    } else {
+      access = 'open';
+      reason = null;
+    }
+  }
+
   const previousAccess = pass.access;
   const updates = {};
   if (pass.access !== access) updates.access = access;
   if (pass.hold_reason !== reason) updates.hold_reason = reason;
+  const nextFlagsJson = JSON.stringify(holdFlags);
+  if (JSON.stringify(previousFlags) !== nextFlagsJson) updates.hold_flags = holdFlags;
   if (clearExemption) updates.exemption_until = null;
+  if (access === 'removed' && pass.vita_eye_override) updates.vita_eye_override = false;
   if (Object.keys(updates).length) {
     updates.sync_state = 'pending';
     await pass.update(updates);
@@ -176,6 +216,17 @@ const syncPass = async (pass, decision) => {
     }
     if (clearExemption) {
       outbox.emitGateEvent(pass, 'gate.exemption_expired').catch(() => {});
+    }
+    await eyeGate.auditHoldChange({
+      hostelId: pass.hostel_id,
+      pass,
+      previousFlags,
+      nextFlags: holdFlags,
+      access,
+    });
+    if (!previousFlags.vita_eye && holdFlags.vita_eye && decision.tenant) {
+      const hostel = await master().Hostel.findByPk(pass.hostel_id);
+      eyeGate.notifyHold(hostel, decision.tenant, decision.tenant.user_id).catch(() => {});
     }
   }
   await cancelOppositePendingCommands(pass, access);
@@ -189,15 +240,44 @@ const syncPass = async (pass, decision) => {
   }
 };
 
+const standingForPass = async (ops, hostelId, pass) => {
+  const decision = await standingFor(ops, hostelId, pass.person_type, pass.person_id);
+  if (pass.person_type !== 'resident' || decision.access === 'removed') return decision;
+  const eyeGate = require('./vitaEyeGate');
+  const hostel = await master().Hostel.findByPk(hostelId);
+  const manualHoldReason = (pass.access === 'hold' && isManualHoldReason(pass.hold_reason))
+    ? pass.hold_reason
+    : null;
+  return {
+    ...eyeGate.decideResidentAccess({
+      tenantStatus: 'active',
+      rent: decision.standing,
+      ruleOn: eyeGate.ruleActive(hostel),
+      vitaEyeComplete: eyeGate.ruleActive(hostel)
+        ? await eyeGate.isVitaEyeEnrollmentComplete(hostelId, pass.person_id)
+        : true,
+      manualHoldReason,
+      exemptionActive: hasActiveExemption(pass),
+      vitaEyeOverride: Boolean(pass.vita_eye_override),
+      name: decision.name,
+    }),
+    tenant: decision.tenant,
+  };
+};
+
 const syncPerson = async (hostelId, personType, personId) => {
   const { Hostel, GatePass } = master();
   const hostel = await Hostel.findByPk(hostelId);
   if (!hostel) return;
+  const eyeGate = require('./vitaEyeGate');
+  if (personType === 'resident' && eyeGate.ruleActive(hostel)) {
+    await require('./vitaEyeOutbox').emitTenantEvent(hostelId, personId, 'tenant.updated').catch(() => {});
+  }
   const passes = await GatePass.findAll({ where: { hostel_id: hostelId, person_type: personType, person_id: personId } });
   if (!passes.length) return;
   const ops = await opsFor(hostel);
-  const decision = await standingFor(ops, hostelId, personType, personId);
   for (const pass of passes) {
+    const decision = await standingForPass(ops, hostelId, pass);
     await syncPass(pass, decision);
   }
 };
@@ -282,7 +362,11 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
   }
   const hostel = await master().Hostel.findByPk(hostelId);
   const ops = await opsFor(hostel);
-  const decision = await standingFor(ops, hostelId, personType, personId);
+  const eyeGate = require('./vitaEyeGate');
+  if (personType === 'resident' && eyeGate.ruleActive(hostel)) {
+    await require('./vitaEyeOutbox').emitTenantEvent(hostelId, personId, 'tenant.updated').catch(() => {});
+  }
+  let decision = await standingFor(ops, hostelId, personType, personId);
   if (decision.access === 'removed') {
     const err = new Error(decision.reason || 'This person cannot be added to the gate');
     err.statusCode = 422;
@@ -320,6 +404,7 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
     });
     require('./vitaEyeOutbox').emitGateEvent(pass, 'gate.access_changed', { previousAccess: null }).catch(() => {});
   }
+  decision = await standingForPass(ops, hostelId, pass);
   await syncPass(pass, decision);
   return pass.reload();
 };
@@ -359,6 +444,7 @@ const scannedAt = (value) => {
 module.exports = {
   opsFor,
   standingFor,
+  standingForPass,
   syncPerson,
   syncHostel,
   syncAll,

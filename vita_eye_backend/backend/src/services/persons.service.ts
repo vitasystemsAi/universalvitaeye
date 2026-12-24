@@ -196,14 +196,19 @@ export async function createPersonFromStay(ctx: AuthContext, stayTenantId: numbe
   const mobile = mobileDigits(tenant.mobile);
   const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
   if (!gate.ready || !mobile) throw AppError.validation([{ path: 'stayTenantId', message: gate.blockedReason || 'This tenant cannot be enrolled yet' }]);
-  return createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip);
+  return createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip, { fromStay: true });
 }
 
 export async function createPerson(
   ctx: AuthContext,
   input: { personName: string; referenceId: string; department?: string | null; status?: PersonStatus },
   ip: string | null,
+  opts: { fromStay?: boolean } = {},
 ) {
+  const org = await Organization.findByPk(ctx.organizationId);
+  if (org?.vitaStayLinkCode && organizationTypeOf(org.organizationType).master === 'tenants' && !opts.fromStay) {
+    throw AppError.conflict('This hostel is linked to Vita Stay. Search the tenant by name instead of typing a new registration.');
+  }
   await assertHostelTenant(ctx.organizationId, { referenceId: input.referenceId, department: input.department ?? '' }, 1);
   return sequelize.transaction(async (transaction) => {
     // A soft-deleted record (biometrics already removed) may still hold this reference ID: purge it.
@@ -215,13 +220,13 @@ export async function createPerson(
     if (stale) {
       await FaceTemplate.destroy({ where: { registeredPersonId: stale.id }, transaction });
       await stale.destroy({ force: true, transaction });
-      await audit({ organizationId: ctx.organizationId, userId: ctx.userId, action: 'BIOMETRIC_PURGE_VERIFIED', entityType: 'registered_person', entityId: stale.id, ipAddress: ip, metadata: { reason: 'reference_reused' } }, transaction);
+      await audit({ organizationId: ctx.organizationId, userId: ctx.userId || null, action: 'BIOMETRIC_PURGE_VERIFIED', entityType: 'registered_person', entityId: stale.id, ipAddress: ip, metadata: { reason: 'reference_reused' } }, transaction);
     }
     const p = await RegisteredPerson.create(
       { organizationId: ctx.organizationId, personName: input.personName, referenceId: input.referenceId, department: input.department ?? null, status: input.status ?? 'ACTIVE', statusChangedAt: new Date() },
       { transaction },
     );
-    await audit({ organizationId: ctx.organizationId, userId: ctx.userId, action: 'PERSON_CREATED', entityType: 'registered_person', entityId: p.id, ipAddress: ip, metadata: { referenceId: p.referenceId } }, transaction);
+    await audit({ organizationId: ctx.organizationId, userId: ctx.userId || null, action: 'PERSON_CREATED', entityType: 'registered_person', entityId: p.id, ipAddress: ip, metadata: { referenceId: p.referenceId } }, transaction);
     return present(p, 0);
   });
 }
@@ -289,7 +294,7 @@ export async function enroll(
   ctx: AuthContext,
   id: string,
   files: EnrollFile[],
-  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean },
+  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean; minAccepted?: number },
   ip: string | null,
 ) {
   const p = await findPerson(ctx, id);
@@ -327,9 +332,13 @@ export async function enroll(
   if (!accepted.length) {
     await sequelize.transaction(async (transaction) => {
       if (p.enrollmentStatus !== 'ENROLLED') await p.update({ enrollmentStatus: 'FAILED' }, { transaction });
-      await audit({ organizationId: ctx.organizationId, userId: ctx.userId, action: 'ENROLLMENT_FAILED', entityType: 'registered_person', entityId: id, ipAddress: ip, metadata: { images: files.length, results: results.map((r) => ({ accepted: r.accepted, reasons: r.reasons })) } }, transaction);
+      await audit({ organizationId: ctx.organizationId, userId: ctx.userId || null, action: 'ENROLLMENT_FAILED', entityType: 'registered_person', entityId: id, ipAddress: ip, metadata: { images: files.length, results: results.map((r) => ({ accepted: r.accepted, reasons: r.reasons })) } }, transaction);
     });
     throw new AppError(400, 'FACE_QUALITY_REJECTED', 'No image met the enrollment quality requirements', { results });
+  }
+
+  if (consent.minAccepted && accepted.length < consent.minAccepted) {
+    throw new AppError(400, 'FACE_QUALITY_REJECTED', `All ${consent.minAccepted} face angles must pass quality. Recapture the angles that failed.`, { results });
   }
 
   // Every photo must be the same person. Compare against the clearest image, and every pair,
@@ -422,14 +431,14 @@ export async function enroll(
         legalBasis: consent.legalBasis,
         consentReference: consent.consentReference,
         consentRecordedAt: new Date(),
-        enrolledBy: ctx.userId,
+        enrolledBy: ctx.userId || null,
       },
       { transaction },
     );
     await audit(
       {
         organizationId: ctx.organizationId,
-        userId: ctx.userId,
+        userId: ctx.userId || null,
         action: 'PERSON_ENROLLED',
         entityType: 'registered_person',
         entityId: id,
@@ -445,6 +454,12 @@ export async function enroll(
   }
   await removePortraitFiles(retired);
   await galleryChanged(ctx.organizationId);
+  try {
+    const { notifyStayOfEnrollment } = await import('./vitaStaySync.service');
+    await notifyStayOfEnrollment(ctx.organizationId, id);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, personId: id }, 'Stay enrollment callback failed; Sync now can copy the face later');
+  }
   return { person: await getPerson(ctx, id), results };
 }
 

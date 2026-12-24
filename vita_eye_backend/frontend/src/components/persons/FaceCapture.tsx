@@ -41,6 +41,19 @@ const POSE_FRESH_MS = 1800;
 const POSE_MATCHED_FRESH_MS = 2800;
 /** Pose-guide hits the AI service — poll only when the local frame is already clean. */
 const POSE_POLL_MS = 750;
+
+export function enrollSession() {
+  const key = 'vita.enroll.session';
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (existing && /^[A-Za-z0-9_-]{8,80}$/.test(existing)) return existing;
+    const next = crypto.randomUUID().replace(/-/g, '');
+    sessionStorage.setItem(key, next);
+    return next;
+  } catch {
+    return 'nosession00';
+  }
+}
 const CAMERA_RETRY_DELAYS_MS = [0, 450, 900];
 
 type AutoPhase = { kind: 'align'; text: string } | { kind: 'hold'; progress: number } | { kind: 'count'; n: number } | { kind: 'saved' } | { kind: 'done' };
@@ -219,7 +232,15 @@ function guideJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => out.toBlob((blob) => resolve(blob), 'image/jpeg', 0.72));
 }
 
-export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onChange: (imgs: CapturedImage[]) => void }) {
+export function FaceCapture({
+  images,
+  onChange,
+  posePath = '/persons/pose-guide',
+}: {
+  images: CapturedImage[];
+  onChange: (imgs: CapturedImage[]) => void;
+  posePath?: string;
+}) {
   const { releaseDeviceCamera, restoreDeviceCamera } = useMonitor();
   const cameraHeld = useRef(false);
   const [mode, setMode] = useState<'camera' | 'upload'>('camera');
@@ -419,7 +440,9 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
         const form = new FormData();
         form.append('image', blob, 'pose.jpg');
         form.append('target', target);
-        const { data } = await api.post<{ matched: boolean; nudge: string }>('/persons/pose-guide', form);
+        const { data } = await api.post<{ matched: boolean; nudge: string }>(posePath, form, {
+          headers: posePath.startsWith('/public/enroll/') ? { 'X-Enroll-Session': enrollSession() } : undefined,
+        });
         if (!stopped) poseRef.current = { target, matched: data.matched, nudge: data.nudge, at: performance.now() };
       } catch {
         // Prefer local readiness over blocking enroll when the pose service is down.
@@ -433,7 +456,7 @@ export function FaceCapture({ images, onChange }: { images: CapturedImage[]; onC
       stopped = true;
       window.clearInterval(id);
     };
-  }, [stream]);
+  }, [stream, posePath]);
 
   useEffect(() => {
     if (mode !== 'camera') stopCamera();

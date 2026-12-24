@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
     subgraph Client["Operator devices"]
-        B["Next.js frontend<br/>(React, Tailwind, Socket.IO client)<br/>:3001"]
+        B["Next.js frontend<br/>(React, Tailwind, Socket.IO client)<br/>:3002"]
         CAM_B["Browser camera<br/>getUserMedia()"]
         CAM_B --> B
     end
@@ -17,7 +17,7 @@ flowchart LR
     end
 
     subgraph Core["Application tier (private network)"]
-        API["Express API (TypeScript)<br/>/api/v1 REST + Socket.IO<br/>:5000"]
+        API["Express API (TypeScript)<br/>/api/v1 REST + Socket.IO<br/>:5002"]
         WRK["Background workers<br/>(BullMQ: notifications,<br/>retention, camera health)"]
         AI["AI recognition service<br/>FastAPI + OpenCV<br/>YuNet detector + SFace embeddings<br/>:8000"]
         ING["Stream ingestion workers<br/>(inside AI service, 1 thread / camera)"]

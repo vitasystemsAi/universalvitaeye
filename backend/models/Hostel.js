@@ -5,6 +5,7 @@ module.exports = (sequelize, DataTypes) => {
     name: { type: DataTypes.STRING(255), allowNull: false },
     code: { type: DataTypes.STRING(50), unique: true },
     eye_link_code: { type: DataTypes.STRING(12), unique: true, allowNull: true },
+    require_vita_eye_before_gate: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     description: DataTypes.TEXT,
     description_hi: DataTypes.TEXT,
     name_hi: DataTypes.STRING(255),

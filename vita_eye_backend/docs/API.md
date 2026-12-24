@@ -1,6 +1,6 @@
 # VITA EYE — API Contracts
 
-Base URL: `/api/v1` (proxied by the frontend at `http://localhost:3001/api/v1` in development).
+Base URL: `/api/v1` (proxied by the frontend at `http://localhost:3002/api/v1` in development).
 
 ## Conventions
 

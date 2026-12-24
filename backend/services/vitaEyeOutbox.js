@@ -83,13 +83,14 @@ async function enqueue(hostelId, eventType, payload) {
   }
 }
 
-async function emitTenantEvent(hostelId, tenantId, eventType) {
+async function emitTenantEvent(hostelId, tenantId, eventType, extra = {}) {
   try {
     const snap = await tenantSnapshot(hostelId, tenantId);
     if (!snap?.hostel) return null;
+    const previousMobile = extra.previousMobile ? mobileDigits(extra.previousMobile) : null;
     return enqueue(hostelId, eventType, {
       hostelCode: snap.hostel.eye_link_code || null,
-      tenant: snap.tenant,
+      tenant: snap.tenant ? { ...snap.tenant, previousMobile } : snap.tenant,
     });
   } catch (err) {
     logger.warn(`Vita Eye tenant event skipped: ${err.message}`);
@@ -180,6 +181,19 @@ async function drainOutbox(hostelId) {
   return delivered;
 }
 
+async function requeueHostelEvents(hostelId) {
+  const { VitaEyeOutbox } = master();
+  if (!VitaEyeOutbox || !hostelId) return 0;
+  const [count] = await VitaEyeOutbox.update(
+    { status: 'pending', next_attempt_at: new Date(), last_error: null },
+    { where: { hostel_id: hostelId, status: { [Op.in]: ['failed', 'pending'] } } },
+  );
+  setImmediate(() => {
+    drainOutbox(hostelId).catch((err) => logger.warn(`Vita Eye outbox drain skipped: ${err.message}`));
+  });
+  return count;
+}
+
 const startOutboxWorker = () => {
   if (timer) return;
   const run = () => drainOutbox().catch((err) => logger.warn(`Vita Eye outbox failed: ${err.message}`));
@@ -194,6 +208,7 @@ module.exports = {
   emitTenantEvent,
   emitGateEvent,
   drainOutbox,
+  requeueHostelEvents,
   startOutboxWorker,
   tenantSnapshot,
 };

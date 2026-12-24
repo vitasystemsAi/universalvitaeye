@@ -360,6 +360,12 @@ exports.regenerateEyeLinkCode = async (req, res, next) => {
     } catch {
       // Last-sync memory is best-effort.
     }
+    try {
+      await require('../services/vitaEyeSync').rotateEyeLinkCode(hostel, rotated.previous, rotated.code);
+    } catch (err) {
+      await hostel.update({ eye_link_code: rotated.previous });
+      return error(res, err.message || 'Vita Eye did not accept the new link code', err.statusCode || 502);
+    }
     await createAuditLog({
       userId: req.user.id,
       action: 'EYE_LINK_CODE_REGENERATE',

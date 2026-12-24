@@ -164,18 +164,86 @@ exports.overview = async (req, res, next) => {
       limit: 100,
     });
     const people = await rosterFor(hostel);
+    const eyeGate = require('../services/vitaEyeGate');
+    const eligibility = await eyeGate.eligibilityOf(hostel);
+    if (eligibility.lapsed) {
+      await eyeGate.noteLapseIfNeeded(hostel);
+    }
+    const preview = eligibility.can_enable || eligibility.stored
+      ? await eyeGate.previewEnable(hostel)
+      : { held: 0, allowed: 0, total: 0 };
+    const peopleWithEye = await Promise.all(people.map(async (person) => {
+      if (person.person_type !== 'resident') {
+        return { ...person, vita_eye: { required: false, enrolled: true, staff_exempt: true } };
+      }
+      const status = await eyeGate.enrollmentStatusOf(hostel.id, person.person_id);
+      const pass = passes.find((row) => row.person_type === 'resident' && Number(row.person_id) === Number(person.person_id) && row.access !== 'removed');
+      const flags = eyeGate.flagsOf(pass);
+      return {
+        ...person,
+        vita_eye: {
+          required: eligibility.active,
+          enrolled: status.enrolled,
+          face_count: status.face_count,
+          pending: eligibility.active && !status.enrolled,
+        },
+        hold_flags: flags,
+        gate_chip: flags.manual
+          ? 'Manual Hold'
+          : (person.standing?.state === 'hold' ? 'Rent Hold' : (eligibility.active && !status.enrolled ? 'Vita Eye Pending (Gate Blocked)' : (eligibility.active && status.enrolled ? 'Vita Eye Ready' : null))),
+      };
+    }));
     return success(res, {
       hostel_id: hostel.id,
       hostels: hostelRows,
       push: pushTarget(),
       devices,
       passes,
-      people,
+      people: peopleWithEye,
       scans,
       stuck_commands,
       jobs,
+      vita_eye_gate: {
+        enabled: eligibility.stored,
+        active: eligibility.active,
+        can_enable: eligibility.can_enable,
+        gate: eligibility.gate,
+        vita_eye: eligibility.vita_eye,
+        lapsed: eligibility.lapsed,
+        warning: eligibility.lapsed
+          ? 'Vita Eye plan is not active. The Require Vita Eye before Gate Access rule is paused so residents are not locked out. Restore Gold to enforce it again.'
+          : null,
+        preview,
+      },
     });
   } catch (err) {
+    return next(err);
+  }
+};
+
+exports.updateSettings = async (req, res, next) => {
+  try {
+    const hostel = await assertHostel(req, res, req.body.hostel_id || req.query.hostelId);
+    if (!hostel) return undefined;
+    if (typeof req.body.require_vita_eye_before_gate !== 'boolean') {
+      return error(res, 'Set require_vita_eye_before_gate to true or false', 422);
+    }
+    const eyeGate = require('../services/vitaEyeGate');
+    const result = await eyeGate.applyRule({
+      hostel,
+      enabled: req.body.require_vita_eye_before_gate,
+      user: req.user,
+      req,
+    });
+    return success(res, {
+      require_vita_eye_before_gate: result.enabled,
+      summary: result.summary,
+      eligibility: result.eligibility,
+    }, result.enabled
+      ? `Vita Eye is now required before gate access. ${result.summary.held} resident(s) held, ${result.summary.allowed} allowed.`
+      : 'Vita Eye is no longer required before gate access. Rent and manual holds stay in place.');
+  } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
     return next(err);
   }
 };
@@ -366,24 +434,11 @@ exports.extend = async (req, res, next) => {
     await pass.update({
       exemption_until: until,
       exemption_used: true,
-      access: 'open',
-      hold_reason: null,
       sync_state: 'pending',
     });
 
-    const { cancelOppositePendingCommands, queueCommand, standingFor } = require('../services/gateSync');
-    const { userCommands } = require('../services/gateRules');
-    const hostel = await Hostel.findByPk(pass.hostel_id);
-    let displayName = 'Resident';
-    if (hostel) {
-      const ops = await opsFor(hostel);
-      const decision = await standingFor(ops, pass.hostel_id, pass.person_type, pass.person_id);
-      if (decision?.name) displayName = decision.name;
-    }
-    await cancelOppositePendingCommands(pass, 'open');
-    for (const body of userCommands(pass.pin, displayName, 'open')) {
-      await queueCommand(pass, 'open', body);
-    }
+    const { syncPerson } = require('../services/gateSync');
+    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
 
     await createAuditLog({
       userId: req.user.id,
@@ -419,10 +474,26 @@ exports.setAccess = async (req, res, next) => {
       ? (note || 'Manually restricted by management')
       : null;
     const before = { access: pass.access, hold_reason: pass.hold_reason, exemption_until: pass.exemption_until };
+    const eyeGate = require('../services/vitaEyeGate');
+    const hostelForRule = await Hostel.findByPk(pass.hostel_id);
+    const ownerOverride = ['super_admin', 'owner'].includes(req.user.role);
+    if (
+      access === 'open'
+      && pass.person_type === 'resident'
+      && eyeGate.ruleActive(hostelForRule)
+      && !(await eyeGate.isVitaEyeEnrollmentComplete(pass.hostel_id, pass.person_id))
+      && !ownerOverride
+    ) {
+      return error(res, 'Vita Eye 5-face enrollment is required before gate access. Only the owner can override this hold.', 403);
+    }
     await pass.update({
       access,
       hold_reason: reason,
-      ...(access === 'hold' ? { exemption_until: null } : {}),
+      ...(access === 'hold' ? { exemption_until: null, vita_eye_override: false } : {}),
+      ...(access === 'open' && ownerOverride && eyeGate.ruleActive(hostelForRule)
+        && !(await eyeGate.isVitaEyeEnrollmentComplete(pass.hostel_id, pass.person_id))
+        ? { vita_eye_override: true }
+        : {}),
       sync_state: 'pending',
     });
     const { opsFor, standingFor, cancelOppositePendingCommands, queueCommand } = require('../services/gateSync');
@@ -439,13 +510,15 @@ exports.setAccess = async (req, res, next) => {
     for (const body of userCommands(pass.pin, displayName, access)) {
       await queueCommand(pass, access, body);
     }
+    const { syncPerson } = require('../services/gateSync');
+    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
     await createAuditLog({
       userId: req.user.id,
       action: 'GATE_ACCESS',
       entityType: 'gate_pass',
       entityId: pass.id,
       oldValues: before,
-      newValues: { access, hold_reason: reason, note: note || null },
+      newValues: { access, hold_reason: reason, note: note || null, vita_eye_override: Boolean(pass.vita_eye_override) },
       req,
     });
     const freshPass = await pass.reload();

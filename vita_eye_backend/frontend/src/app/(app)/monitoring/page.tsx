@@ -13,8 +13,9 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtRelative, fmtTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { useMonitor } from '@/lib/monitor';
 import { useSocketEvent } from '@/lib/socket';
-import type { Camera, CameraStatus, EventSummary } from '@/lib/types';
+import { isLocalCamera, type Camera, type CameraStatus, type EventSummary } from '@/lib/types';
 
 function DetectionRow({ e }: { e: EventSummary }) {
   return (
@@ -37,6 +38,7 @@ function MonitoringView() {
   const { can, user } = useAuth();
   const preview = user?.role === 'PREVIEW';
   const notify = useToast();
+  const monitor = useMonitor();
   const cams = useApi<Camera[]>('/cameras', { pageSize: 200 });
   const recent = useApi<EventSummary[]>(can('events:view') ? '/events' : null, { pageSize: 15 });
   const images = useEvidenceImages(recent.data ?? [], preview && can('evidence:view'));
@@ -53,9 +55,18 @@ function MonitoringView() {
   async function toggle(c: Camera) {
     setBusy(c.id);
     try {
-      const { data } = await api.post<{ camera: Camera; message: string }>(`/cameras/${c.id}/${c.monitoringEnabled ? 'stop' : 'start'}-monitoring`);
-      replace(data.camera);
-      notify('success', data.message, c.cameraName);
+      if (isLocalCamera(c.cameraType) && !c.monitoringEnabled) {
+        const updated = await monitor.start(c, c.cameraType === 'USB' ? (c.streamReference ?? '') : '');
+        replace(updated);
+        notify('success', 'Camera opened', c.cameraName);
+      } else if (isLocalCamera(c.cameraType) && monitor.session?.cameraId === c.id) {
+        await monitor.stop();
+        replace({ ...c, monitoringEnabled: false, status: 'OFFLINE' });
+      } else {
+        const { data } = await api.post<{ camera: Camera; message: string }>(`/cameras/${c.id}/${c.monitoringEnabled ? 'stop' : 'start'}-monitoring`);
+        replace(data.camera);
+        notify('success', data.message, c.cameraName);
+      }
     } catch (err) {
       notify('error', 'Action failed', errorMessage(err));
       void cams.reload();

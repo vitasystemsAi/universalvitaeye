@@ -5,7 +5,8 @@
 const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 const config = require('../config');
-const { Hostel, Tenant, FaceEnrollment, FaceEvent, FaceWatchlist } = require('../models');
+const { Hostel, FaceEnrollment, FaceEvent, FaceWatchlist } = require('../models');
+const { getModelsForHostel } = require('../helpers/hostelContext');
 const { entitlementsOf } = require('./ownerPlan');
 
 const PLAYBOOK_VERSION = 'pkg-014.v1';
@@ -30,12 +31,15 @@ const staleCaptureHours = () => {
   return Math.min(168, Math.max(1, Math.round(raw)));
 };
 
-const activeResidentCount = async (hostelId) => Tenant.count({
-  where: {
-    hostel_id: hostelId,
-    status: { [Op.notIn]: ['moved_out', 'inactive'] },
-  },
-});
+const activeResidentCount = async (hostelId) => {
+  const ctx = await getModelsForHostel(hostelId);
+  return ctx.models.Tenant.count({
+    where: {
+      ...(ctx.isolated ? {} : { hostel_id: hostelId }),
+      status: { [Op.notIn]: ['moved_out', 'inactive'] },
+    },
+  });
+};
 
 const enrolledResidentCount = async (hostelId) => FaceEnrollment.count({
   where: { hostel_id: hostelId, person_type: 'resident' },

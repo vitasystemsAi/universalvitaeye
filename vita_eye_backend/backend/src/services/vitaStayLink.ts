@@ -20,7 +20,7 @@ export interface StayTenant {
   mobile: string | null;
 }
 
-async function stayGet<T>(path: string): Promise<T> {
+async function stayRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!env.VITA_LINK_SECRET) {
     throw new AppError(503, 'LINK_NOT_CONFIGURED', 'Set VITA_LINK_SECRET to the same value on Vita Stay and Vita Eye.');
   }
@@ -28,7 +28,12 @@ async function stayGet<T>(path: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${base}${path}`, {
-      headers: { Accept: 'application/json', 'X-Vita-Link-Key': env.VITA_LINK_SECRET },
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        'X-Vita-Link-Key': env.VITA_LINK_SECRET,
+        ...(init.headers ?? {}),
+      },
       signal: AbortSignal.timeout(8000),
     });
   } catch {
@@ -45,6 +50,18 @@ async function stayGet<T>(path: string): Promise<T> {
   return body.data;
 }
 
+async function stayGet<T>(path: string): Promise<T> {
+  return stayRequest<T>(path);
+}
+
+async function stayPost<T>(path: string, payload: unknown): Promise<T> {
+  return stayRequest<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function lookupStayHostel(code: string): Promise<StayHostel> {
   if (!LINK_CODE.test(code)) throw AppError.validation([{ path: 'vitaStayLinkCode', message: 'Enter the 12-digit Vita Stay hostel code' }]);
   return stayGet<StayHostel>(`/api/integrations/vita-eye/${code}`);
@@ -55,6 +72,41 @@ export async function fetchStayTenants(code: string, q: string): Promise<StayTen
   return stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
 }
 
+export async function fetchStayTenantByMobile(code: string, mobile: string): Promise<StayTenant | null> {
+  const query = new URLSearchParams({ mobile });
+  const rows = await stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
+  return rows[0] ?? null;
+}
+
 export async function fetchStayTenant(code: string, stayTenantId: number): Promise<StayTenant> {
   return stayGet<StayTenant>(`/api/integrations/vita-eye/${code}/tenants/${stayTenantId}`);
+}
+
+export interface StayStanding {
+  stayTenantId: number;
+  name: string;
+  mobile: string | null;
+  roomNumber: string;
+  status: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+  reason?: string | null;
+  vitaEyeRequired?: boolean;
+  vitaEyeEnrolled?: boolean;
+}
+
+export async function fetchStayStandings(code: string): Promise<StayStanding[]> {
+  const data = await stayGet<{ standings?: StayStanding[] }>(`/api/integrations/vita-eye/${code}/standings`);
+  return Array.isArray(data.standings) ? data.standings : [];
+}
+
+export async function notifyStayEnrollment(code: string, payload: {
+  stayTenantId?: number | null;
+  mobile: string;
+  name: string;
+  roomNumber?: string | null;
+  embedding: number[];
+  modelName?: string | null;
+  modelVersion?: string | null;
+  faceCount?: number | null;
+}) {
+  return stayPost<{ recorded: boolean }>(`/api/integrations/vita-eye/${code}/enrollments`, payload);
 }

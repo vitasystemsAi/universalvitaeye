@@ -1,6 +1,6 @@
 // Minimal cookie-aware API client used by the end-to-end smoke tests (Node 20+, no dependencies).
 export class ApiClient {
-  constructor(base = process.env.API_BASE ?? 'http://localhost:5000/api/v1') {
+  constructor(base = process.env.API_BASE ?? 'http://127.0.0.1:5002/api/v1') {
     this.base = base;
     this.cookies = new Map();
   }

@@ -16,9 +16,9 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   LOG_LEVEL: z.string().default('info'),
   BACKEND_HOST: z.string().min(1).default('127.0.0.1'),
-  BACKEND_PORT: z.coerce.number().int().positive().default(5000),
-  FRONTEND_ORIGIN: z.string().default('http://localhost:3001'),
-  PUBLIC_APP_URL: z.string().url().default('http://localhost:3001'),
+  BACKEND_PORT: z.coerce.number().int().positive().default(5002),
+  FRONTEND_ORIGIN: z.string().default('http://localhost:3002'),
+  PUBLIC_APP_URL: z.string().url().default('http://localhost:3002'),
   TRUST_PROXY: bool(false),
   COOKIE_SECURE: bool(false),
 
@@ -78,9 +78,9 @@ const schema = z.object({
   DB_APP_USER_HOST: z.string().default('%'),
 
   /** Vita Stay API, used to link a hostel and read its tenants. */
-  VITA_STAY_API_URL: z.string().url().default('http://127.0.0.1:5000'),
+  VITA_STAY_API_URL: z.string().url().default('http://127.0.0.1:5001'),
   /** Same value as Vita Stay VITA_LINK_SECRET. Empty disables the link. */
-  VITA_LINK_SECRET: z.string().default(''),
+  VITA_LINK_SECRET: z.string().default('').transform((value) => value.trim()),
 });
 
 /** Dev is opened as either localhost or 127.0.0.1; both must be allowed or Socket.IO is blocked. */

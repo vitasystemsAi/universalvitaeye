@@ -57,10 +57,12 @@ export default function VitaEyeLinkStatus({ hostelId, onHealth }) {
       const res = await api.post(`/hostels/${hostelId}/vita-eye/sync`);
       const data = extractData(res);
       apply(data.health || data);
-      enqueueSnackbar(
-        data.delivered ? `Synced ${data.delivered} pending update${data.delivered === 1 ? '' : 's'}` : 'Vita Eye is up to date',
-        { variant: 'success' },
-      );
+      const copied = Number(data.copied || 0);
+      const delivered = Number(data.delivered || 0);
+      const parts = [];
+      if (copied) parts.push(`copied ${copied} face${copied === 1 ? '' : 's'}`);
+      if (delivered) parts.push(`sent ${delivered} pending update${delivered === 1 ? '' : 's'}`);
+      enqueueSnackbar(parts.length ? `Synced: ${parts.join(', ')}` : 'Vita Eye is up to date', { variant: 'success' });
     } catch (err) {
       const message = getErrorMessage(err);
       const payload = err?.response?.data?.errors || {};

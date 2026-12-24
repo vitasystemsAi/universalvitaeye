@@ -54,6 +54,7 @@ const { ensureRoommateSchema } = require('../database/migrate-roommate');
 const { ensureDailyStaySchema } = require('../database/migrate-daily-stay');
 const { ensureOwnerPayoutSchema } = require('../database/migrate-owner-payout');
 const { ensureVitaEyeOutboxTable } = require('../database/migrate-vita-eye-outbox');
+const { ensureGateVitaEyeSchema } = require('../database/migrate-gate-vita-eye');
 
 /**
  * Columns added after the initial schema. New branch databases get them from
@@ -63,6 +64,7 @@ const COLUMNS = {
   hostels: {
     logo: { type: DataTypes.STRING(255), allowNull: true },
     eye_link_code: { type: DataTypes.STRING(12), allowNull: true },
+    require_vita_eye_before_gate: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     notice_period_days: { type: DataTypes.INTEGER, allowNull: true },
     notice_period_unit: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'months' },
   },
@@ -98,6 +100,8 @@ const COLUMNS = {
     model_name: { type: DataTypes.STRING(64), allowNull: true },
     model_version: { type: DataTypes.STRING(64), allowNull: true },
     embed_provider: { type: DataTypes.STRING(32), allowNull: true },
+    vita_eye_face_count: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    vita_eye_enrolled_at: { type: DataTypes.DATE, allowNull: true },
   },
   face_watchlist: {
     model_name: { type: DataTypes.STRING(64), allowNull: true },
@@ -227,6 +231,11 @@ const runSchemaUpgrades = async () => {
     await ensureGateSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
   } catch (err) {
     logger.warn(`gate schema upgrade skipped: ${err.message}`);
+  }
+  try {
+    await ensureGateVitaEyeSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
+  } catch (err) {
+    logger.warn(`gate Vita Eye schema upgrade skipped: ${err.message}`);
   }
   try {
     await ensureVitaEyeMatchSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));

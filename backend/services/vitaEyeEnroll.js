@@ -4,7 +4,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { FaceEnrollment, Tenant, Staff, User } = require('../models');
+const { FaceEnrollment, Staff, User } = require('../models');
+const { getModelsForHostel } = require('../helpers/hostelContext');
 const { createAuditLog } = require('../helpers/audit');
 const { signPrivateUrl } = require('./uploadAccess');
 const { encryptEmbedding } = require('./faceCrypto');
@@ -53,15 +54,17 @@ const loadPerson = async (hostel, personType, personId) => {
   const id = Number(personId);
   if (!Number.isInteger(id) || id < 1) httpError(422, 'person_id is required');
   if (personType === 'resident') {
-    const tenant = await Tenant.findByPk(id, {
-      include: [{ model: User, as: 'user', attributes: ['id', 'first_name', 'last_name'] }],
-    });
-    if (!tenant || Number(tenant.hostel_id) !== Number(hostel.id)) {
+    const ctx = await getModelsForHostel(hostel);
+    const tenant = await ctx.models.Tenant.findByPk(id);
+    if (!tenant || (!ctx.isolated && Number(tenant.hostel_id) !== Number(hostel.id))) {
       httpError(422, 'Person is not a resident of this PG');
     }
     if (tenant.status === 'moved_out') httpError(422, 'Moved-out residents cannot be enrolled');
+    const user = tenant.user_id
+      ? await User.findByPk(tenant.user_id, { attributes: ['id', 'first_name', 'last_name'] })
+      : null;
     const name = tenant.full_name
-      || [tenant.user?.first_name, tenant.user?.last_name].filter(Boolean).join(' ')
+      || [user?.first_name, user?.last_name].filter(Boolean).join(' ')
       || `Resident ${tenant.id}`;
     return { id: tenant.id, name, status: tenant.status };
   }
@@ -138,11 +141,14 @@ const enrollPerson = async ({ hostel, user, body, file, req }) => {
   let row = await FaceEnrollment.findOne({
     where: { hostel_id: hostel.id, person_type: personType, person_id: person.id },
   });
+  const faceCount = 1;
   if (row) {
     await row.update({
       embedding_cipher: cipher,
       consent_at: now,
       enrolled_by: user?.id || null,
+      vita_eye_face_count: faceCount,
+      vita_eye_enrolled_at: null,
       ...engine,
     });
   } else {
@@ -153,11 +159,16 @@ const enrollPerson = async ({ hostel, user, body, file, req }) => {
       embedding_cipher: cipher,
       consent_at: now,
       enrolled_by: user?.id || null,
+      vita_eye_face_count: faceCount,
+      vita_eye_enrolled_at: null,
       ...engine,
     });
   }
   const stillPath = writeStill(hostel.id, row.id, jpeg);
   await row.update({ still_path: stillPath });
+  if (personType === 'resident') {
+    require('./gateSync').syncPerson(hostel.id, 'resident', person.id).catch(() => {});
+  }
   await createAuditLog({
     userId: user?.id,
     action: 'VITA_EYE_ENROLL',
@@ -182,6 +193,9 @@ const revokeEnrollment = async ({ hostel, user, enrollmentId, req }) => {
   const snapshot = { hostel_id: hostel.id, person_type: row.person_type, person_id: row.person_id };
   removeStill(hostel.id, row.id);
   await row.destroy();
+  if (snapshot.person_type === 'resident') {
+    require('./gateSync').syncPerson(hostel.id, 'resident', snapshot.person_id).catch(() => {});
+  }
   await createAuditLog({
     userId: user?.id,
     action: 'VITA_EYE_ENROLL_REVOKE',

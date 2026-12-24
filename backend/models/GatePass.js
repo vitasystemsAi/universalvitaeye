@@ -11,6 +11,8 @@ module.exports = (sequelize, DataTypes) => {
     hold_reason: { type: DataTypes.STRING(255), allowNull: true },
     exemption_until: { type: DataTypes.DATEONLY, allowNull: true },
     exemption_used: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    hold_flags: { type: DataTypes.JSON, allowNull: true },
+    vita_eye_override: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   }, {
     tableName: 'gate_passes',
     paranoid: false,

@@ -60,10 +60,22 @@ exports.sync = async (req, res, next) => {
   try {
     const health = await eyeClient.health(req.hostel);
     const outbox = require('../services/vitaEyeOutbox');
+    const sync = require('../services/vitaEyeSync');
     const delivered = await outbox.drainOutbox(req.hostel.id);
+    const copied = await sync.pullEyeEnrollments(req.hostel);
+    if (copied) {
+      try {
+        await outbox.requeueHostelEvents(req.hostel.id);
+      } catch {
+        // Unmatched Stay events can retry on the next drain.
+      }
+    }
+    const standings = await sync.pushStandings(req.hostel);
     eyeClient.noteSuccessfulSync(req.hostel);
     return success(res, {
       delivered,
+      copied,
+      standings,
       health: { ...health, lastSuccessfulSyncAt: new Date().toISOString() },
     }, 'Vita Eye sync');
   } catch (err) {

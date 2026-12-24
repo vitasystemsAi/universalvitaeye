@@ -94,13 +94,14 @@ interface RequestOptions {
   query?: Query;
   body?: unknown;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
   /** Skip the automatic refresh-and-retry on 401 (used by auth endpoints). */
   noRefresh?: boolean;
 }
 
 async function request<T>(method: string, path: string, opts: RequestOptions = {}, attempt = 0): Promise<ApiResult<T>> {
   const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers ?? {}) };
   if (method !== 'GET' && method !== 'HEAD') headers['X-CSRF-Token'] = await ensureCsrf();
   if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
 

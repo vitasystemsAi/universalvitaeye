@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { NextConfig } from 'next';
 
-const apiTarget = (process.env.API_PROXY_TARGET ?? 'http://localhost:5000').replace(/\/$/, '');
+const apiTarget = (process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:5002').replace(/\/$/, '');
 const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL ?? '';
 const isDev = process.env.NODE_ENV !== 'production';
 

@@ -142,6 +142,10 @@ exports.cdata = async (req, res) => {
     for (const row of punches) {
       let pass = await GatePass.findOne({ where: { device_id: device.id, pin: row.pin } });
       if (!pass) pass = await linkPin(device, row.pin);
+      if (pass?.person_type === 'resident' && pass.person_id) {
+        await require('../services/gateSync').syncPerson(device.hostel_id, 'resident', pass.person_id);
+        pass = await pass.reload();
+      }
       let result = 'unknown';
       let note = 'Face ID is not issued by Vita Stay. Removal was queued.';
       if (pass?.access === 'open') {
@@ -149,9 +153,14 @@ exports.cdata = async (req, res) => {
         note = null;
       } else if (pass?.access === 'hold') {
         result = 'held';
-        note = pass.sync_state === 'acked'
-          ? 'Rent is unpaid after the 3-day grace. The gate stays shut.'
-          : 'Rent is unpaid after the 3-day grace. The reader has not confirmed the hold yet.';
+        const vitaEyeHold = /vita eye 5-face enrollment required/i.test(String(pass.hold_reason || ''));
+        note = vitaEyeHold
+          ? (pass.sync_state === 'acked'
+            ? 'Vita Eye 5-face enrollment is required. The gate stays shut.'
+            : 'Vita Eye 5-face enrollment is required. The reader has not confirmed the hold yet.')
+          : (pass.sync_state === 'acked'
+            ? 'Rent is unpaid after the 3-day grace. The gate stays shut.'
+            : 'Rent is unpaid after the 3-day grace. The reader has not confirmed the hold yet.');
       } else if (pass?.access === 'removed') {
         result = 'blocked';
         note = 'This face ID is removed from the PG.';

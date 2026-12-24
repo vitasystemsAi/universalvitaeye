@@ -14,6 +14,8 @@ module.exports = (sequelize, DataTypes) => {
     model_name: { type: DataTypes.STRING(64), allowNull: true },
     model_version: { type: DataTypes.STRING(64), allowNull: true },
     embed_provider: { type: DataTypes.STRING(32), allowNull: true },
+    vita_eye_face_count: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+    vita_eye_enrolled_at: { type: DataTypes.DATE, allowNull: true },
   }, {
     tableName: 'face_enrollments',
     paranoid: false,

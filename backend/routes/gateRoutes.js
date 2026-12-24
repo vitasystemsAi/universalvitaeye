@@ -10,6 +10,7 @@ router.get('/my-standing', authenticate, authorize('tenant'), gate.myStanding);
 router.use(authenticate, authorize('super_admin', 'owner', 'supervisor', 'staff'));
 router.get('/alerts', gate.alerts);
 router.get('/', gate.overview);
+router.patch('/settings', authorize('super_admin', 'owner', 'supervisor'), gate.updateSettings);
 router.get('/face-logs', gate.faceLogs);
 router.get('/reader-activity', gate.readerActivity);
 router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);

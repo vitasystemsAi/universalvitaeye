@@ -9,7 +9,8 @@ const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 const config = require('../config');
 const logger = require('../config/logger');
-const { FaceEnrollment, FaceWatchlist, FaceEvent, Tenant, Staff } = require('../models');
+const { FaceEnrollment, FaceWatchlist, FaceEvent, Staff, Hostel } = require('../models');
+const { getModelsForHostel } = require('../helpers/hostelContext');
 const { createAuditLog } = require('../helpers/audit');
 const { httpError } = require('./ownerPlan');
 
@@ -125,6 +126,9 @@ const revokeStayForPerson = async ({ hostelId, personType, personId, reason = 's
     entityId: row.id,
     oldValues: { hostel_id: hostelId, person_type: personType, person_id: personId, reason },
   });
+  if (personType === 'resident') {
+    require('./gateSync').syncPerson(hostelId, 'resident', personId).catch(() => {});
+  }
   return { revoked: 1 };
 };
 
@@ -145,9 +149,11 @@ const revokeEndedStays = async () => {
   let revoked = 0;
   await Promise.all(enrols.map(async (row) => {
     if (row.person_type === 'resident') {
-      const tenant = await Tenant.findByPk(row.person_id);
+      const hostel = await Hostel.findByPk(row.hostel_id);
+      const ctx = hostel ? await getModelsForHostel(hostel) : null;
+      const tenant = ctx ? await ctx.models.Tenant.findByPk(row.person_id) : null;
       if (!tenant || tenant.status === 'moved_out' || tenant.status === 'inactive'
-        || Number(tenant.hostel_id) !== Number(row.hostel_id)) {
+        || (!ctx?.isolated && Number(tenant.hostel_id) !== Number(row.hostel_id))) {
         const ok = await revokeEnrollmentRow(row);
         if (ok) revoked += 1;
       }
@@ -217,6 +223,11 @@ const eraseHostel = async ({ hostel, user, body, req }) => {
   await FaceWatchlist.destroy({ where: { hostel_id: hostel.id } });
   await FaceEnrollment.destroy({ where: { hostel_id: hostel.id } });
   removeHostelStills(hostel.id);
+  try {
+    await require('./vitaEyeSync').eraseEyeHostel(hostel);
+  } catch (err) {
+    logger.warn(`Vita Eye erase on the camera gallery skipped: ${err.message}`);
+  }
   await createAuditLog({
     userId: user?.id,
     action: 'VITA_EYE_ERASE',

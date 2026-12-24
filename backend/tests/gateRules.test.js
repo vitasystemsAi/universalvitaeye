@@ -77,6 +77,7 @@ describe('eSSL gate rent rule', () => {
     expect(isManualHoldReason('Manually restricted by management')).toBe(true);
     expect(isManualHoldReason('Pending discipline review')).toBe(true);
     expect(isManualHoldReason('Rent due 2026-11-05 is unpaid after the 3-day grace')).toBe(false);
+    expect(isManualHoldReason('Vita Eye 5-face enrollment required before gate access')).toBe(false);
     expect(isManualHoldReason('Deleted on the reader')).toBe(false);
     expect(isManualHoldReason('Removed from the gate')).toBe(false);
     expect(isManualHoldReason(null)).toBe(false);

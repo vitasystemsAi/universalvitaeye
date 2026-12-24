@@ -1,0 +1,51 @@
+import type { Request, Response } from 'express';
+import { z } from 'zod';
+import { guidePose, type PoseTarget } from '../services/ai.client';
+import * as publicEnroll from '../services/publicEnroll.service';
+import { AppError, parse } from '../utils/errors';
+import { clientIp, ok } from '../utils/http';
+import { poseTargetSchema } from '../validators/persons.validators';
+
+const codeParam = z.object({ code: z.string().regex(/^\d{12}$/) });
+const lookupSchema = z.object({
+  mobile: z.string().trim().min(10).max(20),
+});
+const enrollBodySchema = z.object({
+  mobile: z.string().trim().min(10).max(20),
+  consentConfirmed: z.enum(['true']).transform(() => true as const),
+});
+
+export async function hostel(req: Request, res: Response) {
+  const { code } = parse(codeParam, req.params);
+  const org = await publicEnroll.resolvePublicEnrollOrg(code);
+  ok(res, { hostelName: org.hostelName, linkCode: org.linkCode });
+}
+
+export async function lookup(req: Request, res: Response) {
+  const { code } = parse(codeParam, req.params);
+  const { mobile } = parse(lookupSchema, req.body);
+  ok(res, await publicEnroll.lookupPublicTenant(code, mobile));
+}
+
+export async function poseGuide(req: Request, res: Response) {
+  parse(codeParam, req.params);
+  const file = req.file;
+  if (!file) throw AppError.badRequest('Image is required');
+  const { target } = parse(poseTargetSchema, req.body);
+  ok(res, await guidePose(file.buffer, file.mimetype || 'image/jpeg', target as PoseTarget));
+}
+
+export async function enroll(req: Request, res: Response) {
+  const { code } = parse(codeParam, req.params);
+  const { mobile } = parse(enrollBodySchema, req.body);
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  ok(
+    res,
+    await publicEnroll.submitPublicEnroll(
+      code,
+      mobile,
+      files.map((f) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname })),
+      clientIp(req),
+    ),
+  );
+}

@@ -3,7 +3,7 @@
 import { ArrowLeft, UserPlus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EnrolledFaces } from '@/components/persons/EnrolledFaces';
 import { EnrollmentPanel } from '@/components/persons/EnrollmentPanel';
 import { PersonForm } from '@/components/persons/PersonForm';
@@ -108,9 +108,21 @@ function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCr
 function NewPersonView() {
   const router = useRouter();
   const notify = useToast();
-  const { can, user } = useAuth();
+  const { can, user, reload } = useAuth();
   const tenant = user?.organization?.organizationType === 'HOSTEL';
   const stayLinked = Boolean(tenant && user?.organization?.vitaStayLinked);
+  useEffect(() => {
+    void reload();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void reload();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [reload]);
   const [person, setPerson] = useState<PersonDetail | null>(null);
   const [done, setDone] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);

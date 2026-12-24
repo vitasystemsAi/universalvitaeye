@@ -1,6 +1,7 @@
 'use client';
 
 import { Camera as CameraIcon, MoreHorizontal, Pencil, Play, Plus, Power, PlugZap, Square, Trash2, TriangleAlert } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CameraStatusBadge } from '@/components/badges';
@@ -12,6 +13,7 @@ import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtRelative, friendlyCameraError } from '@/lib/format';
 import { useApi, useDebounced } from '@/lib/hooks';
+import { useMonitor } from '@/lib/monitor';
 import { useSocketEvent } from '@/lib/socket';
 import { isLocalCamera, type Camera, type CameraStatus } from '@/lib/types';
 
@@ -79,6 +81,8 @@ function ActionsMenu({ open, onToggle, children }: { open: boolean; onToggle: ()
 function CamerasView() {
   const { can } = useAuth();
   const notify = useToast();
+  const router = useRouter();
+  const monitor = useMonitor();
   const [search, setSearch] = useState('');
   const [site, setSite] = useState('');
   const [status, setStatus] = useState('');
@@ -108,9 +112,19 @@ function CamerasView() {
         else notify('error', 'Connection failed', r.error ?? 'The stream could not be opened.');
         void reload();
       } else if (action === 'start' || action === 'stop') {
-        const { data: r } = await api.post<{ camera: Camera; message: string }>(`/cameras/${c.id}/${action === 'start' ? 'start' : 'stop'}-monitoring`);
-        replace(r.camera);
-        notify('success', r.message);
+        if (isLocalCamera(c.cameraType) && action === 'start') {
+          const updated = await monitor.start(c, c.cameraType === 'USB' ? (c.streamReference ?? '') : '');
+          replace(updated);
+          notify('success', 'Camera opened', `${c.cameraName} is sending frames from this computer.`);
+          router.push('/monitoring');
+        } else if (isLocalCamera(c.cameraType) && action === 'stop' && monitor.session?.cameraId === c.id) {
+          await monitor.stop();
+          replace({ ...c, monitoringEnabled: false, status: 'OFFLINE' });
+        } else {
+          const { data: r } = await api.post<{ camera: Camera; message: string }>(`/cameras/${c.id}/${action === 'start' ? 'start' : 'stop'}-monitoring`);
+          replace(r.camera);
+          notify('success', r.message);
+        }
       } else {
         const { data: r } = await api.patch<Camera>(`/cameras/${c.id}`, { isActive: !c.isActive });
         replace(r);
