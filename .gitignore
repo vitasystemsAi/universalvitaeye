@@ -1,40 +1,28 @@
-# dependencies
 node_modules/
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-
-# build output
-.next/
 dist/
-*.tsbuildinfo
-
-# secrets
-.env
-.env.local
-.env.*.local
-!.env.example
-
-# local Windows binaries
-tools/redis/
-tools/nginx/
-
-# runtime data
-storage/evidence/*
-!storage/evidence/.gitkeep
-tests/artifacts/
-
-# model weights (see question below)
-ai-service/models/*
-!ai-service/models/.gitkeep
-
-# misc
+build/
+uploads/*
+!uploads/.gitkeep
+logs/*
+!logs/.gitkeep
 *.log
 .DS_Store
+Thumbs.db
+coverage/
+.vscode/
+.idea/
+*.swp
+*.swo
 
-tests/fixtures/*.y4m
+.env
+.env.*
+!.env.example
 
-# server-only files
-infra/nginx/certs/*.pem
-secrets/
+Skyin_Face_Data/
+
+*.csv
+*.xlsx
+*.bak
+pgms_backup*.json
+frontend/test-results/
+*.pem
