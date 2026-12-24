@@ -64,7 +64,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
       </Box>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
         {compact
-          ? 'Enter this in Vita Eye to link the tenant list. Keep it private.'
+          ? 'Keep this private. Regenerating updates Vita Eye automatically.'
           : 'Keep this private. If it leaks, issue a new code. The old QR and link stop working.'}
       </Typography>
       <Button size="small" variant="outlined" color="warning" disabled={saving} onClick={() => setConfirmOpen(true)}>
