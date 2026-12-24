@@ -1,0 +1,21 @@
+const express = require('express');
+const authenticate = require('../middleware/auth');
+const { authorize } = require('../middleware/rbac');
+const gate = require('../controllers/gateController');
+
+const router = express.Router();
+
+router.get('/my-standing', authenticate, authorize('tenant'), gate.myStanding);
+
+router.use(authenticate, authorize('super_admin', 'owner', 'supervisor', 'staff'));
+router.get('/alerts', gate.alerts);
+router.get('/', gate.overview);
+router.get('/face-logs', gate.faceLogs);
+router.get('/reader-activity', gate.readerActivity);
+router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);
+router.post('/devices/:id/passes', authorize('super_admin', 'owner', 'supervisor'), gate.issue);
+router.post('/passes/:id/extend', authorize('super_admin', 'owner', 'supervisor'), gate.extend);
+router.post('/passes/:id/access', authorize('super_admin', 'owner', 'supervisor'), gate.setAccess);
+router.delete('/passes/:id', authorize('super_admin', 'owner', 'supervisor'), gate.remove);
+
+module.exports = router;

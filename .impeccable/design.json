@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-19T08:00:00.000Z",
+  "title": "Design System: Vita Stay",
+  "extensions": {
+    "colorMeta": {
+      "navy": {
+        "role": "neutral",
+        "displayName": "Night Navy",
+        "canonical": "#0B1D3A",
+        "tonalRamp": ["#040A14", "#0B1D3A", "#132B52", "#1C3D6E", "#3A5C8A", "#6B88AE", "#A9BDD4", "#E6EEF6"]
+      },
+      "elevated": {
+        "role": "neutral",
+        "displayName": "Elevated Navy",
+        "canonical": "#132B52",
+        "tonalRamp": ["#071222", "#0B1D3A", "#132B52", "#1E4074", "#3E6296", "#7090B6", "#AEC2D8", "#E7F0F8"]
+      },
+      "cream": {
+        "role": "neutral",
+        "displayName": "Desk Cream",
+        "canonical": "#F7F2E2",
+        "tonalRamp": ["#2C2618", "#4A4030", "#6E624C", "#95866C", "#B8AA92", "#D6CBB6", "#EBE4D2", "#F7F2E2"]
+      },
+      "parrot": {
+        "role": "primary",
+        "displayName": "Parrot",
+        "canonical": "#77D626",
+        "tonalRamp": ["#102806", "#1C4A0C", "#2E7D1B", "#3F9A14", "#5CB816", "#77D626", "#A8E86A", "#E5F8CC"]
+      },
+      "parrot-hover": {
+        "role": "primary",
+        "displayName": "Parrot Press",
+        "canonical": "#5CB816",
+        "tonalRamp": ["#0E2405", "#1A420B", "#2E7D1B", "#3C8E12", "#5CB816", "#74C83A", "#A6E468", "#E4F7C8"]
+      },
+      "green-text": {
+        "role": "primary",
+        "displayName": "Accessible Green",
+        "canonical": "#2E7D1B",
+        "tonalRamp": ["#0C1E06", "#16380A", "#2E7D1B", "#3F9A22", "#5CB83A", "#7ED45C", "#B4E89A", "#E7F8DC"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#0F172A",
+        "tonalRamp": ["#0F172A", "#1E293B", "#334155", "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#F1F5F9"]
+      },
+      "border-on-dark": {
+        "role": "neutral",
+        "displayName": "Cream Hairline",
+        "canonical": "rgba(247, 242, 226, 0.12)",
+        "tonalRamp": ["#2C2618", "#4A4030", "#6E624C", "#95866C", "#B8AA92", "#D6CBB6", "#EBE4D2", "#F7F2E2"]
+      },
+      "border-on-light": {
+        "role": "neutral",
+        "displayName": "Navy Hairline",
+        "canonical": "rgba(11, 29, 58, 0.12)",
+        "tonalRamp": ["#040A14", "#0B1D3A", "#132B52", "#1C3D6E", "#3A5C8A", "#6B88AE", "#A9BDD4", "#E6EEF6"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Auth wordmark. 3rem below 600px, 4rem from 600px, 5rem from 1200px." },
+      "headline": { "displayName": "Headline", "purpose": "Form titles on the cream slab, such as Sign In." },
+      "title": { "displayName": "Title", "purpose": "Wordmark beside the logo mark. 0.95rem when the mark is under 36px." },
+      "body": { "displayName": "Body", "purpose": "Operator and public UI text in Inter." },
+      "supporting": { "displayName": "Supporting", "purpose": "Sentences on auth in DM Sans. The brand tagline is italic at 1.05rem, 1.15rem, and 1.3rem." },
+      "label": { "displayName": "Label", "purpose": "Sentence-case buttons. Small is 0.8125rem; large is 0.95rem." }
+    },
+    "shadows": [
+      { "name": "card-light", "value": "0 1px 2px rgba(11, 29, 58, 0.04), 0 8px 20px rgba(11, 29, 58, 0.06)", "purpose": "Cream cards on a light page." },
+      { "name": "card-dark", "value": "0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 20px rgba(11, 29, 58, 0.28)", "purpose": "Cards on the night field." },
+      { "name": "form-slab", "value": "inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 32px 64px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(11, 29, 58, 0.2)", "purpose": "The auth form slab only." },
+      { "name": "field-focus", "value": "0 0 0 3px rgba(119, 214, 38, 0.28)", "purpose": "Glow on a focused auth field, with a 1.5px parrot border." }
+    ],
+    "motion": [
+      { "name": "press", "value": "transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Hover lifts 1px on a fine pointer. Active moves down 1px and scales to 0.97." },
+      { "name": "color", "value": "180ms ease", "purpose": "Background, border, and text on buttons and fields. Global motion token is 180ms." },
+      { "name": "reduced", "value": "0.01ms", "purpose": "prefers-reduced-motion collapses animation and transition duration." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "600px" },
+      { "name": "md", "value": "900px" },
+      { "name": "lg", "value": "1200px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary-large",
+      "description": "Parrot fill with ink text. Large size is the sign-in submit.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Sign In</button>",
+      "css": ".ds-btn-primary { background: var(--vs-parrot); color: var(--vs-text-on-light); border: none; border-radius: 10px; padding: 12px 22px; min-height: 48px; font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 700; font-size: 0.95rem; letter-spacing: 0.01em; line-height: 1.2; text-transform: none; cursor: pointer; transition: background-color 180ms ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-primary:hover { background: var(--vs-parrot-hover); color: var(--vs-text-on-light); transform: translateY(-1px); } .ds-btn-primary:active { transform: translateY(1px) scale(0.97); } .ds-btn-primary:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Outlined Button",
+      "kind": "button",
+      "refersTo": "button-outlined",
+      "description": "Cream fill, ink text, navy hairline. Secondary actions on cream.",
+      "html": "<button class=\"ds-btn-outlined\" type=\"button\">Cancel</button>",
+      "css": ".ds-btn-outlined { background: var(--vs-cream); color: var(--vs-text-on-light); border: 1px solid rgba(11, 29, 58, 0.18); border-radius: 10px; padding: 8px 18px; min-height: 40px; font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 700; font-size: 0.875rem; letter-spacing: 0.01em; line-height: 1.2; text-transform: none; cursor: pointer; transition: background-color 180ms ease, border-color 180ms ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-outlined:hover { background: var(--vs-cream); border-color: rgba(11, 29, 58, 0.28); color: var(--vs-navy); transform: translateY(-1px); } .ds-btn-outlined:active { transform: translateY(1px) scale(0.97); } .ds-btn-outlined:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Button",
+      "kind": "button",
+      "refersTo": "button-text",
+      "description": "Transparent, ink text, no shadow. Hover lays down a navy wash.",
+      "html": "<button class=\"ds-btn-text\" type=\"button\">Find a PG</button>",
+      "css": ".ds-btn-text { background: transparent; color: var(--vs-text-on-light); border: none; border-radius: 10px; padding: 8px 18px; min-height: 40px; font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 700; font-size: 0.875rem; letter-spacing: 0.01em; line-height: 1.2; text-transform: none; cursor: pointer; transition: background-color 180ms ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-text:hover { background: rgba(11, 29, 58, 0.06); transform: translateY(-1px); } .ds-btn-text:active { transform: translateY(1px) scale(0.97); } .ds-btn-text:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Auth Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Outlined field on the cream slab. Focus is a parrot border plus a 3px glow.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Email Address</span><input class=\"ds-field-input\" type=\"email\" placeholder=\"name@hostel.com\" /></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 6px; font-family: \"DM Sans\", sans-serif; } .ds-field-label { color: var(--vs-text-on-light); font-size: 0.875rem; font-weight: 600; } .ds-field-input { background: rgba(11, 29, 58, 0.02); color: var(--vs-text-on-light); border: 1px solid rgba(11, 29, 58, 0.12); border-radius: 24px; padding: 14px 16px; font: inherit; font-size: 0.9rem; } .ds-field-input::placeholder { color: var(--vs-text-on-light); opacity: 1; } .ds-field-input:hover { background: rgba(11, 29, 58, 0.035); border-color: rgba(11, 29, 58, 0.28); } .ds-field-input:focus { background: var(--vs-cream); border: 1.5px solid var(--vs-parrot); box-shadow: 0 0 0 3px rgba(119, 214, 38, 0.28); } .ds-field:focus-within .ds-field-label { color: var(--vs-green-text); } .ds-field-input:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Cream surface, 16px corners, navy hairline, light card shadow.",
+      "html": "<article class=\"ds-card\"><h3 class=\"ds-card-title\">Room 12</h3><p class=\"ds-card-body\">Desk cream card on a light page.</p></article>",
+      "css": ".ds-card { background: var(--vs-cream); color: var(--vs-text-on-light); border: 1px solid rgba(11, 29, 58, 0.12); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgba(11, 29, 58, 0.04), 0 8px 20px rgba(11, 29, 58, 0.06); font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; } .ds-card-title { margin: 0 0 8px; font-family: Syne, \"DM Sans\", sans-serif; font-size: 1.05rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1; } .ds-card-body { margin: 0; font-size: 1rem; line-height: 1.5; }"
+    },
+    {
+      "name": "Active Nav Item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Operator drawer item. Active is parrot with ink text.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" href=\"#rooms\">Rooms</a><a class=\"ds-nav-item ds-nav-item-active\" href=\"#rent\">Rent</a></nav>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--vs-elevated); border-right: 1px solid var(--vs-border-on-dark); } .ds-nav-item { display: flex; align-items: center; min-height: 34px; padding: 3.2px 8px; border-radius: 18px; color: var(--vs-text-on-dark); font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-size: 0.8125rem; font-weight: 400; line-height: 1.2; text-decoration: none; } .ds-nav-item:hover { background: rgba(247, 242, 226, 0.08); } .ds-nav-item-active, .ds-nav-item-active:hover { background: var(--vs-parrot); color: var(--vs-text-on-light); font-weight: 600; } .ds-nav-item-active:hover { background: var(--vs-parrot-hover); } .ds-nav-item:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Auth Form Slab",
+      "kind": "custom",
+      "refersTo": "form-slab",
+      "description": "The one cream slab on the night desk. Max 420px, 36px radius.",
+      "html": "<section class=\"ds-slab\"><h1 class=\"ds-slab-title\">Sign In</h1><p class=\"ds-slab-copy\">Enter your credentials to access your account</p><button class=\"ds-btn-primary\" type=\"button\">Sign In</button></section>",
+      "css": ".ds-slab { width: 100%; max-width: 420px; box-sizing: border-box; background: var(--vs-cream); color: var(--vs-text-on-light); border-radius: 36px; padding: 32px; box-shadow: 0 8px 24px rgba(11, 29, 58, 0.28); } .ds-slab-title { margin: 0 0 6px; font-family: Syne, \"DM Sans\", sans-serif; font-weight: 700; font-size: 1.75rem; letter-spacing: -0.03em; } .ds-slab-copy { margin: 0 0 24px; font-family: \"DM Sans\", sans-serif; font-size: 0.9rem; line-height: 1.5; } .ds-btn-primary { width: 100%; background: var(--vs-parrot); color: var(--vs-text-on-light); border: none; border-radius: 10px; padding: 12px 22px; min-height: 48px; font-family: Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; font-weight: 700; font-size: 0.95rem; letter-spacing: 0.01em; line-height: 1.2; text-transform: none; cursor: pointer; transition: background-color 180ms ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-primary:hover { background: var(--vs-parrot-hover); transform: translateY(-1px); } .ds-btn-primary:active { transform: translateY(1px) scale(0.97); } .ds-btn-primary:focus-visible { outline: 2px solid var(--vs-parrot); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Navy Night Desk",
+    "overview": "Vita Stay is a night desk. The field is night navy. Work sits on cream. One parrot green is reserved for the thing a person can press, the place they are, the progress of a task, and the keyboard focus ring. Operators and seekers share this system: the dashboard, the public listing, and sign-in use the same colors and the same jobs for those colors.\n\nSign-in is the desk seen head-on. From the large breakpoint it is two columns, brand on the night field and one cream form slab beside it. Below that breakpoint the columns stack. The operator shell keeps night navy in the bar and the drawer, and cream in the main area. Public listing pages are cream under a night navy bar. The operator shell can switch to a dark main; sign-in and the public listing stay on the light theme.\n\nChrome is flat and dense. Corners are short on controls and softer on the form slab. Buttons are sentence case and heavy. Press feedback is a one-pixel lift, then a small press-in.",
+    "keyCharacteristics": [
+      "Night navy canvas, elevated navy panels, cream work surfaces",
+      "Parrot for primary actions, active navigation, progress, and focus, with ink text on the button",
+      "Accessible green for green text, links, and checked controls on cream",
+      "Cream text on night navy and elevated navy",
+      "Spacing on an 8px grid",
+      "A 2px parrot focus ring with a 2px offset"
+    ],
+    "rules": [
+      { "name": "The Parrot Job Rule", "body": "Parrot is the action, the active item, the progress bar, and the focus ring. It is not body text on cream.", "section": "colors" },
+      { "name": "The Ink on Parrot Rule", "body": "Primary buttons and the active nav item use ink text. Cream is the text color on navy, not on parrot.", "section": "colors" },
+      { "name": "The Accessible Green Rule", "body": "Any green that is read as text or as a link on cream is accessible green.", "section": "colors" },
+      { "name": "The Three Faces Rule", "body": "Syne names and titles. DM Sans speaks on auth. Inter runs the app. Buttons stay sentence case at weight 700.", "section": "typography" },
+      { "name": "The Flat Chrome Rule", "body": "Bars do not float. On navy, depth is elevated navy plus the cream hairline. Shadows belong to cream surfaces that sit above the desk.", "section": "elevation" },
+      { "name": "The Focus Ring Rule", "body": "Keyboard focus is a 2px parrot outline, offset 2px, including buttons and links.", "section": "elevation" },
+      { "name": "The Short Corner Rule", "body": "Controls stay in the 8–10px range. Cards stay at 16px. The 36px slab is the auth form, not the default card.", "section": "shapes" }
+    ],
+    "dos": [
+      "Do paint chrome, heroes, and the auth brand column night navy, and paint forms, dialogs, the dashboard main, and public pages desk cream.",
+      "Do use parrot for primary actions, active navigation, progress, and the focus ring, with ink text on parrot.",
+      "Do use accessible green for green text, links, and checked controls on cream.",
+      "Do space layout on 8, 16, 24, 32, and 48.",
+      "Do keep the 2px parrot focus ring with a 2px offset.",
+      "Do keep buttons in sentence case."
+    ],
+    "donts": [
+      "Don't put cream or white text on parrot buttons or on the active nav item.",
+      "Don't use parrot as text on cream.",
+      "Don't add a separate teal accent. Teal-named tokens alias parrot for fills and accessible green for text on cream.",
+      "Don't put a drop shadow on the app bar.",
+      "Don't use the 36px slab radius on ordinary cards."
+    ]
+  }
+}
