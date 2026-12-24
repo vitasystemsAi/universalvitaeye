@@ -51,12 +51,18 @@ export function SocketProvider({ enabled, children }: { enabled: boolean; childr
     if (!enabled) return;
     const s = io(socketUrl(), {
       withCredentials: true,
+      autoConnect: false,
       transports: ['websocket', 'polling'],
       reconnectionDelay: 1000,
       reconnectionDelayMax: 10_000,
     });
-    setSocket(s);
-    setState('connecting');
+    // Strict mode runs this effect twice. Connecting immediately closes the first
+    // handshake and Chrome reports "WebSocket is closed before the connection is established".
+    const connectTimer = window.setTimeout(() => {
+      s.connect();
+      setSocket(s);
+      setState('connecting');
+    }, 0);
 
     async function reauth() {
       if (refreshing.current) return;
@@ -81,6 +87,7 @@ export function SocketProvider({ enabled, children }: { enabled: boolean; childr
     s.io.on('reconnect_attempt', () => setState('connecting'));
 
     return () => {
+      window.clearTimeout(connectTimer);
       s.removeAllListeners();
       s.disconnect();
       setSocket(null);

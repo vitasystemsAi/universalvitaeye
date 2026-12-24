@@ -477,7 +477,7 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
           return 'ok';
         }
         if (ack.ok) {
-          for (const a of ack.alerts ?? []) playAlert(a.eventType === 'UNKNOWN' ? 'UNKNOWN' : 'UNCERTAIN', a.id);
+          for (const a of ack.alerts ?? []) playAlert(a.eventType, a.id);
           const done = performance.now();
           const gap = lastProcessedAt.current ? done - lastProcessedAt.current : 0;
           lastProcessedAt.current = done;
@@ -636,31 +636,6 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     setCameraError(null);
     setResumeNonce((n) => n + 1);
   }, []);
-
-  // After a power cut / sleep / network drop, re-open the camera and keep the ticket session alive.
-  useEffect(() => {
-    if (!session || !owner) return;
-    const kick = () => {
-      if (yieldCount.current > 0 || remoteYield.current) return;
-      setCameraError(null);
-      setResumeNonce((n) => n + 1);
-      if (socketRef.current && !socketRef.current.connected) socketRef.current.connect();
-    };
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') kick();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) kick();
-    };
-    window.addEventListener('online', kick);
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('pageshow', onPageShow);
-    return () => {
-      window.removeEventListener('online', kick);
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('pageshow', onPageShow);
-    };
-  }, [owner, session]);
 
   const releaseDeviceCamera = useCallback(async () => {
     yieldCount.current += 1;

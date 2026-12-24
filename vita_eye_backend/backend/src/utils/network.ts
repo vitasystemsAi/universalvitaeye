@@ -121,14 +121,11 @@ export type CameraReachability = { open: boolean; offsite: boolean; message: str
  * A private camera this server cannot see is not a bad address: a Vita Eye process on that
  * LAN opens it. A camera on this server's own subnet that does not answer is a real failure.
  */
-export async function describeCameraReachability(url: URL, hostLanIp = ''): Promise<CameraReachability> {
+export async function describeCameraReachability(url: URL): Promise<CameraReachability> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (!ipaddr.IPv4.isValidFourPartDecimal(host)) return { open: true, offsite: false, message: null };
   const port = streamPort(url);
   if (await tcpOpen(host, port, 2500)) return { open: true, offsite: false, message: null };
-  if (hostLanIp && host === hostLanIp && (await tcpOpen('host.docker.internal', port, 2500))) {
-    return { open: true, offsite: false, message: null };
-  }
   const locals = computerIpv4();
   const here = locals.map((item) => item.address).join(', ') || 'no network address';
   const onLan = locals.some((item) => sameLan(host, item));
@@ -152,36 +149,6 @@ export async function assertCameraReachable(url: URL): Promise<void> {
   const result = await describeCameraReachability(url);
   if (result.open || result.offsite) return;
   throw AppError.validation([{ path: 'streamUrl', message: result.message ?? 'The camera did not answer' }], result.message ?? 'The camera did not answer');
-}
-
-/** Office WireGuard address. Streams are published on the AWS MediaMTX, not on this PC. */
-const OFFICE_WG_HOST = '10.0.50.3';
-const MEDIA_MTX_HOST = '10.0.50.1';
-
-/**
- * Cam12/cam13 are relayed to MediaMTX on 10.0.50.1:8554.
- * A saved URL that still points at the office PC (10.0.50.3) is read from that relay.
- */
-export function pinRelayHost(rawUrl: string): string {
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    return rawUrl;
-  }
-  if (url.protocol !== 'rtsp:' && url.protocol !== 'rtsps:') return rawUrl;
-  if (url.hostname !== OFFICE_WG_HOST || url.port !== '8554') return rawUrl;
-  url.hostname = MEDIA_MTX_HOST;
-  return url.toString();
-}
-
-/** The office PC's own address, opened from inside Docker through the host. */
-export function streamUrlFromHere(rawUrl: string, hostLanIp: string): string {
-  if (!hostLanIp) return rawUrl;
-  const url = new URL(rawUrl);
-  if (url.hostname !== hostLanIp) return rawUrl;
-  url.hostname = 'host.docker.internal';
-  return url.toString();
 }
 
 /** Inserts credentials into a stream URL (only ever sent to the internal AI service). */

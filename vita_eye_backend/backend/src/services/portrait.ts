@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../config/logger';
 import { cipher, portraitAad } from '../utils/cipher';
+import { AppError } from '../utils/errors';
 import { resolveStorage } from './evidence.service';
 
 /** Encrypted enrollment photo, stored beside evidence and bound to one template row. */
@@ -14,7 +15,17 @@ export async function writePortrait(organizationId: string, templateId: string, 
 }
 
 export async function readPortrait(reference: string, templateId: string, personId: string) {
-  const blob = await fs.readFile(resolveStorage(reference));
+  let blob: Buffer;
+  try {
+    blob = await fs.readFile(resolveStorage(reference));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      logger.warn({ reference, templateId }, 'Enrollment photo missing on disk');
+      throw AppError.notFound('Face photo');
+    }
+    throw err;
+  }
   return cipher.decryptBuffer(blob, portraitAad(templateId, personId));
 }
 

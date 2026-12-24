@@ -12,7 +12,7 @@ import { ApiClient, check, summary } from './lib/client.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.resolve(here, '../ai-service/tests/fixtures');
 const SOCKET_URL = process.env.SOCKET_URL ?? 'http://localhost:5000';
-const ORIGIN = process.env.FRONTEND_ORIGIN ?? 'http://localhost:3002';
+const ORIGIN = process.env.FRONTEND_ORIGIN ?? 'http://localhost:3001';
 const email = process.env.ADMIN_EMAIL ?? 'admin@example.com';
 const password = process.env.ADMIN_PASSWORD;
 if (!password) {

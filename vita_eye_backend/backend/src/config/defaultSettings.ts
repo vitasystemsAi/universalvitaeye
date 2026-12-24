@@ -46,21 +46,20 @@ export type AppSettings = z.infer<typeof settingsSchema>;
 
 /**
  * Starting values for OpenCV SFace embeddings (cosine similarity). OpenCV documents 0.363 as the
- * LFW same-identity threshold. Door / lobby CCTV under backlight usually scores a little below
- * clean LFW photos, so the defaults sit near that floor and MUST still be calibrated per site
- * (see docs/AI_CALIBRATION.md).
+ * LFW same-identity threshold; these defaults are deliberately stricter and MUST be calibrated
+ * per deployment (see docs/AI_CALIBRATION.md).
  */
 export const DEFAULT_SETTINGS: AppSettings = {
   recognition: {
-    knownThreshold: 0.36,
-    unknownThreshold: 0.24,
+    knownThreshold: 0.42,
+    unknownThreshold: 0.28,
     matchMargin: 0.05,
     minFaceSize: 48,
     minQuality: 0.4,
-    minDetectionScore: 0.7,
+    minDetectionScore: 0.65,
     temporalMinFrames: 1,
-    temporalWindowSec: 3,
-    temporalAgreement: 0.67,
+    temporalWindowSec: 2,
+    temporalAgreement: 0.7,
   },
   events: {
     knownCooldownSec: 300,

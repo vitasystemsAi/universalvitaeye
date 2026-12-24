@@ -8,7 +8,7 @@ param(
   [int]$HttpPort = 8080,
   [int]$HttpsPort = 8443,
   [int]$BackendPort = 5000,
-  [int]$FrontendPort = 3002,
+  [int]$FrontendPort = 3001,
   [string]$Version = '1.30.5',
   [switch]$Stop
 )
@@ -50,7 +50,7 @@ $template = Get-Content (Join-Path $root 'infra\nginx\templates\vita-eye.conf.te
 $site = $template.
   Replace('${NGINX_SERVER_NAME}', 'localhost').
   Replace('server backend:5000;', "server 127.0.0.1:$BackendPort;").
-  Replace('server frontend:3002;', "server 127.0.0.1:$FrontendPort;").
+  Replace('server frontend:3001;', "server 127.0.0.1:$FrontendPort;").
   Replace('/etc/nginx/certs/fullchain.pem', ('"' + (& $fwd $cert) + '"')).
   Replace('/etc/nginx/certs/privkey.pem', ('"' + (& $fwd $key) + '"')).
   Replace('return 301 https://$host$request_uri;', "return 301 https://`$host:$HttpsPort`$request_uri;")

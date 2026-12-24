@@ -6,7 +6,6 @@ A failing camera never blocks other workers; inference concurrency is bounded by
 """
 from __future__ import annotations
 
-import base64
 import logging
 import os
 import threading
@@ -34,8 +33,6 @@ GALLERY_POLL_SEC = 60
 PREVIEW_MAX_EDGE = 720
 PREVIEW_INTERVAL_SEC = 0.08
 PREVIEW_PROBE_SEC = 1.0
-# Keep the last good face boxes while inference catches up; clear only after a real gap.
-MARKS_STALE_SEC = 2.5
 
 
 def redact(url: str) -> str:
@@ -45,101 +42,23 @@ def redact(url: str) -> str:
     return f"{scheme}://***@{rest.split('@', 1)[1]}"
 
 
-_LABEL_BGR = {
-    "KNOWN": (52, 211, 153),
-    "UNKNOWN": (113, 113, 248),
-    "UNCERTAIN": (36, 191, 251),
-    "LOW_QUALITY": (182, 152, 139),
-    "PENDING": (250, 165, 96),
-}
-_STATUS_BGR = {
-    "SUSPENDED": (36, 191, 251),
-    "INACTIVE": (182, 152, 139),
-}
-
-
-def _preview_caption(face: dict) -> str:
-    caption = face.get("caption")
-    if isinstance(caption, str) and caption.strip():
-        return caption.strip()
-    label = str(face.get("label") or "PENDING")
-    name = face.get("personName")
-    status = face.get("personStatus")
-    if label == "KNOWN" and name:
-        if status == "SUSPENDED":
-            return f"{name} · Suspended"
-        if status == "INACTIVE":
-            return f"{name} · Inactive"
-        return str(name)
-    return {
-        "KNOWN": "Registered",
-        "UNKNOWN": "Unrecognized",
-        "UNCERTAIN": "Uncertain",
-        "LOW_QUALITY": "Low quality",
-        "PENDING": "Verifying…",
-    }.get(label, label)
-
-
-def _draw_live_labels(image, faces: list[dict]) -> None:
-    """Burn Registered / Suspended / Unrecognized onto the JPEG so the wall always shows status."""
-    if not faces:
-        return
-    height, width = image.shape[:2]
-    thickness = max(2, round(width / 320))
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    font_scale = max(0.45, width / 900)
-    for face in faces:
-        bbox = face.get("bbox") or []
-        if len(bbox) != 4:
-            continue
-        x, y, w, h = (int(round(float(v))) for v in bbox)
-        x = max(0, min(x, width - 1))
-        y = max(0, min(y, height - 1))
-        w = max(1, min(w, width - x))
-        h = max(1, min(h, height - y))
-        label = str(face.get("label") or "PENDING")
-        status = face.get("personStatus")
-        color = _STATUS_BGR.get(status) if label == "KNOWN" and status in _STATUS_BGR else _LABEL_BGR.get(label, (250, 165, 96))
-        cv2.rectangle(image, (x, y), (x + w, y + h), color, thickness, cv2.LINE_AA)
-        text = _preview_caption(face)
-        (tw, th), baseline = cv2.getTextSize(text, font, font_scale, max(1, thickness - 1))
-        pad = max(3, thickness)
-        top = max(0, y - th - baseline - pad * 2)
-        cv2.rectangle(image, (x, top), (min(width - 1, x + tw + pad * 2), y), color, -1, cv2.LINE_AA)
-        cv2.putText(
-            image,
-            text,
-            (x + pad, y - pad - baseline),
-            font,
-            font_scale,
-            (5, 8, 15),
-            max(1, thickness - 1),
-            cv2.LINE_AA,
-        )
-
-
 def preview_jpeg(frame, faces: list[dict]) -> Optional[tuple[bytes, list[int], list[dict]]]:
-    """Downscale a frame for the monitoring wall, burn in status labels, and scale face boxes."""
+    """Downscale a frame for the monitoring wall and scale face boxes to match."""
     height, width = frame.shape[:2]
     scale = min(1.0, PREVIEW_MAX_EDGE / max(height, width))
     image = frame
     if scale < 1:
         image = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
-    else:
-        image = frame.copy()
+    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 46])
+    if not ok:
+        return None
     scaled: list[dict] = []
     for face in faces:
         scaled.append({
             **face,
             "bbox": [round(float(v) * scale, 1) for v in face["bbox"]],
             "personName": face.get("personName"),
-            "personStatus": face.get("personStatus"),
-            "caption": face.get("caption") or _preview_caption(face),
         })
-    _draw_live_labels(image, scaled)
-    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 46])
-    if not ok:
-        return None
     return buf.tobytes(), [int(image.shape[1]), int(image.shape[0])], scaled
 
 
@@ -161,29 +80,6 @@ def test_stream(url: str) -> dict:
         cap.release()
 
 
-SNAPSHOT_MAX_EDGE = 1280
-
-
-def snapshot_stream(url: str) -> dict:
-    cap, _resolved, error = open_working_capture(url)
-    if cap is None:
-        return {"ok": False, "error": error or "Unable to connect to stream"}
-    try:
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            return {"ok": False, "error": "Stream opened but no frame could be read"}
-        height, width = frame.shape[:2]
-        scale = min(1.0, SNAPSHOT_MAX_EDGE / max(height, width))
-        if scale < 1:
-            frame = cv2.resize(frame, (round(width * scale), round(height * scale)), interpolation=cv2.INTER_AREA)
-        encoded, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-        if not encoded:
-            return {"ok": False, "error": "Could not encode the camera picture"}
-        return {"ok": True, "jpegB64": base64.b64encode(buf.tobytes()).decode(), "width": int(width), "height": int(height)}
-    finally:
-        cap.release()
-
-
 @dataclass
 class StreamConfig:
     camera_id: str
@@ -192,7 +88,6 @@ class StreamConfig:
     sampling_fps: float
     gallery_version: str
     policy: Policy
-    zones: Optional[list] = None
 
 
 class StreamWorker(threading.Thread):
@@ -219,7 +114,6 @@ class StreamWorker(threading.Thread):
         self._last_preview = 0.0
         self._preview_busy = threading.Lock()
         self._marks: list[dict] = []
-        self._marks_at = 0.0
         self._marks_lock = threading.Lock()
 
     def stop(self) -> None:
@@ -352,21 +246,15 @@ class StreamWorker(threading.Thread):
                 self.cfg.gallery_version = latest
         try:
             result = self.pipeline.process(
-                frame, self.cfg.organization_id, self.cfg.camera_id, self.cfg.gallery_version, self.cfg.policy, now,
-                zones=self.cfg.zones,
+                frame, self.cfg.organization_id, self.cfg.camera_id, self.cfg.gallery_version, self.cfg.policy, now
             )
         except Exception as exc:  # noqa: BLE001
             log.error("Camera %s: recognition failed: %s", self.cfg.camera_id, exc)
             return
         self.frames_processed += 1
         self.last_frame_at = now
-        faces = list(result.get("faces") or [])
         with self._marks_lock:
-            # Never wipe boxes on a brief miss — empty results would blank the live overlay
-            # while the person is still in frame and events keep firing.
-            if faces:
-                self._marks = faces
-                self._marks_at = now
+            self._marks = list(result.get("faces") or [])
         if result["events"]:
             try:
                 self.backend.post_detections(
@@ -394,8 +282,7 @@ class StreamWorker(threading.Thread):
             return
         self._last_preview = now
         with self._marks_lock:
-            fresh = (now - self._marks_at) <= MARKS_STALE_SEC
-            marks = [dict(face) for face in self._marks] if fresh else []
+            marks = [dict(face) for face in self._marks]
 
         def send(img=frame, overlay=marks) -> None:
             try:

@@ -6,7 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AlertSoundToggle } from '@/components/AlertSoundToggle';
 import { Logo } from '@/components/Logo';
-import { RecordingResumeBanner } from '@/components/monitoring/RecordingResumeBanner';
 import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -82,24 +81,20 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
   const router = useRouter();
   const { can, hasFeature } = useAuth();
   useSocketEvent<EventSummary>('event:new', (e) => {
-    if (!can('events:view') || !hasFeature('unknownAlerts')) return;
-    const restricted = e.eventType === 'KNOWN' && (e.personStatus === 'SUSPENDED' || e.personStatus === 'INACTIVE');
-    if (e.eventType === 'KNOWN' && !restricted) return;
-    playAlert(e.eventType === 'UNKNOWN' ? 'UNKNOWN' : 'UNCERTAIN', e.id);
+    if (!can('events:view') || !hasFeature('unknownAlerts') || e.eventType === 'KNOWN') return;
+    playAlert(e.eventType, e.id);
     if (!toasts) return;
     const where = e.camera ? `${e.camera.name} · ${e.camera.location}` : 'Unknown camera';
-    const who = e.person?.name ? `${e.person.name}. ` : '';
     const tally = e.eventType === 'UNKNOWN' && e.unrecognizedToday != null ? ` Unrecognized today: ${e.unrecognizedToday}.` : '';
-    const title = restricted
-      ? e.personStatus === 'SUSPENDED' ? 'Suspended person detected' : 'Inactive person detected'
-      : e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review';
-    const detail = restricted
-      ? `${who}${where}. Open Detection History → Suspended & inactive.`
-      : e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`;
-    notify(restricted ? 'warning' : e.eventType === 'UNKNOWN' ? 'error' : 'warning', title, detail);
+    notify(
+      e.eventType === 'UNKNOWN' ? 'error' : 'warning',
+      e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review',
+      e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`,
+    );
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-      const n = new Notification('VITA EYE alert', { body: detail, tag: e.id, icon: '/icon-192.png' });
-      n.onclick = () => router.push(restricted ? '/events?tab=restricted' : `/events/${e.id}`);
+      const body = e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : where;
+      const n = new Notification('VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
+      n.onclick = () => router.push(`/events/${e.id}`);
     }
   });
   return null;
@@ -213,10 +208,7 @@ function Shell({ children }: { children: ReactNode }) {
             <LogOut className="h-5 w-5" />
           </button>
         </header>
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          {!redirecting && <RecordingResumeBanner />}
-          {redirecting ? <LoadingBlock /> : children}
-        </main>
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">{redirecting ? <LoadingBlock /> : children}</main>
       </div>
       <RealtimeAlerts />
     </div>

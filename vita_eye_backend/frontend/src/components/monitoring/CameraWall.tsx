@@ -75,7 +75,7 @@ function Picture({ camera }: { camera: Camera }) {
 function NameBar({ camera }: { camera: Camera }) {
   const live = camera.isActive && camera.monitoringEnabled && camera.status !== 'ERROR' && camera.status !== 'OFFLINE';
   const tone = camera.status === 'ERROR' ? 'bg-red-400' : live ? 'bg-emerald-400' : 'bg-ink-400';
-  const problem = camera.status === 'ERROR' && camera.lastError ? friendlyCameraError(camera.lastError) : null;
+  const problem = camera.status !== 'ONLINE' && camera.lastError ? friendlyCameraError(camera.lastError) : null;
   const detail = problem ?? `${TYPE_LABEL[camera.cameraType]} · ${camera.location}`;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-8 pb-2.5">
@@ -83,7 +83,7 @@ function NameBar({ camera }: { camera: Camera }) {
         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', tone)} />
         <span className="truncate">{camera.cameraName}</span>
       </p>
-      <p className={cn('truncate pl-3.5 text-[11px]', camera.status === 'ERROR' ? 'text-red-300' : 'text-white/70')}>{detail}</p>
+      <p className={cn('truncate pl-3.5 text-[11px]', !problem ? 'text-white/70' : camera.status === 'ERROR' ? 'text-red-300' : 'text-amber-200')} title={problem ?? undefined}>{detail}</p>
     </div>
   );
 }
@@ -95,7 +95,6 @@ export function CameraWall({
   onToggle,
   onCameraChange,
   className,
-  emptyHint,
 }: {
   cameras: Camera[];
   busyId: string | null;
@@ -103,8 +102,6 @@ export function CameraWall({
   onToggle: (camera: Camera) => void;
   onCameraChange: (camera: Camera) => void;
   className?: string;
-  /** Shown when there are no active cameras (e.g. PREVIEW cannot open Camera Management). */
-  emptyHint?: string;
 }) {
   const notify = useToast();
   const monitor = useMonitor();
@@ -334,9 +331,7 @@ export function CameraWall({
               <CameraIcon className="h-8 w-8 text-ink-500" />
               <p className="text-sm text-ink-200">{active.length ? 'No cameras selected' : 'No active cameras'}</p>
               <p className="max-w-sm text-xs text-ink-400">
-                {active.length
-                  ? 'Open Cameras and choose which feeds to watch in this window.'
-                  : emptyHint ?? 'Add an active camera in Camera Management.'}
+                {active.length ? 'Open Cameras and choose which feeds to watch in this window.' : 'Add an active camera in Camera Management.'}
               </p>
             </div>
           ) : (

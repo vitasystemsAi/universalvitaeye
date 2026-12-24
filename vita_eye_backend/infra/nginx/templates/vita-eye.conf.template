@@ -20,7 +20,7 @@ upstream vita_backend {
 }
 
 upstream vita_frontend {
-    server frontend:3002;
+    server frontend:3001;
     keepalive 16;
 }
 

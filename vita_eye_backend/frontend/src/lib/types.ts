@@ -94,7 +94,6 @@ export interface CurrentUser {
 }
 
 export type EventType = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN';
-export type PersonStatus = 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
 export type ReviewStatus = 'NEW' | 'ACKNOWLEDGED' | 'INVESTIGATING' | 'RESOLVED';
 export type Resolution =
   | 'AUTHORIZED_VISITOR'
@@ -108,8 +107,6 @@ export type Resolution =
 export interface EventSummary {
   id: string;
   eventType: EventType;
-  /** Standing of the matched person when the face was seen. Null for unrecognized faces. */
-  personStatus?: PersonStatus | null;
   confidenceScore: number | null;
   qualityScore: number | null;
   eventTimestamp: string;
@@ -140,6 +137,7 @@ export interface EventDetail extends EventSummary {
   notes: Array<{ id: string; note: string; createdAt: string; author: { id: string; name: string } | null }>;
 }
 
+export type PersonStatus = 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
 export type EnrollmentStatus = 'PENDING' | 'ENROLLED' | 'FAILED' | 'REVOKED';
 export type LegalBasis = 'CONSENT' | 'EMPLOYMENT' | 'LEGAL_OBLIGATION' | 'LEGITIMATE_USE' | 'OTHER';
 
@@ -160,8 +158,6 @@ export interface Person {
   canDiscard?: boolean;
   canDelete: boolean;
   deleteAvailableAt: string | null;
-  /** Last standing synced from Vita Stay, when this hostel is linked. */
-  vitaStay?: { status: PersonStatus; reason: string | null; changedAt: string | null } | null;
   createdAt: string;
   updatedAt: string;
   /** Enrollment shots returned with the registration list. */
@@ -208,12 +204,6 @@ export interface CameraSchedule {
   timezone: string;
 }
 
-/** Polygon in 0..1 coordinates of the unmirrored camera picture. */
-export interface DetectionZone {
-  name: string;
-  points: Array<[number, number]>;
-}
-
 export interface Camera {
   id: string;
   cameraName: string;
@@ -226,7 +216,6 @@ export interface Camera {
   isActive: boolean;
   monitoringEnabled: boolean;
   schedule: CameraSchedule | null;
-  detectionZones: DetectionZone[] | null;
   withinSchedule: boolean;
   samplingFps: number;
   lastError: string | null;
@@ -243,9 +232,6 @@ export interface FrameFace {
   label: FaceLabel;
   personId: string | null;
   personName: string | null;
-  personStatus?: PersonStatus | null;
-  /** Ready-made live label, e.g. "Ravi · Suspended" or "Unrecognized". */
-  caption?: string | null;
   similarity: number | null;
   quality: number;
 }
@@ -256,7 +242,7 @@ export interface FrameAck {
   error?: string;
   frameSize?: [number, number];
   events?: number;
-  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' | 'KNOWN'; personStatus?: PersonStatus | null }>;
+  alerts?: Array<{ id: string; eventType: 'UNKNOWN' | 'UNCERTAIN' }>;
   faces?: FrameFace[];
 }
 
@@ -276,12 +262,6 @@ export interface AppNotification {
   readAt: string | null;
   createdAt: string;
   recipient?: { id: string; name: string; email: string } | null;
-  /** Linked detection classification when the alert came from an event. */
-  eventType?: EventType | null;
-  evidenceId?: string | null;
-  faceEvidenceId?: string | null;
-  sceneEvidenceId?: string | null;
-  evidenceExpired?: boolean;
 }
 
 export interface NotificationSettings {

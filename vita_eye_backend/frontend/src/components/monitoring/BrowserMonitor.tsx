@@ -8,10 +8,9 @@ import { Badge, Button, Field, Select } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { registerPreviewSurface } from '@/lib/localRecordings/surfaces';
 import { isCameraBusyError, useMonitor, type MonitorStatus } from '@/lib/monitor';
 import { useSocket } from '@/lib/socket';
-import { isLocalCamera, type Camera, type DetectionZone, type FrameFace } from '@/lib/types';
+import { isLocalCamera, type Camera, type FrameFace } from '@/lib/types';
 import { listVideoInputs, splitVideoInputs } from '@/lib/usbCameras';
 
 const PILL: Partial<Record<MonitorStatus, { text: string; className: string }>> = {
@@ -20,52 +19,25 @@ const PILL: Partial<Record<MonitorStatus, { text: string; className: string }>> 
   paused: { text: 'PAUSED · OUTSIDE SCHEDULE', className: 'bg-sky-700/90' },
 };
 
-function FaceOverlay({
-  frameSize,
-  faces,
-  fit,
-  mirror = false,
-  zones,
-}: {
-  frameSize: [number, number];
-  faces: FrameFace[];
-  fit: 'stretch' | 'contain';
-  mirror?: boolean;
-  zones?: DetectionZone[] | null;
-}) {
+function FaceOverlay({ frameSize, faces, fit, mirror = false }: { frameSize: [number, number]; faces: FrameFace[]; fit: 'stretch' | 'contain'; mirror?: boolean }) {
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${frameSize[0]} ${frameSize[1]}`}
       preserveAspectRatio={fit === 'contain' ? 'xMidYMid meet' : 'none'}
     >
-      {zones?.map((zone, i) => (
-        <polygon
-          key={`zone-${i}`}
-          points={zone.points.map(([x, y]) => `${(mirror ? 1 - x : x) * frameSize[0]},${y * frameSize[1]}`).join(' ')}
-          fill="none"
-          stroke="#7dd3fc"
-          strokeOpacity="0.75"
-          strokeWidth={Math.max(1.5, frameSize[0] / 480)}
-          strokeDasharray={`${frameSize[0] / 90} ${frameSize[0] / 140}`}
-        />
-      ))}
       {faces.map((f) => {
         const [, y, w, h] = f.bbox;
         const x = mirror ? frameSize[0] - f.bbox[0] - w : f.bbox[0];
-        const restricted = f.label === 'KNOWN' && (f.personStatus === 'SUSPENDED' || f.personStatus === 'INACTIVE');
-        const color = restricted ? (f.personStatus === 'SUSPENDED' ? '#fbbf24' : '#94a3b8') : FACE_COLORS[f.label];
-        const standing = f.personStatus === 'SUSPENDED' ? ' · Suspended' : f.personStatus === 'INACTIVE' ? ' · Inactive' : '';
-        const label =
-          f.caption?.trim() ||
-          (f.label === 'KNOWN' && f.personName ? `${f.personName}${standing}` : FACE_LABELS[f.label]);
-        const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' && !f.caption ? ` ${f.similarity.toFixed(2)}` : '';
-        const fs = Math.max(14, frameSize[0] / 48);
+        const color = FACE_COLORS[f.label];
+        const label = f.label === 'KNOWN' && f.personName ? f.personName : FACE_LABELS[f.label];
+        const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' ? ` ${f.similarity.toFixed(2)}` : '';
+        const fs = Math.max(12, frameSize[0] / 55);
         return (
           <g key={f.trackId}>
-            <rect x={x} y={y} width={w} height={h} fill="none" stroke={color} strokeWidth={Math.max(3, frameSize[0] / 280)} rx="4" />
-            <rect x={x} y={Math.max(0, y - fs * 1.7)} width={Math.max(w, (label.length + sim.length) * fs * 0.58)} height={fs * 1.55} fill={color} opacity="0.95" rx="3" />
-            <text x={x + fs * 0.3} y={Math.max(fs * 1.15, y - fs * 0.4)} fontSize={fs} fill="#05080f" fontWeight="700" fontFamily="system-ui, sans-serif">
+            <rect x={x} y={y} width={w} height={h} fill="none" stroke={color} strokeWidth={Math.max(2, frameSize[0] / 320)} rx="4" />
+            <rect x={x} y={Math.max(0, y - fs * 1.6)} width={Math.max(w, (label.length + sim.length) * fs * 0.62)} height={fs * 1.5} fill={color} opacity="0.9" rx="3" />
+            <text x={x + fs * 0.3} y={Math.max(fs * 1.1, y - fs * 0.45)} fontSize={fs} fill="#05080f" fontWeight="600" fontFamily="system-ui, sans-serif">
               {label}
               {sim}
             </text>
@@ -101,7 +73,7 @@ function useSmoothFaces(faces: FrameFace[]): FrameFace[] {
           if (Math.abs(next - value) > 0.6) moved = true;
           return next;
         }) as FrameFace['bbox'];
-        if (old.label !== face.label || old.personName !== face.personName || old.personStatus !== face.personStatus || old.similarity !== face.similarity) moved = true;
+        if (old.label !== face.label || old.personName !== face.personName || old.similarity !== face.similarity) moved = true;
         return { ...face, bbox };
       });
       shownRef.current = blended;
@@ -200,9 +172,6 @@ export function RemotePreview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const epoch = useRef(0);
   const facesKey = useRef('');
-  const facesEmptySince = useRef<number | null>(null);
-  /** Hold last boxes through brief AI misses; clear after the person has actually left. */
-  const FACE_HOLD_MS = 2500;
 
   const [faces, setFaces] = useState<FrameFace[]>([]);
   const [frameSize, setFrameSize] = useState<[number, number] | null>(null);
@@ -215,7 +184,6 @@ export function RemotePreview({
     setFaces([]);
     setFrameSize(null);
     facesKey.current = '';
-    facesEmptySince.current = null;
   }, []);
 
   useEffect(() => {
@@ -257,25 +225,12 @@ export function RemotePreview({
         canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
         bitmap.close();
         setHasFrame(true);
-        if (payload.frameSize) {
-          setFrameSize(payload.frameSize);
-          // Keep the last good boxes when a preview arrives with no faces — brief misses used to
-          // wipe the overlay while the person was still clearly in the live JPEG.
-          if (payload.faces?.length) {
-            facesEmptySince.current = null;
-            const key = payload.faces.map((face) => `${face.trackId}:${face.label}:${face.bbox.join(',')}:${face.personName ?? ''}`).join('|');
-            if (key !== facesKey.current) {
-              facesKey.current = key;
-              setFaces(payload.faces);
-            }
-          } else if (facesKey.current) {
-            const started = facesEmptySince.current ?? Date.now();
-            facesEmptySince.current = started;
-            if (Date.now() - started >= FACE_HOLD_MS) {
-              facesKey.current = '';
-              facesEmptySince.current = null;
-              setFaces([]);
-            }
+        if (payload.faces && payload.frameSize) {
+          const key = payload.faces.map((face) => `${face.trackId}:${face.label}:${face.bbox.join(',')}:${face.personName ?? ''}`).join('|');
+          if (key !== facesKey.current) {
+            facesKey.current = key;
+            setFaces(payload.faces);
+            setFrameSize(payload.frameSize);
           }
         }
         pump();
@@ -311,24 +266,13 @@ export function RemotePreview({
     if (!camera?.monitoringEnabled) clearFrame();
   }, [camera?.monitoringEnabled, clearFrame]);
 
-  const facesRef = useRef(faces);
-  facesRef.current = faces;
-  useEffect(() => {
-    if (!camera) return;
-    return registerPreviewSurface(camera.id, {
-      getCanvas: () => canvasRef.current,
-      getFaces: () => facesRef.current,
-      mirror: camera.cameraType === 'BROWSER',
-    });
-  }, [camera]);
-
   if (!camera) return <div className="absolute inset-0 bg-black" />;
 
   const waiting = !hasFrame;
   return (
     <div className={fill || bare ? `absolute inset-0 ${waiting && passthrough ? 'pointer-events-none' : 'bg-black'}` : 'relative aspect-video w-full overflow-hidden bg-black'}>
       <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${camera.cameraType === 'BROWSER' ? 'scale-x-[-1]' : ''} ${waiting ? 'invisible' : ''}`} />
-      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit="contain" mirror={camera.cameraType === 'BROWSER'} zones={camera.detectionZones} />}
+      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit="contain" mirror={camera.cameraType === 'BROWSER'} />}
       {hasFrame && !bare && (
         <span className="absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1.5 text-sm font-semibold text-white">
           <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE · {camera.cameraName}
@@ -379,22 +323,11 @@ export function BrowserStage({ camera, mirror = true }: { camera: Camera; mirror
   const smoothFaces = useSmoothFaces(showVideo ? faces : []);
   const { videoRef, canvasRef } = useCameraCanvas(stream, showVideo);
 
-  const facesRef = useRef(smoothFaces);
-  facesRef.current = smoothFaces;
-  useEffect(() => {
-    if (!mine || !showVideo) return;
-    return registerPreviewSurface(camera.id, {
-      getCanvas: () => canvasRef.current,
-      getFaces: () => facesRef.current,
-      mirror,
-    });
-  }, [camera.id, mine, mirror, showVideo]);
-
   return (
     <div className="absolute inset-0 bg-black">
       <video ref={videoRef} playsInline muted className="pointer-events-none absolute h-px w-px opacity-0" />
       <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${mirror ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'invisible'}`} />
-      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="contain" mirror={mirror} zones={camera.detectionZones} />}
+      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="contain" mirror={mirror} />}
       {!showVideo && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ink-500">
           <CameraIcon className="h-8 w-8" />
@@ -573,7 +506,7 @@ export function BrowserMonitor({
       <div className="relative overflow-hidden rounded-xl border border-ink-700 bg-black">
         <video ref={videoRef} playsInline muted className="pointer-events-none absolute h-px w-px opacity-0" />
         <canvas ref={canvasRef} className={`block h-auto max-h-[70vh] w-full object-contain ${mirrorPreview ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'hidden'}`} />
-        {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="stretch" mirror={mirrorPreview} zones={camera?.detectionZones} />}
+        {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="stretch" mirror={mirrorPreview} />}
         {!showVideo && (
           <div className="flex aspect-video flex-col items-center justify-center gap-2 text-center text-ink-400">
             <CameraIcon className="h-10 w-10" />
@@ -612,7 +545,7 @@ export function BrowserMonitor({
       </div>
       {!tile && (
         <p className="text-xs text-ink-400">
-          Once started, monitoring keeps running on this device — through sign-out, session expiry, page changes, network drops and power cuts — until Stop is pressed. It resumes automatically when this browser comes back (reload, restored tab, or power restored). Frames are analysed on the server and are not stored; only confirmed events are recorded with an encrypted face close-up and full photo. Keep Chrome/Edge set to reopen this page after restart for unattended sites.
+          Once started, monitoring keeps running on this device — through sign-out, session expiry, page changes and network drops — until Stop is pressed, and resumes automatically if the page is reloaded. Frames are analysed on the server and are not stored; only confirmed events are recorded with an encrypted face close-up and full photo. Keep this browser open; closing it pauses monitoring until it is reopened.
         </p>
       )}
     </div>

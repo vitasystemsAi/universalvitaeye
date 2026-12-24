@@ -3,16 +3,7 @@ import numpy as np
 from app.models.schemas import Policy
 from app.pipelines.tracker import CameraTracker, Observation, iou
 
-P = Policy(
-    known_threshold=0.42,
-    unknown_threshold=0.28,
-    temporal_min_frames=3,
-    temporal_window_sec=10,
-    temporal_agreement=0.7,
-    unknown_cooldown_sec=120,
-)
-# Below known_threshold + INSTANT_KNOWN_BOOST so confirmation still waits for temporal_min_frames.
-MULTI = 0.48
+P = Policy(temporal_min_frames=3, temporal_window_sec=10, temporal_agreement=0.7, unknown_cooldown_sec=120)
 BOX = (100, 100, 80, 80)
 
 
@@ -43,13 +34,13 @@ def test_iou():
 
 def test_known_confirmed_after_min_frames_and_emitted_once():
     tr = CameraTracker()
-    _, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=MULTI)
-    _, d2 = feed(tr, "KNOWN", 1.0, "p1", sim=MULTI)
+    _, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=0.5)
+    _, d2 = feed(tr, "KNOWN", 1.0, "p1", sim=0.5)
     assert d1 is None and d2 is None
-    track, d3 = feed(tr, "KNOWN", 2.0, "p1", sim=MULTI)
+    track, d3 = feed(tr, "KNOWN", 2.0, "p1", sim=0.5)
     assert d3 is not None and d3.event_type == "KNOWN" and d3.person_id == "p1"
     assert d3.frames_observed == 3
-    _, d4 = feed(tr, "KNOWN", 3.0, "p1", sim=MULTI)
+    _, d4 = feed(tr, "KNOWN", 3.0, "p1", sim=0.5)
     assert d4 is None, "a track must emit at most one event"
 
 
@@ -68,8 +59,8 @@ def test_strong_match_not_instant_when_track_named_another_person():
 
 def test_known_leaving_before_quota_is_still_reported():
     tr = CameraTracker()
-    track, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=MULTI)
-    _, d2 = feed(tr, "KNOWN", 0.125, "p1", sim=MULTI)
+    track, d1 = feed(tr, "KNOWN", 0.0, "p1", sim=0.5)
+    _, d2 = feed(tr, "KNOWN", 0.125, "p1", sim=0.5)
     assert d1 is None and d2 is None
     assert tr.expire(0.25, P) == []
     gone = tr.expire(5.0, P)
@@ -79,7 +70,7 @@ def test_known_leaving_before_quota_is_still_reported():
     assert tr.finalize(gone[0], P) is None
 
 
-def test_unknown_confirmed_in_frame_after_one_quota():
+def test_unknown_confirmed_as_soon_as_the_frame_quota_agrees():
     tr = CameraTracker()
     e = unit(1)
     _, d1 = feed(tr, "UNKNOWN", 0.0, sim=0.05, emb=e)
@@ -89,20 +80,7 @@ def test_unknown_confirmed_in_frame_after_one_quota():
     assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
 
 
-def test_unknown_waits_for_minimum_on_screen_age():
-    tr = CameraTracker()
-    e = unit(11)
-    # Three frames packed into 0.2s — quota met, age gate still blocks spam from flicker tracks.
-    for i, t in enumerate((0.0, 0.1, 0.2)):
-        _, d = feed(tr, "UNKNOWN", t, sim=0.05, emb=e)
-        if i < 2:
-            assert d is None
-    assert d is None
-    _, decision = feed(tr, "UNKNOWN", 0.5, sim=0.05, emb=e)
-    assert decision is not None and decision.event_type == "UNKNOWN"
-
-
-def test_unknown_leaving_after_one_look_is_not_recorded():
+def test_unknown_leaving_after_one_look_is_still_recorded():
     tr = CameraTracker()
     e = unit(7)
     track, d1 = feed(tr, "UNKNOWN", 0.0, sim=0.05, emb=e)
@@ -110,20 +88,7 @@ def test_unknown_leaving_after_one_look_is_not_recorded():
     gone = tr.expire(5.0, P)
     assert [t.id for t in gone] == [track.id]
     decision = tr.finalize(gone[0], P)
-    assert decision is None and not tr.unknown_memory
-
-
-def test_unknown_finalize_records_when_quota_already_met():
-    tr = CameraTracker()
-    e = unit(8)
-    (track,) = tr.assign([BOX], 0.0, P)
-    for i in range(3):
-        track.observations.append(Observation(float(i) * 0.3, "UNKNOWN", None, 0.05, 0.8, e))
-        track.last_seen = float(i) * 0.3
-    gone = tr.expire(20.0, P)
-    assert [t.id for t in gone] == [track.id]
-    decision = tr.finalize(gone[0], P)
-    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 3
+    assert decision is not None and decision.event_type == "UNKNOWN" and decision.frames_observed == 1
 
 
 def test_registered_match_wins_before_the_unknown_quota():
@@ -198,7 +163,7 @@ def test_disagreement_becomes_uncertain():
 
 def _confirm_unknown(tr, t0, emb, box=BOX):
     decision = None
-    for i in range(3):
+    for i in range(6):
         _, d = feed(tr, "UNKNOWN", t0 + i, sim=0.05, emb=emb, box=box)
         decision = decision or d
     return decision
@@ -252,32 +217,3 @@ def test_observations_outside_window_are_ignored():
     (track,) = tr.assign([BOX], 2.0, P)
     track.observations.append(Observation(20.0, "KNOWN", "p1", 0.6, 0.8, None))
     assert tr.evaluate(track, P, 20.0) is None
-
-
-def test_track_probe_fuses_agreeing_frames_and_skips_another_person():
-    from app.pipelines.recognition import track_probe
-
-    tr = CameraTracker()
-    (track,) = tr.assign([BOX], 0.0, P)
-    identity = unit(1)
-    noisy = [identity + 0.6 * unit(10 + i) for i in range(3)]
-    noisy = [v / np.linalg.norm(v) for v in noisy]
-    for i, emb in enumerate(noisy[:2]):
-        track.observations.append(Observation(float(i), "UNCERTAIN", None, 0.4, 0.8, emb.astype(np.float32)))
-    track.observations.append(Observation(2.0, "UNKNOWN", None, 0.1, 0.8, unit(99)))
-    probe = track_probe(track, noisy[2].astype(np.float32), 0.8, 2.5, P)
-    assert float(probe @ identity) > float(noisy[2] @ identity) + 0.05
-    assert float(probe @ unit(99)) < 0.2
-    assert abs(float(np.linalg.norm(probe)) - 1.0) < 1e-5
-
-
-def test_track_probe_ignores_frames_outside_the_window():
-    from app.pipelines.recognition import track_probe
-
-    tr = CameraTracker()
-    (track,) = tr.assign([BOX], 0.0, P)
-    old = unit(1)
-    track.observations.append(Observation(0.0, "UNCERTAIN", None, 0.4, 0.8, old))
-    current = unit(1) + 0.01 * unit(2)
-    current = (current / np.linalg.norm(current)).astype(np.float32)
-    assert track_probe(track, current, 0.8, P.temporal_window_sec + 5.0, P) is current

@@ -20,6 +20,18 @@ export function resolveStorage(reference: string): string {
   return full;
 }
 
+/** True when the encrypted file is still on disk. A missing file is a retention gap, not a server fault. */
+async function evidenceOnDisk(reference: string): Promise<boolean> {
+  try {
+    await fs.access(resolveStorage(reference));
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw err;
+  }
+}
+
 /** Writes an encrypted evidence file; returns the reference to persist plus a cleanup hook. */
 export async function writeEvidenceFile(organizationId: string, jpeg: Buffer) {
   const id = crypto.randomUUID();
@@ -69,7 +81,8 @@ async function loadAuthorized(ctx: AuthContext, evidenceId: string) {
 }
 
 export async function issueEvidenceUrl(ctx: AuthContext, evidenceId: string, ip: string | null) {
-  const { event } = await loadAuthorized(ctx, evidenceId);
+  const { ev, event } = await loadAuthorized(ctx, evidenceId);
+  if (!(await evidenceOnDisk(ev.storageReference))) throw new AppError(404, 'EVIDENCE_MISSING', 'Evidence file is no longer available');
   const exp = Math.floor(Date.now() / 1000) + env.EVIDENCE_URL_TTL_SECONDS;
   const token = signToken({ e: evidenceId, u: ctx.userId, o: ctx.organizationId, x: exp }, env.EVIDENCE_URL_SECRET);
   await audit({
@@ -89,9 +102,8 @@ export async function issueEvidenceUrl(ctx: AuthContext, evidenceId: string, ip:
  * site scope, expired, missing) is silently omitted rather than failing the whole batch.
  */
 export async function issueEvidenceUrls(ctx: AuthContext, evidenceIds: string[], ip: string | null) {
-  const rows = await EventEvidence.findAll({
+  const rows = await EventEvidence.scope('withStorage').findAll({
     where: { id: { [Op.in]: evidenceIds } },
-    attributes: ['id', 'expiresAt'],
     include: [{ model: DetectionEvent, as: 'event', attributes: ['id', 'organizationId', 'eventType'], include: [{ model: Camera, as: 'camera', paranoid: false }] }],
   });
   const now = new Date();
@@ -101,6 +113,7 @@ export async function issueEvidenceUrls(ctx: AuthContext, evidenceIds: string[],
     const event = (ev as unknown as { event?: DetectionEvent }).event;
     if (!event || event.eventType === 'KNOWN' || event.organizationId !== ctx.organizationId || !cameraInScope(ctx, event.camera ?? null)) continue;
     if (ev.expiresAt && ev.expiresAt < now) continue;
+    if (!(await evidenceOnDisk(ev.storageReference))) continue;
     const token = signToken({ e: ev.id, u: ctx.userId, o: ctx.organizationId, x: exp }, env.EVIDENCE_URL_SECRET);
     urls[ev.id] = { url: `/api/v1/evidence/download?token=${encodeURIComponent(token)}`, expiresAt: new Date(exp * 1000) };
   }
@@ -124,7 +137,16 @@ export async function readEvidence(ctx: AuthContext, token: string, ip: string |
     throw new AppError(403, 'EVIDENCE_LINK_INVALID', 'Evidence link is invalid or has expired');
   }
   const { ev, event } = await loadAuthorized(ctx, payload.e);
-  const blob = await fs.readFile(resolveStorage(ev.storageReference));
+  let blob: Buffer;
+  try {
+    blob = await fs.readFile(resolveStorage(ev.storageReference));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      logger.warn({ evidenceId: ev.id }, 'Evidence file missing on disk');
+      throw new AppError(404, 'EVIDENCE_MISSING', 'Evidence file is no longer available');
+    }
+    throw err;
+  }
   const plain = cipher.decryptBuffer(blob, aad(ev.id));
   if (sha256(plain) !== ev.contentHash) {
     logger.error({ evidenceId: ev.id }, 'Evidence integrity check failed');
