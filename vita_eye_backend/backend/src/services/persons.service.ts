@@ -17,6 +17,7 @@ import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
 import { fetchStayTenant, fetchStayTenants } from './vitaStayLink';
 import { mobileDigits, stayTenantReady } from './vitaStayLinkCode';
+import { notifyStayOfEnrollment } from './vitaStaySync.service';
 
 const MAX_TEMPLATES_PER_PERSON = 10;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -455,7 +456,6 @@ export async function enroll(
   await removePortraitFiles(retired);
   await galleryChanged(ctx.organizationId);
   try {
-    const { notifyStayOfEnrollment } = await import('./vitaStaySync.service');
     await notifyStayOfEnrollment(ctx.organizationId, id);
   } catch (err) {
     logger.warn({ err: (err as Error).message, personId: id }, 'Stay enrollment callback failed; Sync now can copy the face later');

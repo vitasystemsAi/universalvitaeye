@@ -8,6 +8,7 @@ import { applyStayEvent, verifyStaySignature } from '../services/vitaStayEvents'
 import { embedFace, policyFrom } from '../services/ai.client';
 import { applyStayStandings, eraseLinkedHostel, listStayEnrollments, pullAndApplyStandings, rotateLinkedCode } from '../services/vitaStaySync.service';
 import { LINK_CODE } from '../services/vitaStayLinkCode';
+import { Organization } from '../models';
 
 const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
@@ -117,7 +118,6 @@ r.post('/standings', requireLinkKey, async (req, res, next) => {
     const standings = Array.isArray(req.body?.standings) ? req.body.standings : null;
     const result = standings
       ? await (async () => {
-        const { Organization } = await import('../models/Organization');
         const org = await Organization.findOne({ where: { vitaStayLinkCode: code } });
         if (!org) throw new AppError(404, 'NOT_FOUND', 'This hostel is not linked to Vita Eye');
         return applyStayStandings(org.id, standings);
