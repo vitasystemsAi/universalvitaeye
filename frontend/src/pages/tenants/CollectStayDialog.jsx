@@ -21,6 +21,7 @@ import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { METHOD_LABELS } from '../rent/rentUtils';
+import SplitPaymentFields, { newSplit, splitError, splitPayload, splitTotal } from '../rent/SplitPaymentFields';
 import DateField from '../../components/common/DateField';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 
@@ -55,9 +56,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
 
   // Section 1: Rent Due
   const [invoiceId, setInvoiceId] = useState('');
-  const [rentAmount, setRentAmount] = useState('');
-  const [rentMethod, setRentMethod] = useState('cash');
-  const [rentReference, setRentReference] = useState('');
+  const [rentSplits, setRentSplits] = useState(() => [newSplit()]);
   const [rentPaidDate, setRentPaidDate] = useState(dayjs().format('YYYY-MM-DD'));
 
   // Section 2: New Record Payment (Optional)
@@ -93,9 +92,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
     if (!open) return;
     const first = openInvoices[0];
     setInvoiceId(first ? String(first.id) : '');
-    setRentAmount(first ? String(balanceOf(first)) : '');
-    setRentMethod('cash');
-    setRentReference('');
+    setRentSplits([newSplit(first ? balanceOf(first) : '')]);
     setRentPaidDate(dayjs().format('YYYY-MM-DD'));
 
     setNewNote('');
@@ -108,7 +105,8 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
   const selectedInvoice = openInvoices.find((row) => String(row.id) === String(invoiceId)) || null;
   const selectedBalance = selectedInvoice ? balanceOf(selectedInvoice) : 0;
 
-  const parsedRent = rentAmount !== '' ? Number(rentAmount) : 0;
+  const parsedRent = selectedInvoice ? splitTotal(rentSplits) : 0;
+  const rentProblem = selectedInvoice ? splitError(rentSplits, selectedBalance) : '';
   const parsedNew = newAmount !== '' ? Number(newAmount) : 0;
   const collectingTotal = Math.round(((parsedRent > 0 ? parsedRent : 0) + (parsedNew > 0 ? parsedNew : 0)) * 100) / 100;
 
@@ -117,15 +115,9 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
       enqueueSnackbar('Enter valid payment amounts', { variant: 'warning' });
       return;
     }
-    if (parsedRent > 0) {
-      if (!selectedInvoice) {
-        enqueueSnackbar('Choose a rent due invoice to collect', { variant: 'warning' });
-        return;
-      }
-      if (parsedRent - selectedBalance > 0.009) {
-        enqueueSnackbar(`Rent due amount cannot exceed ${formatCurrency(selectedBalance)}`, { variant: 'warning' });
-        return;
-      }
+    if (rentProblem) {
+      enqueueSnackbar(rentProblem, { variant: 'warning' });
+      return;
     }
     if (!(parsedRent > 0) && !(parsedNew > 0)) {
       enqueueSnackbar('Enter a rent due amount or an optional new payment amount', { variant: 'warning' });
@@ -138,9 +130,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
       ...(parsedRent > 0 ? {
         rent_due: {
           payment_id: selectedInvoice.id,
-          paid_amount: parsedRent,
-          payment_method: rentMethod,
-          payment_reference: rentReference.trim(),
+          payments: splitPayload(rentSplits),
           paid_date: rentPaidDate,
         },
       } : {}),
@@ -235,7 +225,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
                     const id = event.target.value;
                     setInvoiceId(id);
                     const row = openInvoices.find((item) => String(item.id) === String(id));
-                    setRentAmount(row ? String(balanceOf(row)) : '');
+                    setRentSplits([newSplit(row ? balanceOf(row) : '')]);
                   }}
                 >
                   {openInvoices.map((row) => (
@@ -246,43 +236,19 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
                 </TextField>
               </Grid>
               <Grid item xs={12} md={6}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="Amount to Collect (₹)"
-                  type="number"
-                  value={rentAmount}
-                  onChange={(event) => setRentAmount(event.target.value)}
-                  inputProps={{ min: 0, max: selectedBalance, step: '0.01' }}
-                  helperText={selectedInvoice ? `Max balance: ${formatCurrency(selectedBalance)}. Leave blank or 0 to skip.` : ''}
-                />
-              </Grid>
-              <Grid item xs={12} sm={4}>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  label="Method"
-                  value={rentMethod}
-                  onChange={(event) => setRentMethod(event.target.value)}
-                >
-                  {Object.entries(METHOD_LABELS).map(([value, label]) => (
-                    <MenuItem key={value} value={value}>{label}</MenuItem>
-                  ))}
-                </TextField>
-              </Grid>
-              <Grid item xs={12} sm={4}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="Reference"
-                  value={rentReference}
-                  onChange={(event) => setRentReference(event.target.value)}
-                  placeholder="UPI / Txn ID"
-                />
-              </Grid>
-              <Grid item xs={12} sm={4}>
                 <DateField label="Date" value={rentPaidDate} onChange={setRentPaidDate} size="small" />
+              </Grid>
+              <Grid item xs={12}>
+                <SplitPaymentFields
+                  rows={rentSplits}
+                  onChange={setRentSplits}
+                  balance={selectedBalance}
+                  size="small"
+                  disabled={saving}
+                />
+                <Typography variant="caption" color="text.secondary">
+                  Leave the amount blank or 0 to skip rent due.
+                </Typography>
               </Grid>
             </Grid>
           )}
@@ -368,7 +334,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
 
       <DialogActions sx={{ px: 3, py: 1.5 }}>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="contained" disabled={saving || !(collectingTotal > 0)} onClick={handleSubmit}>
+        <Button variant="contained" disabled={saving || !(collectingTotal > 0) || Boolean(rentProblem)} onClick={handleSubmit}>
           {saving ? 'Saving...' : collectingTotal > 0 ? `Collect ${formatCurrency(collectingTotal)}` : 'Collect'}
         </Button>
       </DialogActions>

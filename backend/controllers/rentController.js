@@ -10,6 +10,9 @@ const {
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   applyCollection,
+  normalizeSplits,
+  sumSplits,
+  applySplitCollection,
 } = require('../services/rentCollect');
 const METHOD_BY_LABEL = Object.fromEntries(Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => [label, key]));
 const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
@@ -474,9 +477,17 @@ exports.collectStay = async (req, res, next) => {
   const rentDueInput = req.body.rent_due && typeof req.body.rent_due === 'object' ? req.body.rent_due : null;
   const newPaymentInput = req.body.new_payment && typeof req.body.new_payment === 'object' ? req.body.new_payment : null;
 
-  const rentPaid = rentDueInput && rentDueInput.paid_amount !== '' && rentDueInput.paid_amount != null
-    ? round2(rentDueInput.paid_amount)
-    : 0;
+  let rentSplits = null;
+  try {
+    rentSplits = normalizeSplits(rentDueInput?.payments);
+  } catch (err) {
+    return error(res, err.message, err.statusCode || 400);
+  }
+  let rentPaid = 0;
+  if (rentSplits) rentPaid = sumSplits(rentSplits);
+  else if (rentDueInput && rentDueInput.paid_amount !== '' && rentDueInput.paid_amount != null) {
+    rentPaid = round2(rentDueInput.paid_amount);
+  }
   const newAmount = newPaymentInput && newPaymentInput.amount !== '' && newPaymentInput.amount != null
     ? round2(newPaymentInput.amount)
     : 0;
@@ -527,11 +538,13 @@ exports.collectStay = async (req, res, next) => {
         await t.rollback();
         return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
       }
-      rentResult = await applyCollection({
+      rentResult = await applySplitCollection({
         paymentId: target.id,
-        paidAmount: rentPaid,
-        method: rentDueInput.payment_method,
-        reference: rentDueInput.payment_reference,
+        splits: rentSplits || [{
+          amount: rentPaid,
+          method: rentDueInput.payment_method,
+          reference: rentDueInput.payment_reference,
+        }],
         collectedBy: req.user.id,
         paidDate: rentDueInput.paid_date,
         transaction: t,
@@ -607,7 +620,13 @@ exports.collectPayment = async (req, res, next) => {
     return error(res, 'Cannot collect payment for a deleted tenant', 400);
   }
   const remaining = Math.max(0, Number(located.payment.total_amount || 0) - Number(located.payment.paid_amount || 0));
-  const requested = parseFloat(req.body.paid_amount);
+  let splits = null;
+  try {
+    splits = normalizeSplits(req.body.payments);
+  } catch (err) {
+    return error(res, err.message, err.statusCode || 400);
+  }
+  const requested = splits ? sumSplits(splits) : parseFloat(req.body.paid_amount);
   if (!Number.isFinite(requested) || requested <= 0) {
     return error(res, 'Collected amount must be greater than 0', 400);
   }
@@ -616,11 +635,13 @@ exports.collectPayment = async (req, res, next) => {
   }
   const t = await located.sequelize.transaction();
   try {
-    const result = await applyCollection({
+    const result = await applySplitCollection({
       paymentId: req.params.id,
-      paidAmount: parseFloat(req.body.paid_amount),
-      method: req.body.payment_method,
-      reference: req.body.payment_reference,
+      splits: splits || [{
+        amount: requested,
+        method: req.body.payment_method,
+        reference: req.body.payment_reference,
+      }],
       collectedBy: req.user.id,
       paidDate: req.body.paid_date,
       transaction: t,

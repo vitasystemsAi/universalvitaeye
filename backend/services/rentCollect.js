@@ -109,6 +109,60 @@ const applyCollection = async ({
   return { payment, duplicate: false, alreadyPaid: false };
 };
 
+const badRequest = (message, statusCode = 400) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+};
+
+const MAX_SPLITS = 5;
+
+/** Validated split rows, or null when the caller sent a plain single payment. */
+const normalizeSplits = (raw) => {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw) || !raw.length) throw badRequest('Add at least one payment');
+  if (raw.length > MAX_SPLITS) throw badRequest(`A payment can be split at most ${MAX_SPLITS} ways`);
+  const seen = new Set();
+  return raw.map((row) => {
+    const amount = round2(row?.amount);
+    if (!(amount > 0)) throw badRequest('Each split amount must be greater than 0');
+    if (!PAYMENT_METHODS.includes(row.method)) throw badRequest('Choose a valid payment method for each split');
+    const reference = String(row.reference || '').trim();
+    const key = reference.toLowerCase();
+    if (key && seen.has(key)) throw badRequest('Each split needs its own reference number');
+    if (key) seen.add(key);
+    return { method: row.method, amount, reference };
+  });
+};
+
+const sumSplits = (splits) => round2(splits.reduce((sum, row) => sum + row.amount, 0));
+
+/** Record every split as its own ledger row. The caller's transaction makes it all-or-nothing. */
+const applySplitCollection = async ({ splits, ...common }) => {
+  let result = null;
+  for (const split of splits) {
+    result = await applyCollection({
+      ...common,
+      paidAmount: split.amount,
+      method: split.method,
+      reference: split.reference,
+    });
+    if (splits.length > 1 && (result.duplicate || result.alreadyPaid)) {
+      throw badRequest(result.duplicate
+        ? `Reference ${split.reference} is already recorded on this invoice`
+        : 'Invoice is already paid', 409);
+    }
+  }
+  if (splits.length > 1) {
+    const primary = [...splits].sort((a, b) => b.amount - a.amount)[0];
+    await result.payment.update({
+      payment_method: primary.method,
+      payment_reference: splits.map((row) => row.reference).filter(Boolean).join(', ').slice(0, 255) || null,
+    }, { transaction: common.transaction });
+  }
+  return result;
+};
+
 module.exports = {
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -117,4 +171,7 @@ module.exports = {
   remainingOf,
   mapGatewayMethod,
   applyCollection,
+  normalizeSplits,
+  sumSplits,
+  applySplitCollection,
 };

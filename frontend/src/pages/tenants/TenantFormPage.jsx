@@ -490,8 +490,8 @@ const TenantFormPage = () => {
       });
 
       if (isEdit) {
-        await api.put(`/tenants/${id}`, payload, { params: tenantScope });
-        enqueueSnackbar('Tenant updated successfully', { variant: 'success' });
+        const { data } = await api.put(`/tenants/${id}`, payload, { params: tenantScope });
+        enqueueSnackbar(data?.message || 'Tenant updated successfully', { variant: 'success' });
         navigate(withDemo('/tenants'));
       } else {
         const { data } = await api.post('/tenants', payload);
