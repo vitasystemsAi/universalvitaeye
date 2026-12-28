@@ -82,6 +82,24 @@ describe('Rent profile sync and split collect', () => {
     expect(Number(extra.total_amount)).toBe(300);
   });
 
+  test('saving an unchanged rent repairs an outdated due, but not a custom invoice', async () => {
+    await tenant.update({ monthly_rent: 7900 });
+    const old = await invoiceFor(today.subtract(2, 'month'), { amount: 7500, total_amount: 7500 });
+    const stale = await invoiceFor(today, { amount: 7500, total_amount: 7500, status: 'overdue' });
+    const custom = await invoiceFor(today.add(1, 'month'), { amount: 5000, total_amount: 5000, notes: 'Agreed amount' });
+
+    const other = await request(app).put(`/api/tenants/${tenant.id}`).query({ hostelId: fx().hostel.id })
+      .set(auth(token)).send({ occupation: 'Engineer' });
+    expect(other.body.data.rent_updates).toEqual([]);
+
+    const res = await setRent(7900);
+    expect(res.body.message).toMatch(/rent due is now ₹7,900/);
+    await Promise.all([old.reload(), stale.reload(), custom.reload()]);
+    expect(Number(stale.total_amount)).toBe(7900);
+    expect(Number(old.total_amount)).toBe(7500);
+    expect(Number(custom.total_amount)).toBe(5000);
+  });
+
   test('recalculates GST and the rent line', async () => {
     const current = await invoiceFor(today, {
       gst_rate: 18, taxable_amount: 6000, cgst_amount: 540, sgst_amount: 540, total_amount: 7080,

@@ -1315,7 +1315,8 @@ exports.update = async (req, res, next) => {
     const previousRent = tenant.monthly_rent;
     await tenant.update(tenantData, { transaction: hostelTx });
     const { syncRentFromProfile, syncMessage } = require('../services/rentProfileSync');
-    const rentUpdates = await syncRentFromProfile({
+    // Bed changes and move-out dates also use this endpoint; only a save that carries the rent syncs it.
+    const rentUpdates = tenantData.monthly_rent === undefined ? [] : await syncRentFromProfile({
       db, tenant, previousRent, transaction: hostelTx,
     });
 
