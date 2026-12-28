@@ -122,8 +122,11 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const printedAt = dayjs().format('DD/MM/YYYY, hh:mm A');
   const billTitle = isReceipt ? 'Payment Receipt' : (payment.bill_title || 'Rent Invoice');
 
+  const rentLabel = /^\s*old due/i.test(String(payment.notes || ''))
+    ? 'Old Due (previous balance)'
+    : `Monthly Rent (${monthDisplay})`;
   const towards = [
-    `Monthly Rent (${monthDisplay})`,
+    rentLabel,
     deposit > 0 ? 'Security Deposit' : null,
     penalty > 0 ? 'Late Fee' : null,
     extension > 0 ? 'Due Date Extension' : null,
@@ -134,7 +137,7 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const chargeRows = isPartial
     ? [[`Part payment towards ${towards} — against Invoice ${invoiceRef}`, formatCurrency(receivedAmount)]]
     : [
-      [`Monthly Rent (${monthDisplay})`, formatCurrency(payment.amount ?? total)],
+      [rentLabel, formatCurrency(payment.amount ?? total)],
       deposit > 0 ? ['Security Deposit (refundable)', formatCurrency(deposit)] : null,
       penalty > 0 ? ['Late Fee / Penalty', formatCurrency(penalty)] : null,
       extension > 0 ? [extensionLabel, formatCurrency(extension)] : null,

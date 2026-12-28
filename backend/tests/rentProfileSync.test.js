@@ -184,6 +184,57 @@ describe('Rent profile sync and split collect', () => {
     expect(res.body.data.rent_payment.status).toBe('partial');
   });
 
+  test('old due and rent are paid together but stay separate invoices', async () => {
+    const old = await invoiceFor(today.subtract(1, 'month'), { amount: 1000, total_amount: 1000, status: 'overdue' });
+    const rent = await invoiceFor(today);
+    const stay = (rent_due) => request(app).post('/api/rent/collect-stay').set(auth(token))
+      .send({ hostel_id: fx().hostel.id, tenant_id: tenant.id, rent_due });
+
+    const tooMuch = await stay({ payment_id: rent.id, payments: [{ method: 'cash', amount: 7000 }] });
+    expect(tooMuch.status).toBe(400);
+    const foreign = await stay({ payment_id: rent.id, old_payment_ids: [fx().pendingRent.id], payments: [{ method: 'cash', amount: 100 }] });
+    expect(foreign.status).toBe(404);
+
+    const res = await stay({
+      payment_id: rent.id,
+      old_payment_ids: [old.id],
+      payments: [{ method: 'cash', amount: 3000 }, { method: 'upi', amount: 4000, reference: 'OLD-UPI' }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.receipts.map((r) => [r.payment_id, r.kind, r.amount]))
+      .toEqual([[old.id, 'old_due', 1000], [rent.id, 'rent', 6000]]);
+    await Promise.all([old.reload(), rent.reload()]);
+    expect([old.status, rent.status]).toEqual(['paid', 'paid']);
+    const { installmentsFor } = require('../services/rentLedger');
+    expect((await installmentsFor(db, old.id)).map((r) => [r.method, r.amount])).toEqual([['cash', 1000]]);
+    expect((await installmentsFor(db, rent.id)).map((r) => [r.method, r.amount])).toEqual([['cash', 2000], ['upi', 4000]]);
+  });
+
+  test('imported previous balances move to their own invoice, once', async () => {
+    const { splitOldDues } = require('../services/oldDues');
+    const mixed = await invoiceFor(today, { total_amount: 7000, status: 'overdue', notes: 'previous_balance=1000 | dec_balance=6000' });
+    const partPaid = await invoiceFor(today.add(1, 'month'), { total_amount: 6500, paid_amount: 100, status: 'partial', notes: 'previous_balance=500' });
+    const mine = (r) => [r.split, r.review].map((rows) => rows.filter((x) => x.tenant_id === tenant.id).length);
+
+    expect(mine(await splitOldDues(db))).toEqual([1, 1]);
+    await mixed.reload();
+    expect(Number(mixed.total_amount)).toBe(7000);
+
+    await splitOldDues(db, { apply: true });
+    await Promise.all([mixed.reload(), partPaid.reload()]);
+    expect(Number(mixed.total_amount)).toBe(6000);
+    expect(Number(partPaid.total_amount)).toBe(6500);
+    const old = await db.RentPayment.findOne({ where: { tenant_id: tenant.id, month_year: today.subtract(1, 'month').format('YYYY-MM') } });
+    expect(Number(old.total_amount)).toBe(1000);
+    expect([old.status, old.due_date]).toEqual(['overdue', mixed.due_date]);
+    expect(mine(await splitOldDues(db, { apply: true }))).toEqual([0, 1]);
+
+    await setRent(7000);
+    await Promise.all([old.reload(), mixed.reload()]);
+    expect(Number(old.total_amount)).toBe(1000);
+    expect(Number(mixed.total_amount)).toBe(7000);
+  });
+
   test('branch database: due follows the profile and a later late fee keeps the new rent', async () => {
     const { provisionHostelDatabase } = require('../services/hostelDatabase');
     const hostel = await db.Hostel.create({

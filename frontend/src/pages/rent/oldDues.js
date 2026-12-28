@@ -1,0 +1,45 @@
+import dayjs from 'dayjs';
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+export const balanceOf = (row) => Math.max(0, round2(Number(row?.total_amount || 0) - Number(row?.paid_amount || 0)));
+
+export const monthLabel = (row) => (row?.month_year
+  ? dayjs(`${row.month_year}-01`).format('MMM YYYY')
+  : (row?.invoice_number || `Invoice #${row?.id}`));
+
+/** Balance brought forward from an imported ledger; its month only means "before the current one". */
+export const isCarriedDue = (row) => /^\s*old due/i.test(String(row?.notes || ''));
+
+export const oldDueLabel = (row) => (isCarriedDue(row) ? 'Old due (previous balance)' : `Old due · ${monthLabel(row)}`);
+
+const byMonth = (a, b) => String(a.month_year || '').localeCompare(String(b.month_year || ''))
+  || String(a.due_date || '').localeCompare(String(b.due_date || ''))
+  || Number(a.id) - Number(b.id);
+
+export const openInvoicesOf = (rows) => (rows || [])
+  .filter((row) => row.status && !['paid', 'cancelled'].includes(row.status) && balanceOf(row) > 0)
+  .sort(byMonth);
+
+/** The latest unpaid month that has started; an invoice raised early for next month is not picked. */
+export const currentInvoiceOf = (openInvoices) => {
+  const started = openInvoices.filter((row) => String(row.month_year || '') <= dayjs().format('YYYY-MM'));
+  const latest = started[started.length - 1];
+  return latest ? started.find((row) => row.month_year === latest.month_year) : openInvoices[0] || null;
+};
+
+export const oldDuesFor = (openInvoices, selected) => (selected
+  ? openInvoices.filter((row) => String(row.month_year || '') < String(selected.month_year || ''))
+  : []);
+
+export const sumBalances = (rows) => round2(rows.reduce((sum, row) => sum + balanceOf(row), 0));
+
+/** Mirrors the server: old dues are cleared first, then the selected rent. */
+export const allocate = (total, oldDues, selected) => {
+  let left = round2(total);
+  return [...oldDues, selected].filter(Boolean).map((row) => {
+    const amount = Math.min(left, balanceOf(row));
+    left = round2(left - amount);
+    return { row, amount: round2(amount), old: row !== selected };
+  });
+};

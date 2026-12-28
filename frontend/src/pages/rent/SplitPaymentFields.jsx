@@ -17,6 +17,11 @@ export const newSplit = (amount = '', method = 'cash') => {
 
 export const splitTotal = (rows) => round2(rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
 
+/** Add (or take away) an old due from the first row, leaving the other rows as typed. */
+export const shiftFirstSplit = (rows, delta) => rows.map((row, index) => (index === 0
+  ? { ...row, amount: String(Math.max(0, round2(Number(row.amount || 0) + delta))) }
+  : row));
+
 /** First problem with the rows, or an empty string when they can be submitted. */
 export const splitError = (rows, balance) => {
   if (rows.some((row) => Number(row.amount) < 0 || Number.isNaN(Number(row.amount)))) return 'Enter valid payment amounts';

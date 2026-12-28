@@ -13,6 +13,7 @@ const {
   normalizeSplits,
   sumSplits,
   applySplitCollection,
+  collectAcrossInvoices,
 } = require('../services/rentCollect');
 const METHOD_BY_LABEL = Object.fromEntries(Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => [label, key]));
 const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
@@ -517,29 +518,39 @@ exports.collectStay = async (req, res, next) => {
 
   const t = await ctx.sequelize.transaction();
   try {
-    let rentResult = null;
+    let collected = [];
     let newResult = null;
 
     if (rentPaid > 0) {
-      const target = await ctx.models.RentPayment.findOne({
-        where: { id: Number(rentDueInput.payment_id), tenant_id: tenant.id, hostel_id: ctx.hostel.id },
+      const rentId = Number(rentDueInput.payment_id);
+      const oldIds = [...new Set((Array.isArray(rentDueInput.old_payment_ids) ? rentDueInput.old_payment_ids : []).map(Number))]
+        .filter((id) => id !== rentId);
+      const rows = await ctx.models.RentPayment.findAll({
+        where: { id: [rentId, ...oldIds], tenant_id: tenant.id, hostel_id: ctx.hostel.id },
         transaction: t,
+        lock: t.LOCK.UPDATE,
       });
-      if (!target) {
+      if (rows.length !== oldIds.length + 1) {
         await t.rollback();
         return error(res, 'Rent due invoice not found for this tenant', 404);
       }
-      if (target.status === 'cancelled' || target.status === 'paid') {
+      const closed = rows.find((row) => !UNPAID_STATUSES.includes(row.status));
+      if (closed) {
         await t.rollback();
-        return error(res, `Selected invoice is already ${target.status}`, 400);
+        return error(res, `Selected invoice is already ${closed.status}`, 400);
       }
-      const remaining = Math.max(0, round2(target.total_amount) - round2(target.paid_amount));
+      // Old dues are cleared first, oldest month first, then the selected rent.
+      const targets = rows
+        .sort((a, b) => (a.id === rentId) - (b.id === rentId)
+          || String(a.month_year).localeCompare(String(b.month_year)) || a.id - b.id)
+        .map((row) => ({ id: row.id, remaining: Math.max(0, round2(row.total_amount - row.paid_amount)) }));
+      const remaining = round2(targets.reduce((sum, row) => sum + row.remaining, 0));
       if (rentPaid > remaining + 0.01) {
         await t.rollback();
         return error(res, `Collected amount cannot exceed remaining balance of ₹${remaining}`, 400);
       }
-      rentResult = await applySplitCollection({
-        paymentId: target.id,
+      collected = await collectAcrossInvoices({
+        targets,
         splits: rentSplits || [{
           amount: rentPaid,
           method: rentDueInput.payment_method,
@@ -588,22 +599,37 @@ exports.collectStay = async (req, res, next) => {
 
     require('../services/gateSync').syncPerson(ctx.hostel.id, 'resident', tenant.id).catch(() => {});
     const notifyService = require('../services/notifyService');
-    if (rentResult?.payment?.status === 'paid' && !rentResult.alreadyPaid && !rentResult.duplicate) {
-      notifyService.notifyRentReceipt(rentResult.payment).catch(() => {});
-    }
+    collected.filter((row) => row.payment.status === 'paid')
+      .forEach((row) => notifyService.notifyRentReceipt(row.payment).catch(() => {}));
     if (newResult?.payment?.status === 'paid' && !newResult.alreadyPaid && !newResult.duplicate) {
       notifyService.notifyRentReceipt(newResult.payment).catch(() => {});
     }
 
-    const message = rentResult && newResult
+    const message = collected.length && newResult
       ? 'Rent due collected and new payment recorded'
-      : rentResult
+      : collected.length
         ? 'Rent due collected successfully'
         : 'New payment recorded successfully';
 
+    const selected = collected.find((row) => row.payment.id === Number(rentDueInput?.payment_id));
     return success(res, {
-      rent_payment: rentResult?.payment || null,
+      rent_payment: selected?.payment || null,
       new_payment: newResult?.payment || null,
+      // One receipt per invoice that received money.
+      receipts: [
+        ...collected.map((row) => ({
+          payment_id: row.payment.id,
+          kind: row === selected ? 'rent' : 'old_due',
+          month_year: row.payment.month_year,
+          amount: row.amount,
+        })),
+        ...(newPaid > 0 && newResult ? [{
+          payment_id: newResult.payment.id,
+          kind: 'extra',
+          month_year: newResult.payment.month_year,
+          amount: newPaid,
+        }] : []),
+      ],
     }, message);
   } catch (err) {
     await t.rollback();

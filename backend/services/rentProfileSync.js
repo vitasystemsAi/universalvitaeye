@@ -7,7 +7,7 @@ const dayjs = require('dayjs');
 const { nextCycleAfter, billingDayOf } = require('./rentCycle');
 const { UNPAID_STATUSES, round2 } = require('./rentCollect');
 
-const EXTRA_NOTE = /^\s*(extra_charge|additional charge|stay extended)/i;
+const EXTRA_NOTE = /^\s*(extra_charge|additional charge|stay extended|old due)/i;
 const CYCLE_NOTE = /^\s*monthly rent for/i;
 
 /** Extra charges share this table, so only touch rows we can tell are the monthly rent. */

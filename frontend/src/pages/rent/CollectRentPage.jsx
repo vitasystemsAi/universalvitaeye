@@ -13,7 +13,12 @@ import StatusChip from '../../components/common/StatusChip';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { printRentInvoice } from '../../utils/printRentInvoice';
-import SplitPaymentFields, { newSplit, splitError, splitPayload, splitTotal } from './SplitPaymentFields';
+import SplitPaymentFields, {
+  newSplit, shiftFirstSplit, splitError, splitPayload, splitTotal,
+} from './SplitPaymentFields';
+import OldDueOptions from './OldDueOptions';
+import ReceiptsDialog from './ReceiptsDialog';
+import { balanceOf, oldDuesFor, openInvoicesOf, sumBalances } from './oldDues';
 import DateField from '../../components/common/DateField';
 import { dateInputRules } from '../../utils/dateFormat';
 
@@ -28,6 +33,9 @@ const CollectRentPage = () => {
   const [submitting, setSubmitting] = useState(false);
 
   const [splits, setSplits] = useState(() => [newSplit()]);
+  const [oldDues, setOldDues] = useState([]);
+  const [oldDueIds, setOldDueIds] = useState([]);
+  const [receipts, setReceipts] = useState(null);
 
   const { handleSubmit, control, formState: { errors } } = useForm({
     defaultValues: { paid_date: dayjs().format('YYYY-MM-DD') },
@@ -44,6 +52,11 @@ const CollectRentPage = () => {
           parseFloat(record?.total_amount || 0) - parseFloat(record?.paid_amount || 0)
         );
         setSplits([newSplit(Math.round(remainingAmt * 100) / 100)]);
+        setOldDueIds([]);
+        const history = await api.get(`/tenants/${record.tenant_id}/payments`, {
+          params: { hostelId: record.hostel_id, source: 'branch' },
+        }).catch(() => null);
+        setOldDues(history ? oldDuesFor(openInvoicesOf(extractData(history.data)?.payments), record) : []);
       } catch (err) {
         enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
         navigate('/rent');
@@ -58,20 +71,39 @@ const CollectRentPage = () => {
     }
   }, [id, hostelId, navigate, enqueueSnackbar]);
 
-  const remaining = Math.max(
-    0,
-    Math.round((Number(payment?.total_amount || 0) - Number(payment?.paid_amount || 0)) * 100) / 100
-  );
+  const remaining = balanceOf(payment);
+  const tickedOldDues = oldDues.filter((row) => oldDueIds.includes(row.id));
+  const collectable = sumBalances([payment, ...tickedOldDues]);
+
+  const toggleOldDue = (row, checked) => {
+    setOldDueIds((ids) => (checked ? [...ids, row.id] : ids.filter((rowId) => rowId !== row.id)));
+    setSplits((rows) => shiftFirstSplit(rows, checked ? balanceOf(row) : -balanceOf(row)));
+  };
 
   const onSubmit = async (formData) => {
     const payments = splitPayload(splits);
-    const problem = splitError(splits, remaining) || (payments.length ? '' : 'Enter an amount to collect');
+    const problem = splitError(splits, collectable) || (payments.length ? '' : 'Enter an amount to collect');
     if (problem) {
       enqueueSnackbar(problem, { variant: 'warning' });
       return;
     }
     setSubmitting(true);
     try {
+      if (tickedOldDues.length) {
+        const { data: result } = await api.post('/rent/collect-stay', {
+          hostel_id: payment.hostel_id,
+          tenant_id: payment.tenant_id,
+          rent_due: {
+            payment_id: payment.id,
+            old_payment_ids: tickedOldDues.map((row) => row.id),
+            payments,
+            paid_date: formData.paid_date,
+          },
+        });
+        enqueueSnackbar('Payment collected successfully', { variant: 'success' });
+        setReceipts(extractData(result)?.receipts || []);
+        return;
+      }
       await api.post(`/rent/${id}/collect`, { paid_date: formData.paid_date, payments }, { params: { hostelId } });
       enqueueSnackbar('Payment collected successfully', { variant: 'success' });
       const { data } = await api.get(`/rent/${id}`, { params: { hostelId } });
@@ -98,6 +130,7 @@ const CollectRentPage = () => {
 
   return (
     <Box>
+      {receipts && <ReceiptsDialog receipts={receipts} hostelId={payment.hostel_id} onClose={() => navigate('/rent')} />}
       <PageHeader
         title={`Collect Rent — ${payment?.month_year || ''}`}
         subtitle={payment?.hostel?.name ? `Hostel: ${payment.hostel.name}` : 'Collect payment for this month'}
@@ -164,7 +197,15 @@ const CollectRentPage = () => {
               <Box component="form" onSubmit={handleSubmit(onSubmit)}>
                 <Grid container spacing={2}>
                   <Grid item xs={12}>
-                    <SplitPaymentFields rows={splits} onChange={setSplits} balance={remaining} disabled={submitting} />
+                    <SplitPaymentFields rows={splits} onChange={setSplits} balance={collectable} disabled={submitting} />
+                    <OldDueOptions
+                      oldDues={oldDues}
+                      checkedIds={oldDueIds}
+                      onToggle={toggleOldDue}
+                      selected={payment}
+                      total={splitTotal(splits)}
+                      disabled={submitting}
+                    />
                   </Grid>
                   <Grid item xs={12} md={6}>
                     <Controller
@@ -192,7 +233,7 @@ const CollectRentPage = () => {
 
                 <Box sx={{ display: 'flex', gap: 2 }}>
                   <Button variant="outlined" onClick={() => navigate('/rent')}>Cancel</Button>
-                  <Button type="submit" variant="contained" disabled={submitting || remaining <= 0 || !(splitTotal(splits) > 0) || Boolean(splitError(splits, remaining))}>
+                  <Button type="submit" variant="contained" disabled={submitting || remaining <= 0 || !(splitTotal(splits) > 0) || Boolean(splitError(splits, collectable))}>
                     {submitting ? <CircularProgress size={24} /> : 'Collect Payment'}
                   </Button>
                 </Box>
