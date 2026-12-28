@@ -180,14 +180,20 @@ export async function assessImage(file: Blob): Promise<LocalQuality> {
 export const QUALITY_REASON_TEXT: Record<string, string> = {
   NO_FACE: 'No face was detected',
   MULTIPLE_FACES: 'More than one face is visible — only the person being enrolled may appear',
-  FACE_TOO_SMALL: 'Face is too small — move closer to the camera',
+  FACE_TOO_SMALL: 'Move slightly closer — your face is too small',
   LOW_DETECTION_CONFIDENCE: 'Face could not be detected reliably — even light, eyes open, fill the oval',
-  BLURRY: 'Image is blurry — hold still and refocus',
-  TOO_DARK: 'Too dark — improve the lighting',
-  TOO_BRIGHT: 'Over-exposed — reduce direct light',
-  POSE_NOT_FRONTAL: 'Face is turned — look straight at the camera',
+  BLURRY: 'Hold still — image is blurry',
+  TOO_DARK: 'Too dark — face the light, with no bright window behind you',
+  TOO_BRIGHT: 'Too bright — step away from the direct light',
+  POSE_NOT_FRONTAL: 'Turned too far — keep both eyes visible',
   FACE_TILTED: 'Head is tilted — keep the eyes level',
   LANDMARKS_UNRELIABLE: 'Eyes and nose could not be placed accurately — face the camera in even light',
-  LOW_QUALITY_SCORE: 'Overall quality is below the enrollment standard',
+  LOW_QUALITY_SCORE: 'Not clear enough — hold still in brighter, even light',
   UNSUPPORTED_FORMAT: 'Unsupported file format — use JPEG, PNG or WebP',
 };
+
+/** Readable reasons for a rejected photo. Falls back to the server's own sentence. */
+export function qualityReasons(reasons?: string[], message?: string): string[] {
+  if (reasons?.length) return reasons.map((code) => QUALITY_REASON_TEXT[code] ?? message ?? code);
+  return [message || QUALITY_REASON_TEXT.LOW_QUALITY_SCORE];
+}

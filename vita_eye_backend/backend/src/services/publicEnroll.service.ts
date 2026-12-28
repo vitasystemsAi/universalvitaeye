@@ -5,6 +5,8 @@ import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
 import { LINK_CODE, mobileDigits, stayTenantReady } from './vitaStayLinkCode';
 import { createPerson, enroll, type EnrollFile } from './persons.service';
 import { runInTenant } from './tenancy.service';
+import { policyFrom, type RecognitionPolicy } from './ai.client';
+import { getSettings } from './settings.service';
 
 export interface PublicEnrollOrg {
   organizationId: string;
@@ -44,6 +46,25 @@ export async function resolvePublicEnrollOrg(code: string): Promise<PublicEnroll
     // The QR page can still open from the Eye hostel record when Stay is briefly down.
   }
   return { organizationId: org.id, hostelName, linkCode: code };
+}
+
+const POLICY_TTL_MS = 60_000;
+const policyCache = new Map<string, { at: number; policy: RecognitionPolicy }>();
+
+/**
+ * The hostel's own limits for the live guide, so it judges a photo exactly as submit will.
+ * The guide polls about every 750 ms, so this skips the Vita Stay lookup and is cached.
+ */
+export async function publicEnrollPolicy(code: string): Promise<RecognitionPolicy> {
+  const hit = policyCache.get(code);
+  if (hit && Date.now() - hit.at < POLICY_TTL_MS) return hit.policy;
+  const org = await Organization.findOne({ where: { vitaStayLinkCode: code } });
+  if (!org || org.status !== 'ACTIVE') {
+    throw new AppError(404, 'ENROLL_LINK_UNKNOWN', 'This enrollment link is not active.');
+  }
+  const policy = policyFrom(await runInTenant(org.id, () => getSettings(org.id)));
+  policyCache.set(code, { at: Date.now(), policy });
+  return policy;
 }
 
 async function stayTenantForMobile(code: string, mobileRaw: string) {

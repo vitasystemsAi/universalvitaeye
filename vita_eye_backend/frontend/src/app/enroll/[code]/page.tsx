@@ -4,9 +4,10 @@ import { CheckCircle2, ScanFace } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components/Logo';
-import { FaceCapture, enrollSession, type CapturedImage } from '@/components/persons/FaceCapture';
+import { FaceCapture, applyEnrollResults, enrollSession, type CapturedImage } from '@/components/persons/FaceCapture';
 import { Button, Field, Input } from '@/components/ui/primitives';
 import { api, ApiError, errorMessage } from '@/lib/api';
+import type { EnrollImageResult } from '@/lib/types';
 
 type HostelInfo = { hostelName: string; linkCode: string };
 type TenantInfo = {
@@ -31,6 +32,13 @@ export default function PublicEnrollPage() {
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const failed = images.some((img) => img.check?.state === 'failed');
+
+  // A retake answers the last error, so it should not stay on screen.
+  useEffect(() => {
+    if (images.length < 5) setError(null);
+  }, [images.length]);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,29 +88,35 @@ export default function PublicEnrollPage() {
       setError('Capture all five face angles: straight, left, right, chin up, and chin down.');
       return;
     }
+    if (failed) {
+      setError('Retake the photos marked in red, then finish. The others are kept.');
+      return;
+    }
     if (!consent) {
       setError('Tick the consent box to store your face for hostel access.');
       return;
     }
     setBusy(true);
     setError(null);
+    const submitted = images;
     try {
       const form = new FormData();
       form.append('mobile', tenant.mobile);
       form.append('consentConfirmed', 'true');
-      for (const img of images) form.append('images', img.file, img.file.name);
-      const { data } = await api.post<{ accepted: number }>(`/public/enroll/${code}`, form, {
+      form.append('poses', submitted.map((img) => img.pose ?? '').join(','));
+      for (const img of submitted) form.append('images', img.file, img.file.name);
+      await api.post<{ accepted: number }>(`/public/enroll/${code}`, form, {
         headers: { 'X-Enroll-Session': enrollSession() },
       });
-      if (data.accepted < 5) {
-        setError('All five face angles must pass quality. Recapture the angles that failed.');
-        return;
-      }
       setStep('done');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_ENROLLED') {
         setStep('already');
         return;
+      }
+      if (err instanceof ApiError && err.code === 'FACE_QUALITY_REJECTED') {
+        const results = (err.details as { results?: EnrollImageResult[] } | undefined)?.results;
+        if (results?.length) setImages((current) => applyEnrollResults(current, submitted.map((img) => img.id), results));
       }
       setError(errorMessage(err));
     } finally {
@@ -199,7 +213,7 @@ export default function PublicEnrollPage() {
               <p className="text-sm text-ink-300">
                 {tenant.name}, capture five angles: look straight, turn left, turn right, chin up, then chin down.
               </p>
-              <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} />
+              <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} guidedUploads />
               <label className="flex items-start gap-3 text-sm text-ink-200">
                 <input
                   type="checkbox"
@@ -214,7 +228,7 @@ export default function PublicEnrollPage() {
                   {error}
                 </p>
               )}
-              <Button className="w-full" loading={busy} disabled={images.length !== 5 || !consent} onClick={() => void finish()}>
+              <Button className="w-full" loading={busy} disabled={images.length !== 5 || failed || !consent} onClick={() => void finish()}>
                 Finish enrollment
               </Button>
             </div>

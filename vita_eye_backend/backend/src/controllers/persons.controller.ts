@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
 import { authOf } from '../middleware/auth';
 import * as persons from '../services/persons.service';
-import { guidePose, type PoseTarget } from '../services/ai.client';
+import { guidePose, policyFrom } from '../services/ai.client';
+import { getSettings } from '../services/settings.service';
 import { AppError, parse } from '../utils/errors';
 import { clientIp, created, ok } from '../utils/http';
 import { z } from 'zod';
@@ -48,19 +49,20 @@ export async function update(req: Request, res: Response) {
 export async function poseGuide(req: Request, res: Response) {
   const file = req.file;
   if (!file) throw AppError.badRequest('Image is required');
-  const { target } = parse(poseTargetSchema, req.body);
-  ok(res, await guidePose(file.buffer, file.mimetype || 'image/jpeg', target as PoseTarget));
+  const { target, sourceWidth } = parse(poseTargetSchema, req.body);
+  const policy = policyFrom(await getSettings(authOf(req).organizationId));
+  ok(res, await guidePose(file.buffer, file.mimetype || 'image/jpeg', target, { policy, sourceWidth }));
 }
 
 export async function enroll(req: Request, res: Response) {
-  const consent = parse(enrollSchema, req.body);
+  const { poses, ...consent } = parse(enrollSchema, req.body);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   ok(
     res,
     await persons.enroll(
       authOf(req),
       parse(idParam, req.params).id,
-      files.map((f) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname })),
+      files.map((f, i) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname, pose: poses?.[i] })),
       consent,
       clientIp(req),
     ),

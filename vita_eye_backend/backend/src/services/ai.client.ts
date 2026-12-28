@@ -108,20 +108,33 @@ export interface PoseGuideResult {
   matched: boolean;
   nudge: string;
   issues: string[];
+  quality?: FaceQuality | null;
 }
 
-/** Live head-pose check for guided enrollment. Detects only — no template is created. */
-export function guidePose(image: Buffer, mimeType: string, target: PoseTarget): Promise<PoseGuideResult> {
+/**
+ * Live head-pose check for guided enrollment. Detects only — no template is created.
+ * `issues` is the verdict embedFace gives for the same photo, pose and policy.
+ * `sourceWidth` is the width the photo is saved at when this frame was downscaled.
+ */
+export function guidePose(
+  image: Buffer,
+  mimeType: string,
+  target: PoseTarget,
+  opts: { policy?: RecognitionPolicy; sourceWidth?: number } = {},
+): Promise<PoseGuideResult> {
   const form = new FormData();
   form.append('image', new Blob([new Uint8Array(image)], { type: mimeType }), 'pose.jpg');
   form.append('target', target);
+  if (opts.policy) form.append('policy', JSON.stringify(opts.policy));
+  if (opts.sourceWidth) form.append('sourceWidth', String(opts.sourceWidth));
   return inferenceSlots.run(() => call<PoseGuideResult>('/v1/enroll/pose', { method: 'POST', body: form, timeoutMs: 4000 }));
 }
 
-export async function embedFace(image: Buffer, mimeType: string, policy: RecognitionPolicy): Promise<EmbedResult> {
+export async function embedFace(image: Buffer, mimeType: string, policy: RecognitionPolicy, target?: PoseTarget): Promise<EmbedResult> {
   const form = new FormData();
   form.append('image', new Blob([new Uint8Array(image)], { type: mimeType }), 'face.jpg');
   form.append('policy', JSON.stringify(policy));
+  if (target) form.append('target', target);
   return inferenceSlots.run(() => call<EmbedResult>('/v1/enroll/embed', { method: 'POST', body: form }));
 }
 

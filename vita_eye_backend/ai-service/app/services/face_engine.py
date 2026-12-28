@@ -159,10 +159,15 @@ class FaceEngine:
         return feat / norm if norm > 0 else feat
 
     def analyse(
-        self, img: np.ndarray, face: DetectedFace, min_face_size: int, min_detection_score: float
+        self,
+        img: np.ndarray,
+        face: DetectedFace,
+        min_face_size: int,
+        min_detection_score: float,
+        target: str | None = None,
     ) -> tuple[np.ndarray, QualityReport]:
         aligned = self.align(img, face)
-        return aligned, assess(aligned, face.row, min_face_size, min_detection_score)
+        return aligned, assess(aligned, face.row, min_face_size, min_detection_score, target)
 
 
 def _detection_view(img: np.ndarray) -> np.ndarray:

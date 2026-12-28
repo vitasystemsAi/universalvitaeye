@@ -174,7 +174,8 @@ not erased by this job.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/health` | model load status + versions |
-| POST | `/v1/enroll/embed` | multipart `image` → `{ embedding[128], quality{…}, bbox }` or 422 with reasons |
+| POST | `/v1/enroll/embed` | multipart `image`, optional `policy` JSON and `target` pose → `{ embedding[128], quality{…}, bbox }` or 422 with reasons |
+| POST | `/v1/enroll/pose` | multipart `image`, `target`, optional `policy` and `sourceWidth` → `{ matched, nudge, issues[], quality }`. `issues` is the `/v1/enroll/embed` verdict for the same photo |
 | POST | `/v1/frames/process` | multipart `frame` + `meta` JSON (`organizationId, cameraId, galleryVersion, policy`) → `{ faces[], events[] }` |
 | POST | `/v1/streams/start` | `{ cameraId, organizationId, url, samplingFps, policy, galleryVersion }` |
 | POST | `/v1/streams/stop` | `{ cameraId }` |
