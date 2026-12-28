@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import {
-  Box, Grid, TextField, Button, MenuItem, CircularProgress, Card, CardContent, Typography, Divider,
+  Box, Grid, Button, CircularProgress, Card, CardContent, Typography, Divider,
 } from '@mui/material';
 import PrintIcon from '@mui/icons-material/Print';
 import { useSnackbar } from 'notistack';
@@ -13,7 +13,7 @@ import StatusChip from '../../components/common/StatusChip';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { printRentInvoice } from '../../utils/printRentInvoice';
-import { METHOD_LABELS } from './rentUtils';
+import SplitPaymentFields, { newSplit, splitError, splitPayload, splitTotal } from './SplitPaymentFields';
 import DateField from '../../components/common/DateField';
 import { dateInputRules } from '../../utils/dateFormat';
 
@@ -27,13 +27,10 @@ const CollectRentPage = () => {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  const { register, handleSubmit, control, setValue, formState: { errors } } = useForm({
-    defaultValues: {
-      paid_amount: 0,
-      paid_date: dayjs().format('YYYY-MM-DD'),
-      payment_method: 'cash',
-      payment_reference: '',
-    },
+  const [splits, setSplits] = useState(() => [newSplit()]);
+
+  const { handleSubmit, control, formState: { errors } } = useForm({
+    defaultValues: { paid_date: dayjs().format('YYYY-MM-DD') },
   });
 
   useEffect(() => {
@@ -46,7 +43,7 @@ const CollectRentPage = () => {
           0,
           parseFloat(record?.total_amount || 0) - parseFloat(record?.paid_amount || 0)
         );
-        setValue('paid_amount', remainingAmt);
+        setSplits([newSplit(Math.round(remainingAmt * 100) / 100)]);
       } catch (err) {
         enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
         navigate('/rent');
@@ -59,21 +56,30 @@ const CollectRentPage = () => {
       enqueueSnackbar('Select a rent invoice to collect', { variant: 'warning' });
       navigate('/rent');
     }
-  }, [id, hostelId, navigate, enqueueSnackbar, setValue]);
+  }, [id, hostelId, navigate, enqueueSnackbar]);
+
+  const remaining = Math.max(
+    0,
+    Math.round((Number(payment?.total_amount || 0) - Number(payment?.paid_amount || 0)) * 100) / 100
+  );
 
   const onSubmit = async (formData) => {
+    const payments = splitPayload(splits);
+    const problem = splitError(splits, remaining) || (payments.length ? '' : 'Enter an amount to collect');
+    if (problem) {
+      enqueueSnackbar(problem, { variant: 'warning' });
+      return;
+    }
     setSubmitting(true);
     try {
-      await api.post(`/rent/${id}/collect`, formData, { params: { hostelId } });
+      await api.post(`/rent/${id}/collect`, { paid_date: formData.paid_date, payments }, { params: { hostelId } });
       enqueueSnackbar('Payment collected successfully', { variant: 'success' });
       const { data } = await api.get(`/rent/${id}`, { params: { hostelId } });
       const updated = extractData(data);
       setPayment(updated);
       printRentInvoice({
         ...updated,
-        receipt_amount: formData.paid_amount,
-        payment_method: formData.payment_method,
-        payment_reference: formData.payment_reference || null,
+        receipt_amount: splitTotal(splits),
         paid_date: formData.paid_date,
       });
       navigate('/rent');
@@ -86,7 +92,6 @@ const CollectRentPage = () => {
 
   if (loading) return <LoadingSkeleton variant="form" />;
 
-  const remaining = parseFloat(payment?.total_amount || 0) - parseFloat(payment?.paid_amount || 0);
   const tenantName = payment?.tenant?.full_name?.trim()
     || (payment?.tenant?.user ? `${payment.tenant.user.first_name || ''} ${payment.tenant.user.last_name || ''}`.trim() : '')
     || '—';
@@ -158,26 +163,8 @@ const CollectRentPage = () => {
               </Typography>
               <Box component="form" onSubmit={handleSubmit(onSubmit)}>
                 <Grid container spacing={2}>
-                  <Grid item xs={12} md={6}>
-                    <TextField
-                      fullWidth
-                      label="Amount to Collect (₹)"
-                      type="number"
-                      inputProps={{ min: 1, max: remaining }}
-                      {...register('paid_amount', {
-                        valueAsNumber: true,
-                        required: 'Amount is required',
-                        min: { value: 1, message: 'Must be greater than 0' },
-                        max: { value: remaining, message: `Cannot exceed ${formatCurrency(remaining)}` },
-                        onChange: (e) => {
-                          if (Number(e.target.value) > remaining) {
-                            e.target.value = String(remaining);
-                          }
-                        },
-                      })}
-                      error={!!errors.paid_amount}
-                      helperText={errors.paid_amount?.message}
-                    />
+                  <Grid item xs={12}>
+                    <SplitPaymentFields rows={splits} onChange={setSplits} balance={remaining} disabled={submitting} />
                   </Grid>
                   <Grid item xs={12} md={6}>
                     <Controller
@@ -199,29 +186,13 @@ const CollectRentPage = () => {
                       )}
                     />
                   </Grid>
-                  <Grid item xs={12} md={6}>
-                    <Controller
-                      name="payment_method"
-                      control={control}
-                      render={({ field }) => (
-                        <TextField select fullWidth label="Payment Method" {...field}>
-                          {Object.entries(METHOD_LABELS).map(([value, label]) => (
-                            <MenuItem key={value} value={value}>{label}</MenuItem>
-                          ))}
-                        </TextField>
-                      )}
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={6}>
-                    <TextField fullWidth label="Reference / Transaction ID" {...register('payment_reference')} />
-                  </Grid>
                 </Grid>
 
                 <Divider sx={{ my: 2 }} />
 
                 <Box sx={{ display: 'flex', gap: 2 }}>
                   <Button variant="outlined" onClick={() => navigate('/rent')}>Cancel</Button>
-                  <Button type="submit" variant="contained" disabled={submitting || remaining <= 0}>
+                  <Button type="submit" variant="contained" disabled={submitting || remaining <= 0 || !(splitTotal(splits) > 0) || Boolean(splitError(splits, remaining))}>
                     {submitting ? <CircularProgress size={24} /> : 'Collect Payment'}
                   </Button>
                 </Box>

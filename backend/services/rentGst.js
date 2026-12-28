@@ -28,14 +28,17 @@ const normalizeRate = (value) => {
 
 /** Snapshot tax onto an invoice from its hostel. No GSTIN → zero tax, never a placeholder GSTIN. */
 const applyToInvoice = async (payment, { transaction } = {}) => {
-  const { Hostel, RentPaymentLine } = require('../models');
-  const hostel = await Hostel.findByPk(payment.hostel_id, { transaction });
+  const { Hostel, RentPaymentLine, sequelize } = require('../models');
+  // GST settings and line items live in the master DB. A branch invoice has its own ids and its own
+  // transaction, so neither may be used against those tables.
+  const isBranch = payment.sequelize !== sequelize;
+  const hostel = await Hostel.findByPk(payment.hostel_id, isBranch ? {} : { transaction });
   const gstin = hostel?.gstin && GSTIN_RE.test(String(hostel.gstin).toUpperCase())
     ? String(hostel.gstin).toUpperCase()
     : null;
   const rate = gstin ? round2(hostel.gst_rate) : 0;
 
-  const lines = await RentPaymentLine.findAll({
+  const lines = isBranch ? [] : await RentPaymentLine.findAll({
     where: { rent_payment_id: payment.id },
     transaction,
   });

@@ -1312,7 +1312,12 @@ exports.update = async (req, res, next) => {
     }
     if (body.status) tenantData.status = body.status;
 
+    const previousRent = tenant.monthly_rent;
     await tenant.update(tenantData, { transaction: hostelTx });
+    const { syncRentFromProfile, syncMessage } = require('../services/rentProfileSync');
+    const rentUpdates = await syncRentFromProfile({
+      db, tenant, previousRent, transaction: hostelTx,
+    });
 
     if (identities.some((row) => row.id_number)) {
       await saveIdentityDocuments({
@@ -1347,7 +1352,10 @@ exports.update = async (req, res, next) => {
     ).catch(() => {})
       .then(() => require('../services/gateSync').syncPerson(ctx.hostel?.id || tenant.hostel_id, 'resident', tenant.id))
       .catch(() => {});
-    return success(res, json, 'Tenant updated successfully');
+    json.rent_updates = rentUpdates;
+    return success(res, json, rentUpdates.length
+      ? `Tenant updated. ${syncMessage(rentUpdates)}`
+      : 'Tenant updated successfully');
   } catch (err) {
     await rollback();
     next(err);
