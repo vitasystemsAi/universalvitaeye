@@ -210,6 +210,39 @@ describe('Rent profile sync and split collect', () => {
     expect((await installmentsFor(db, rent.id)).map((r) => [r.method, r.amount])).toEqual([['cash', 2000], ['upi', 4000]]);
   });
 
+  test('an extra payment can be recorded in a month that already has rent', async () => {
+    const rent = await invoiceFor(today);
+    const res = await request(app).post('/api/rent/collect-stay').set(auth(token)).send({
+      hostel_id: fx().hostel.id,
+      tenant_id: tenant.id,
+      rent_due: { payment_id: rent.id, payments: [{ method: 'cash', amount: 6000 }] },
+      new_payment: { amount: 300, payment_method: 'upi', notes: 'Mess' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.receipts.map((r) => [r.kind, r.amount])).toEqual([['rent', 6000], ['extra', 300]]);
+    expect(res.body.data.new_payment.notes).toBe('extra_charge | Mess');
+
+    const charge = await request(app).post('/api/rent/charges').set(auth(token))
+      .send({ hostel_id: fx().hostel.id, tenant_id: tenant.id, amount: 200 });
+    expect(charge.status).toBe(201);
+    await expect(invoiceFor(today)).rejects.toThrow();
+  });
+
+  test('the migration widens an older month rule and keeps it for rent', async () => {
+    const { ensureRentMonthSchema } = require('../database/migrate-rent-month');
+    await invoiceFor(today);
+    await db.sequelize.query(`ALTER TABLE rent_payments DROP INDEX uq_rent_tenant_month, DROP COLUMN open_month,
+      ADD COLUMN open_month VARCHAR(7) GENERATED ALWAYS AS (IF(status = 'cancelled', NULL, month_year)) VIRTUAL,
+      ADD UNIQUE INDEX uq_rent_tenant_month (tenant_id, open_month)`);
+    await expect(invoiceFor(today, { notes: 'extra_charge | Mess' })).rejects.toThrow();
+    const logs = [];
+    await ensureRentMonthSchema(db.sequelize, (line) => logs.push(line));
+    await ensureRentMonthSchema(db.sequelize, (line) => logs.push(line));
+    expect(logs).toEqual(['rent_payments.open_month now allows extra charges']);
+    await invoiceFor(today, { notes: 'extra_charge | Mess' });
+    await expect(invoiceFor(today)).rejects.toThrow();
+  });
+
   test('imported previous balances move to their own invoice, once', async () => {
     const { splitOldDues } = require('../services/oldDues');
     const mixed = await invoiceFor(today, { total_amount: 7000, status: 'overdue', notes: 'previous_balance=1000 | dec_balance=6000' });

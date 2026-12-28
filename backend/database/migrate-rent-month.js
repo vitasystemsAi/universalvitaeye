@@ -1,15 +1,14 @@
 /**
  * One open invoice per resident per month, and a flag so a waived late fee stays waived.
  * open_month is NULL once the invoice is cancelled, so a replacement for that month is allowed.
+ * It is also NULL for extra charges (notes start with extra_charge), which sit beside the month's rent.
  */
 require('dotenv').config();
 const { sequelize } = require('../models');
 
-const MONTH_SQL = `
-  ALTER TABLE rent_payments
-  ADD COLUMN open_month VARCHAR(7)
-  GENERATED ALWAYS AS (IF(status = 'cancelled', NULL, month_year)) VIRTUAL
-`;
+const OPEN_MONTH = `open_month VARCHAR(7)
+  GENERATED ALWAYS AS (IF(status = 'cancelled' OR notes LIKE 'extra_charge%', NULL, month_year)) VIRTUAL`;
+const MONTH_SQL = `ALTER TABLE rent_payments ADD COLUMN ${OPEN_MONTH}`;
 
 const isDuplicate = (err) => {
   const msg = `${err?.message || ''} ${err?.original?.sqlMessage || ''}`;
@@ -44,6 +43,23 @@ const ensureRentMonthSchema = async (db = sequelize, log = console.log) => {
     } catch (err) {
       if (!isDuplicate(err)) throw err;
     }
+  }
+
+  const [[column]] = await db.query(`
+    SELECT GENERATION_EXPRESSION AS expr FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'rent_payments' AND COLUMN_NAME = 'open_month'
+  `);
+  if (column && !/extra_charge/.test(String(column.expr || ''))) {
+    const [existing] = await db.query("SHOW INDEX FROM rent_payments WHERE Key_name = 'uq_rent_tenant_month'");
+    // One statement, so the table is never left without the one-invoice-per-month rule.
+    await db.query(`
+      ALTER TABLE rent_payments
+      ${existing.length ? 'DROP INDEX uq_rent_tenant_month,' : ''}
+      DROP COLUMN open_month,
+      ADD COLUMN ${OPEN_MONTH},
+      ADD UNIQUE INDEX uq_rent_tenant_month (tenant_id, open_month)
+    `);
+    log('rent_payments.open_month now allows extra charges');
   }
 
   const [indexes] = await db.query('SHOW INDEX FROM rent_payments');

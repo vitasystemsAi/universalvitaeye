@@ -24,7 +24,7 @@ import { personPhotoSrc } from '../../utils/demoImages';
 import InactivateTenantDialog from './InactivateTenantDialog';
 import ChangeBedDialog from './ChangeBedDialog';
 import CollectStayDialog from './CollectStayDialog';
-import { isCarriedDue, monthLabel } from '../rent/oldDues';
+import { invoiceName } from '../rent/oldDues';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 
@@ -299,7 +299,7 @@ const TenantDeskPage = () => {
               const due = Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
               return (
                 <TableRow key={row.id}>
-                  <TableCell>{isCarriedDue(row) ? 'Old due (previous balance)' : monthLabel(row)}</TableCell>
+                  <TableCell>{invoiceName(row)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.total_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.paid_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(due)}</TableCell>

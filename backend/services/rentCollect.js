@@ -17,6 +17,12 @@ const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+/** Marks a charge that sits beside the month's rent; uq_rent_tenant_month exempts this prefix. */
+const extraChargeNote = (text) => {
+  const label = String(text || '').replace(/^\s*extra_charge\s*\|?\s*/i, '').trim() || 'Additional charge';
+  return `extra_charge | ${label}`.slice(0, 500);
+};
+
 const remainingOf = (payment) => round2(
   (Number(payment.total_amount) || 0) - (Number(payment.paid_amount) || 0)
 );
@@ -204,4 +210,5 @@ module.exports = {
   sumSplits,
   applySplitCollection,
   collectAcrossInvoices,
+  extraChargeNote,
 };

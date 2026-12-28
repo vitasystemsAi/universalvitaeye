@@ -122,9 +122,10 @@ const buildInvoiceHtml = (payment, options = { autoPrint: false }) => {
   const printedAt = dayjs().format('DD/MM/YYYY, hh:mm A');
   const billTitle = isReceipt ? 'Payment Receipt' : (payment.bill_title || 'Rent Invoice');
 
-  const rentLabel = /^\s*old due/i.test(String(payment.notes || ''))
-    ? 'Old Due (previous balance)'
-    : `Monthly Rent (${monthDisplay})`;
+  const extra = /^\s*extra_charge\s*\|?\s*([^|\n]*)/i.exec(String(payment.notes || ''));
+  let rentLabel = `Monthly Rent (${monthDisplay})`;
+  if (/^\s*old due/i.test(String(payment.notes || ''))) rentLabel = 'Old Due (previous balance)';
+  else if (extra) rentLabel = `${extra[1].trim() || 'Additional charge'} (${monthDisplay})`;
   const towards = [
     rentLabel,
     deposit > 0 ? 'Security Deposit' : null,

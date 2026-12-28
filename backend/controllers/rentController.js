@@ -14,6 +14,7 @@ const {
   sumSplits,
   applySplitCollection,
   collectAcrossInvoices,
+  extraChargeNote,
 } = require('../services/rentCollect');
 const METHOD_BY_LABEL = Object.fromEntries(Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => [label, key]));
 const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
@@ -437,7 +438,7 @@ exports.recordCharge = async (req, res, next) => {
       due_date: dayjs().format('YYYY-MM-DD'),
       month_year: dayjs().format('YYYY-MM'),
       status: 'pending',
-      notes: String(req.body.notes || 'Additional charge').slice(0, 500),
+      notes: extraChargeNote(req.body.notes),
       receipt_number: generateReceiptNumber(),
       invoice_number: generateInvoiceNumber(),
     }, { transaction: t });
@@ -574,7 +575,7 @@ exports.collectStay = async (req, res, next) => {
         due_date: dayjs().format('YYYY-MM-DD'),
         month_year: dayjs().format('YYYY-MM'),
         status: 'pending',
-        notes: String(newPaymentInput.notes || 'Additional charge').slice(0, 500),
+        notes: extraChargeNote(newPaymentInput.notes),
         receipt_number: generateReceiptNumber(),
         invoice_number: generateInvoiceNumber(),
       }, { transaction: t });

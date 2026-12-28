@@ -11,7 +11,19 @@ export const monthLabel = (row) => (row?.month_year
 /** Balance brought forward from an imported ledger; its month only means "before the current one". */
 export const isCarriedDue = (row) => /^\s*old due/i.test(String(row?.notes || ''));
 
-export const oldDueLabel = (row) => (isCarriedDue(row) ? 'Old due (previous balance)' : `Old due · ${monthLabel(row)}`);
+/** What an extra charge was for ("Mess"), or '' when the row is rent. */
+export const extraChargeLabel = (row) => {
+  const match = /^\s*extra_charge\s*\|?\s*([^|\n]*)/i.exec(String(row?.notes || ''));
+  return match ? match[1].trim() || 'Additional charge' : '';
+};
+
+export const invoiceName = (row) => {
+  if (isCarriedDue(row)) return 'Old due (previous balance)';
+  const extra = extraChargeLabel(row);
+  return extra ? `${monthLabel(row)} · ${extra}` : monthLabel(row);
+};
+
+export const oldDueLabel = (row) => (isCarriedDue(row) ? invoiceName(row) : `Old due · ${invoiceName(row)}`);
 
 const byMonth = (a, b) => String(a.month_year || '').localeCompare(String(b.month_year || ''))
   || String(a.due_date || '').localeCompare(String(b.due_date || ''))
@@ -25,7 +37,9 @@ export const openInvoicesOf = (rows) => (rows || [])
 export const currentInvoiceOf = (openInvoices) => {
   const started = openInvoices.filter((row) => String(row.month_year || '') <= dayjs().format('YYYY-MM'));
   const latest = started[started.length - 1];
-  return latest ? started.find((row) => row.month_year === latest.month_year) : openInvoices[0] || null;
+  if (!latest) return openInvoices[0] || null;
+  const sameMonth = started.filter((row) => row.month_year === latest.month_year);
+  return sameMonth.find((row) => !extraChargeLabel(row)) || sameMonth[0];
 };
 
 export const oldDuesFor = (openInvoices, selected) => (selected

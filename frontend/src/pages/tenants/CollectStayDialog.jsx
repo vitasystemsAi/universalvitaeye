@@ -27,12 +27,12 @@ import SplitPaymentFields, {
 import OldDueOptions from '../rent/OldDueOptions';
 import ReceiptsDialog from '../rent/ReceiptsDialog';
 import {
-  balanceOf, currentInvoiceOf, monthLabel, oldDuesFor, openInvoicesOf, sumBalances,
+  balanceOf, currentInvoiceOf, invoiceName, oldDuesFor, openInvoicesOf, sumBalances,
 } from '../rent/oldDues';
 import DateField from '../../components/common/DateField';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 
-const invoiceLabel = (row) => `${monthLabel(row)} · due ${formatCurrency(balanceOf(row))}`;
+const invoiceLabel = (row) => `${invoiceName(row)} · due ${formatCurrency(balanceOf(row))}`;
 
 const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
   const { enqueueSnackbar } = useSnackbar();

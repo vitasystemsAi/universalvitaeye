@@ -1762,7 +1762,7 @@ exports.extendStay = async (req, res, next) => {
         invoice_number: generateInvoiceNumber(),
         receipt_number: generateReceiptNumber(),
         status: 'pending',
-        notes: `Stay extended by ${daysAdded} day(s) @ ₹${dailyRate}/day`,
+        notes: require('../services/rentCollect').extraChargeNote(`Stay extended by ${daysAdded} day(s) @ ₹${dailyRate}/day`),
       }, { transaction: t });
     }
 

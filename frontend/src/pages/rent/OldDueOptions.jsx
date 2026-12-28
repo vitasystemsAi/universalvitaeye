@@ -1,6 +1,8 @@
 import { Box, Checkbox, FormControlLabel, Typography } from '@mui/material';
 import { formatCurrency } from '../../utils/constants';
-import { allocate, balanceOf, monthLabel, oldDueLabel } from './oldDues';
+import {
+  allocate, balanceOf, extraChargeLabel, invoiceName, oldDueLabel,
+} from './oldDues';
 
 /** One tick box per old due. Renders nothing when the resident has none. */
 const OldDueOptions = ({ oldDues, checkedIds, onToggle, selected, total, disabled = false }) => {
@@ -30,7 +32,7 @@ const OldDueOptions = ({ oldDues, checkedIds, onToggle, selected, total, disable
       <Typography variant="caption" color="text.secondary" display="block">
         {checked.length
           ? `Separate invoices: ${allocate(total, checked, selected)
-            .map(({ row, amount, old }) => `${old ? oldDueLabel(row) : `${monthLabel(row)} rent`} ${formatCurrency(amount)}`)
+            .map(({ row, amount, old }) => `${old ? oldDueLabel(row) : `${invoiceName(row)}${extraChargeLabel(row) ? '' : ' rent'}`} ${formatCurrency(amount)}`)
             .join(' + ')}`
           : 'Tick to collect the old due together with this rent.'}
       </Typography>
