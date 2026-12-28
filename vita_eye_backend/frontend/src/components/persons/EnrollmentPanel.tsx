@@ -13,7 +13,7 @@ import { fmtPercent } from '@/lib/format';
 import { QUALITY_REASON_TEXT } from '@/lib/imageQuality';
 import type { EnrollImageResult, PersonDetail } from '@/lib/types';
 import { EnrolledFaces } from './EnrolledFaces';
-import { FaceCapture, type CapturedImage } from './FaceCapture';
+import { FaceCapture, applyEnrollResults, type CapturedImage } from './FaceCapture';
 
 const schema = z.object({
   legalBasis: z.enum(['CONSENT', 'EMPLOYMENT', 'LEGAL_OBLIGATION', 'LEGITIMATE_USE', 'OTHER']),
@@ -93,6 +93,8 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     }
     const form = new FormData();
     images.forEach((img, i) => form.append('images', img.file, img.file.name || `image-${i}.jpg`));
+    const submittedIds = images.map((img) => img.id);
+    form.append('poses', images.map((img) => img.pose ?? '').join(','));
     form.append('legalBasis', values.legalBasis);
     form.append('consentReference', values.consentReference);
     form.append('consentConfirmed', 'true');
@@ -108,7 +110,11 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     } catch (err) {
       if (err instanceof ApiError) {
         const d = err.details as { results?: EnrollImageResult[]; similarity?: number } | undefined;
-        if (d?.results) setResults(d.results);
+        if (d?.results) {
+          const rows = d.results;
+          setResults(rows);
+          setImages((current) => applyEnrollResults(current, submittedIds, rows));
+        }
         if (err.code === 'DUPLICATE_IDENTITY') {
           setDuplicate(parseDuplicate(err));
           setServerError(err.message);

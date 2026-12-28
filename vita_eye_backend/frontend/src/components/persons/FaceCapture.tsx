@@ -1,12 +1,18 @@
 'use client';
 
-import { Camera, CameraOff, ImagePlus, Maximize2, SwitchCamera, Trash2, Upload } from 'lucide-react';
+import { Camera, CameraOff, ImagePlus, Maximize2, RotateCcw, SwitchCamera, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Badge, Button, Tabs } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import { useMonitor } from '@/lib/monitor';
-import { assessCanvasGuide, assessImage, estimateGuideYaw, guideCrop, guideSignature, signatureMotion, type LocalQuality } from '@/lib/imageQuality';
+import { assessCanvasGuide, assessImage, estimateGuideYaw, guideCrop, guideSignature, qualityReasons, signatureMotion, type LocalQuality } from '@/lib/imageQuality';
+import type { EnrollImageResult } from '@/lib/types';
+
+export type PoseId = 'straight' | 'left' | 'right' | 'up' | 'down';
+
+/** The server's verdict on one photo. Absent while it has not been checked. */
+export type ServerCheck = { state: 'checking' } | { state: 'passed' } | { state: 'failed'; reasons: string[] };
 
 export interface CapturedImage {
   id: string;
@@ -16,13 +22,24 @@ export interface CapturedImage {
   source: 'camera' | 'upload';
   /** Front-camera shots are shown mirrored so the thumbnail matches the live preview. */
   mirror?: boolean;
+  /** Guided angle this photo is for. Free uploads have none. */
+  pose?: PoseId;
+  check?: ServerCheck;
+}
+
+/** Marks each submitted photo with its result. submittedIds is the order the photos were sent in. */
+export function applyEnrollResults(images: CapturedImage[], submittedIds: string[], results: EnrollImageResult[]): CapturedImage[] {
+  const byId = new Map(results.map((r) => [submittedIds[r.index], r]));
+  return images.map((img) => {
+    const r = byId.get(img.id);
+    if (!r) return img;
+    return { ...img, check: r.accepted ? { state: 'passed' } : { state: 'failed', reasons: qualityReasons(r.reasons, r.message) } };
+  });
 }
 
 const MAX_IMAGES = 5;
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
-
-type PoseId = 'straight' | 'left' | 'right' | 'up' | 'down';
 
 const POSES: Array<{ id: PoseId; title: string; hint: string }> = [
   { id: 'straight', title: '1 · Look straight', hint: 'Eyes on the line, face filling the guide' },
@@ -33,6 +50,20 @@ const POSES: Array<{ id: PoseId; title: string; hint: string }> = [
 ];
 
 const AUTO_SHOTS = POSES.length;
+
+/** The first angle with no photo yet, so retaking one angle asks for that angle again. */
+function nextPose(images: CapturedImage[]) {
+  return POSES.find((p) => !images.some((i) => i.pose === p.id)) ?? POSES[POSES.length - 1];
+}
+
+function poseOrder(img: CapturedImage) {
+  const at = POSES.findIndex((p) => p.id === img.pose);
+  return at < 0 ? POSES.length : at;
+}
+
+function poseName(id: PoseId) {
+  return (POSES.find((p) => p.id === id)?.title ?? id).replace(/^\d · /, '');
+}
 const STILL_MAX = 9;
 const HOLD_MS = 700;
 const COUNT_MS = 900;
@@ -220,6 +251,10 @@ interface PoseReading {
   at: number;
 }
 
+function poseHeaders(posePath: string) {
+  return posePath.startsWith('/public/enroll/') ? { 'X-Enroll-Session': enrollSession() } : undefined;
+}
+
 function guideJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
   const { sx, sy, sw, sh } = guideCrop(canvas.width, canvas.height);
   const scale = Math.min(1, 480 / Math.max(sw, sh));
@@ -236,10 +271,13 @@ export function FaceCapture({
   images,
   onChange,
   posePath = '/persons/pose-guide',
+  guidedUploads = false,
 }: {
   images: CapturedImage[];
   onChange: (imgs: CapturedImage[]) => void;
   posePath?: string;
+  /** Uploaded photos fill the five angles in order, for pages that need all five. */
+  guidedUploads?: boolean;
 }) {
   const { releaseDeviceCamera, restoreDeviceCamera } = useMonitor();
   const cameraHeld = useRef(false);
@@ -273,8 +311,10 @@ export function FaceCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const aliveRef = useRef(true);
   const runRef = useRef(0);
+  const ownUpdates = useRef(new WeakSet<CapturedImage[]>());
+  // imagesRef is already ahead of our own updates. A late render of an older one must not undo a newer one.
   useEffect(() => {
-    imagesRef.current = images;
+    if (!ownUpdates.current.has(images)) imagesRef.current = images;
   }, [images]);
 
   const stopCamera = useCallback(() => {
@@ -357,7 +397,7 @@ export function FaceCapture({
           const clear = Boolean(quality && quality.warnings.length === 0);
           const still = motion <= STILL_MAX;
           const reading = poseRef.current;
-          const commanded = POSES[Math.min(taken, POSES.length - 1)].id;
+          const commanded = nextPose(imagesRef.current).id;
           const freshWindow = reading?.matched ? POSE_MATCHED_FRESH_MS : POSE_FRESH_MS;
           const poseFresh = Boolean(reading && reading.target === commanded && now - reading.at < freshWindow);
           const localHint = clear ? localPoseHint(commanded, canvas, facingRef.current === 'user') : null;
@@ -425,7 +465,7 @@ export function FaceCapture({
       if (!canvas?.width) return;
       const quality = assessCanvasGuide(canvas);
       if (!quality || quality.warnings.length) return;
-      const target = POSES[Math.min(imagesRef.current.length, POSES.length - 1)].id;
+      const target = nextPose(imagesRef.current).id;
       const localHint = localPoseHint(target, canvas, facingRef.current === 'user');
       if (localHint && !localHint.ok) {
         poseRef.current = { target, matched: false, nudge: localHint.nudge, at: performance.now() };
@@ -440,9 +480,9 @@ export function FaceCapture({
         const form = new FormData();
         form.append('image', blob, 'pose.jpg');
         form.append('target', target);
-        const { data } = await api.post<{ matched: boolean; nudge: string }>(posePath, form, {
-          headers: posePath.startsWith('/public/enroll/') ? { 'X-Enroll-Session': enrollSession() } : undefined,
-        });
+        // This frame is downscaled. The server judges face size in the pixels the photo is saved at.
+        form.append('sourceWidth', String(guideCrop(canvas.width, canvas.height).sw));
+        const { data } = await api.post<{ matched: boolean; nudge: string }>(posePath, form, { headers: poseHeaders(posePath) });
         if (!stopped) poseRef.current = { target, matched: data.matched, nudge: data.nudge, at: performance.now() };
       } catch {
         // Prefer local readiness over blocking enroll when the pose service is down.
@@ -462,9 +502,10 @@ export function FaceCapture({
     if (mode !== 'camera') stopCamera();
   }, [mode, stopCamera]);
 
+  const failedShown = images.filter((i) => i.check?.state === 'failed').length;
   const fullscreen = mobile && mode === 'camera' && immersive;
   immersiveRef.current = fullscreen;
-  bottomInsetRef.current = fullscreen ? (images.length ? 248 : 180) : 48;
+  bottomInsetRef.current = fullscreen ? (images.length ? 248 : 180) + failedShown * 28 : 48;
 
   const publishLayout = useCallback(() => {
     const video = videoRef.current;
@@ -539,7 +580,7 @@ export function FaceCapture({
 
   useEffect(() => {
     publishLayout();
-  }, [images.length, fullscreen, publishLayout]);
+  }, [images.length, failedShown, fullscreen, publishLayout]);
 
   function applyStream(nextStream: MediaStream, requested: Facing) {
     const mirror = mirrorFor(nextStream, requested);
@@ -654,20 +695,45 @@ export function FaceCapture({
     }
   }
 
-  async function add(file: File, source: CapturedImage['source'], mirror = false) {
-    const url = URL.createObjectURL(file);
-    const img: CapturedImage = { id: crypto.randomUUID(), file, url, quality: null, source, mirror };
-    const next = [...imagesRef.current, img].slice(0, MAX_IMAGES);
+  function commit(next: CapturedImage[]) {
+    ownUpdates.current.add(next);
     imagesRef.current = next;
     onChange(next);
+  }
+
+  function patch(id: string, change: Partial<CapturedImage>) {
+    if (!aliveRef.current || !imagesRef.current.some((i) => i.id === id)) return;
+    const next = imagesRef.current.map((i) => (i.id === id ? { ...i, ...change } : i));
+    commit(next);
+  }
+
+  /** Runs the enrollment checks on the saved photo now, so a bad angle shows before Finish. */
+  async function checkOnServer(img: CapturedImage) {
+    if (!img.pose) return;
+    try {
+      const form = new FormData();
+      form.append('image', img.file, img.file.name);
+      form.append('target', img.pose);
+      const { data } = await api.post<{ issues: string[] }>(posePath, form, { headers: poseHeaders(posePath) });
+      patch(img.id, { check: data.issues.length ? { state: 'failed', reasons: qualityReasons(data.issues) } : { state: 'passed' } });
+    } catch {
+      // Not checked. Submitting still runs the same checks.
+      patch(img.id, { check: undefined });
+    }
+  }
+
+  async function add(file: File, source: CapturedImage['source'], mirror = false, pose?: PoseId) {
+    const url = URL.createObjectURL(file);
+    const img: CapturedImage = { id: crypto.randomUUID(), file, url, quality: null, source, mirror, pose, check: pose ? { state: 'checking' } : undefined };
+    const next = [...imagesRef.current, img].slice(0, MAX_IMAGES).sort((a, b) => poseOrder(a) - poseOrder(b));
+    commit(next);
+    void checkOnServer(img);
     const quality = await assessImage(file).catch(() => null);
     if (!imagesRef.current.some((i) => i.id === img.id)) {
       URL.revokeObjectURL(url);
       return;
     }
-    const updated = imagesRef.current.map((i) => (i.id === img.id ? { ...i, quality } : i));
-    imagesRef.current = updated;
-    onChange(updated);
+    patch(img.id, { quality });
   }
 
   shootRef.current = () => {
@@ -681,12 +747,12 @@ export function FaceCapture({
     out.width = sw;
     out.height = sh;
     out.getContext('2d')?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-    const pose = POSES[Math.min(imagesRef.current.length, POSES.length - 1)].title;
+    const pose = nextPose(imagesRef.current).id;
     const mirror = facingRef.current === 'user';
     inflightRef.current = true;
     out.toBlob((blob) => {
       inflightRef.current = false;
-      if (blob) void add(new File([blob], `capture-${pose.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror);
+      if (blob) void add(new File([blob], `capture-${pose}-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'camera', mirror, pose);
     }, 'image/jpeg', 0.95);
     return true;
   };
@@ -717,7 +783,7 @@ export function FaceCapture({
         setFileError(`${f.name}: larger than 5 MB.`);
         continue;
       }
-      await add(f, 'upload');
+      await add(f, 'upload', false, guidedUploads ? nextPose(imagesRef.current).id : undefined);
     }
   }
 
@@ -725,15 +791,24 @@ export function FaceCapture({
     const img = imagesRef.current.find((i) => i.id === id);
     if (img) URL.revokeObjectURL(img.url);
     const next = imagesRef.current.filter((i) => i.id !== id);
-    imagesRef.current = next;
-    onChange(next);
+    commit(next);
+  }
+
+  /** Drops one photo and reopens the camera on that same angle. The other photos are kept. */
+  function retake(id: string) {
+    setFileError(null);
+    poseRef.current = null;
+    remove(id);
+    setMode('camera');
+    if (mobile) setImmersive(true);
+    if (!streamRef.current) void startCamera();
   }
 
   const full = images.length >= MAX_IMAGES;
-  const pose = images.length >= AUTO_SHOTS ? { title: 'Five guided photos ready', hint: 'Enroll these photos.' } : POSES[images.length];
-  const phaseLabel = phase.kind === 'done' ? '5 photos ready' : phase.kind === 'saved' ? 'Saved' : phase.kind === 'count' ? 'Capturing' : phase.kind === 'hold' ? 'Hold still' : phase.text;
-  const phaseHint = phase.kind === 'done' ? 'All five guided photos are ready. You can enroll.' : phase.kind === 'saved' ? `Saved. ${pose.hint}` : phase.kind === 'count' || phase.kind === 'hold' ? 'Hold still — taking the photo' : phase.text;
-  const phaseReady = phase.kind === 'hold' || phase.kind === 'count' || phase.kind === 'saved' || phase.kind === 'done';
+  const pose = images.length >= AUTO_SHOTS ? (failedShown ? { title: `${failedShown} to retake`, hint: 'Tap a red photo to retake it.' } : { title: 'Five guided photos ready', hint: 'Enroll these photos.' }) : nextPose(images);
+  const phaseLabel = phase.kind === 'done' ? (failedShown ? 'Retake needed' : '5 photos ready') : phase.kind === 'saved' ? 'Saved' : phase.kind === 'count' ? 'Capturing' : phase.kind === 'hold' ? 'Hold still' : phase.text;
+  const phaseHint = phase.kind === 'done' ? (failedShown ? 'Tap a red photo to retake that angle.' : 'All five guided photos are ready. You can enroll.') : phase.kind === 'saved' ? `Saved. ${pose.hint}` : phase.kind === 'count' || phase.kind === 'hold' ? 'Hold still — taking the photo' : phase.text;
+  const phaseReady = phase.kind === 'hold' || phase.kind === 'count' || phase.kind === 'saved' || (phase.kind === 'done' && !failedShown);
 
   const stage = (
     <div
@@ -804,13 +879,27 @@ export function FaceCapture({
             {fullscreen && images.length > 0 && (
               <ul className="flex gap-2 overflow-x-auto">
                 {images.map((img) => (
-                  <li key={img.id} className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md border border-white/30">
+                  <li key={img.id} className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-md border-2 ${img.check?.state === 'failed' ? 'border-red-500' : img.check?.state === 'passed' ? 'border-emerald-400' : 'border-white/30'}`}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={img.url} alt="" className={`h-full w-full object-cover ${img.mirror ? 'scale-x-[-1]' : ''}`} />
+                    {img.check?.state === 'failed' && (
+                      <button type="button" onClick={() => retake(img.id)} className="absolute inset-0 flex items-center justify-center bg-red-950/55 text-white" aria-label={`Retake ${img.pose ? poseName(img.pose) : 'photo'}: ${img.check.reasons.join('. ')}`}>
+                        <RotateCcw className="h-5 w-5" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
+            {fullscreen &&
+              images.map((img) =>
+                img.check?.state === 'failed' ? (
+                  <p key={img.id} className="rounded bg-red-950/80 px-2 py-1 text-center text-xs text-red-200">
+                    {img.pose ? `${poseName(img.pose)}: ` : ''}
+                    {img.check.reasons.join('. ')}
+                  </p>
+                ) : null,
+              )}
             <p className="rounded bg-black/70 px-2 py-1.5 text-center text-sm text-white">{phaseHint}</p>
             {fullscreen && fileError && <p className="rounded bg-red-950/80 px-2 py-1.5 text-center text-sm text-red-200">{fileError}</p>}
             {fullscreen && (
@@ -909,14 +998,31 @@ export function FaceCapture({
       {images.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {images.map((img) => (
-            <li key={img.id} className="group relative overflow-hidden rounded-lg border border-ink-700 bg-ink-850">
+            <li key={img.id} className={`group relative overflow-hidden rounded-lg border bg-ink-850 ${img.check?.state === 'failed' ? 'border-red-500' : img.check?.state === 'passed' ? 'border-emerald-500/70' : 'border-ink-700'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={img.url} alt="Enrollment sample" className={`aspect-square w-full object-cover ${img.mirror ? 'scale-x-[-1]' : ''}`} />
-              <button onClick={() => remove(img.id)} className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1.5 text-ink-100 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100" aria-label="Remove image">
+              <button type="button" onClick={() => remove(img.id)} className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1.5 text-ink-100 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100" aria-label="Remove image">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
               <div className="space-y-1 p-2">
-                {img.quality ? (
+                {img.pose && <p className="text-xs font-medium text-ink-100">{poseName(img.pose)}</p>}
+                {img.check?.state === 'failed' ? (
+                  <>
+                    <Badge tone="red">Retake needed</Badge>
+                    {img.check.reasons.map((reason) => (
+                      <p key={reason} className="text-xs text-red-300">
+                        {reason}
+                      </p>
+                    ))}
+                    <Button className="w-full" variant="secondary" onClick={() => retake(img.id)} disabled={starting || switching} icon={<RotateCcw className="h-4 w-4" />}>
+                      Retake
+                    </Button>
+                  </>
+                ) : img.check?.state === 'passed' ? (
+                  <Badge tone="green">Passed</Badge>
+                ) : img.check?.state === 'checking' ? (
+                  <Badge>Checking…</Badge>
+                ) : img.quality ? (
                   img.quality.warnings.length ? (
                     img.quality.warnings.map((w) => (
                       <Badge key={w} tone="amber">
@@ -924,7 +1030,7 @@ export function FaceCapture({
                       </Badge>
                     ))
                   ) : (
-                    <Badge tone="green">Pre-check OK</Badge>
+                    <Badge>Captured</Badge>
                   )
                 ) : (
                   <Badge>Unchecked</Badge>

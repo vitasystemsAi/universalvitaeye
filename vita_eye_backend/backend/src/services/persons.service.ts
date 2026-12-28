@@ -6,7 +6,8 @@ import { AuditLog, FaceTemplate, Organization, RegisteredPerson, User, sequelize
 import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
-import { embedFace, policyFrom, type EmbedResult } from './ai.client';
+import { rejectionLog, retakeMessage, type EnrollResult } from '../utils/enrollPose';
+import { embedFace, policyFrom, type EmbedResult, type FaceQuality, type PoseTarget } from './ai.client';
 import { audit } from './audit.service';
 import { bumpGalleryVersion, loadGallery, templateAad } from './gallery.service';
 import { dot, identityScore } from './identityMatch';
@@ -289,6 +290,8 @@ export interface EnrollFile {
   buffer: Buffer;
   mimetype: string;
   originalname: string;
+  /** Guided pose this photo was taken for. Without it the photo is scored as frontal. */
+  pose?: PoseTarget;
 }
 
 export async function enroll(
@@ -308,26 +311,31 @@ export async function enroll(
 
   const settings = await getSettings(ctx.organizationId);
   const policy = policyFrom(settings);
-  const results: Array<{ index: number; fileName: string; accepted: boolean; quality?: unknown; reasons?: string[]; message?: string }> = [];
+  const results: EnrollResult[] = [];
   const accepted: Array<{ result: EmbedResult; file: EnrollFile; index: number }> = [];
 
   for (const [index, f] of files.entries()) {
+    const base = { index, fileName: f.originalname, ...(f.pose ? { pose: f.pose } : {}) };
     if (!ALLOWED_MIME.has(f.mimetype)) {
-      results.push({ index, fileName: f.originalname, accepted: false, reasons: ['UNSUPPORTED_FORMAT'], message: 'Use JPEG, PNG or WebP' });
+      results.push({ ...base, accepted: false, reasons: ['UNSUPPORTED_FORMAT'], message: 'Use JPEG, PNG or WebP' });
       continue;
     }
     try {
-      const r = await embedFace(f.buffer, f.mimetype, policy);
+      const r = await embedFace(f.buffer, f.mimetype, policy, f.pose);
       accepted.push({ result: r, file: f, index });
-      results.push({ index, fileName: f.originalname, accepted: true, quality: r.quality });
+      results.push({ ...base, accepted: true, quality: r.quality });
     } catch (err) {
       if (err instanceof AppError && err.code === 'FACE_QUALITY_REJECTED') {
-        const d = err.details as { reasons?: string[]; quality?: unknown } | undefined;
-        results.push({ index, fileName: f.originalname, accepted: false, reasons: d?.reasons, quality: d?.quality, message: err.message });
+        const d = err.details as { reasons?: string[]; quality?: FaceQuality | null } | undefined;
+        results.push({ ...base, accepted: false, reasons: d?.reasons ?? [], quality: d?.quality ?? undefined, message: err.message });
       } else {
         throw err;
       }
     }
+  }
+
+  for (const r of results) {
+    if (!r.accepted) logger.warn({ organizationId: ctx.organizationId, personId: id, ...rejectionLog(r) }, 'Enrollment photo rejected');
   }
 
   if (!accepted.length) {
@@ -339,12 +347,12 @@ export async function enroll(
   }
 
   if (consent.minAccepted && accepted.length < consent.minAccepted) {
-    throw new AppError(400, 'FACE_QUALITY_REJECTED', `All ${consent.minAccepted} face angles must pass quality. Recapture the angles that failed.`, { results });
+    throw new AppError(400, 'FACE_QUALITY_REJECTED', retakeMessage(results), { results });
   }
 
-  // Every photo must be the same person. Compare against the clearest image, and every pair,
-  // so a different face cannot hide behind one photo that happens to match the first.
-  const anchor = accepted.reduce((best, item) => (item.result.quality.score > best.result.quality.score ? item : best));
+  // Every photo must be the same person. Compare against the straight photo (or the clearest one),
+  // and every pair, so a different face cannot hide behind one photo that happens to match the first.
+  const anchor = accepted.find((item) => item.file.pose === 'straight') ?? accepted.reduce((best, item) => (item.result.quality.score > best.result.quality.score ? item : best));
   const pairFloor = Math.max(0.4, settings.recognition.knownThreshold - 0.04);
   for (const item of accepted) {
     if (item === anchor) continue;

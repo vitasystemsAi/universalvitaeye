@@ -14,6 +14,38 @@ import numpy as np
 
 HARD_ISSUES = {"FACE_TOO_SMALL", "LOW_DETECTION_CONFIDENCE", "LANDMARKS_UNRELIABLE"}
 
+# Enrollment limits. The capture guide and the final enrollment both go through
+# enrollment_blockers() with these values, so the guide cannot approve a photo that is later refused.
+ENROLL_MIN_QUALITY = 0.60
+ENROLL_MIN_FACE = 80
+ENROLL_MIN_DETECTION = 0.80
+# Laplacian variance of the 112x112 aligned face. It does not depend on how large the face is in
+# the photo. On the test faces, blur down to about 20 keeps the embedding at 0.85+ similarity to
+# the sharp photo; below it similarity falls quickly.
+ENROLL_MIN_LAPLACIAN = 20.0
+# Mean gray level of the aligned face. Outside this range there is too little detail to enroll.
+ENROLL_DARKEST = 30.0
+ENROLL_BRIGHTEST = 230.0
+ENROLL_MAX_YAW = 0.45
+
+REASON_TEXT = {
+    "NO_FACE": "Look into the guide",
+    "MULTIPLE_FACES": "One person only",
+    "FACE_TOO_SMALL": "Move closer",
+    "LOW_DETECTION_CONFIDENCE": "Face the camera in even light",
+    "LANDMARKS_UNRELIABLE": "Face the camera so both eyes are clear",
+    "BLURRY": "Hold still",
+    "TOO_DARK": "Too dark — add light",
+    "TOO_BRIGHT": "Too bright — soften the light",
+    "FACE_TILTED": "Keep your eyes level",
+    "POSE_NOT_FRONTAL": "Turned too far — keep both eyes visible",
+    "LOW_QUALITY_SCORE": "Hold still in brighter, even light",
+}
+
+
+def reason_message(reasons: list[str]) -> str:
+    return ". ".join(REASON_TEXT.get(code, code) for code in reasons)
+
 
 @dataclass
 class QualityReport:
@@ -24,6 +56,8 @@ class QualityReport:
     pose_yaw: float
     detection_score: float
     issues: list[str] = field(default_factory=list)
+    laplacian: float = 0.0
+    luma: float = 0.0
 
     def usable(self, min_quality: float) -> bool:
         return not (set(self.issues) & HARD_ISSUES) and self.score >= min_quality
@@ -92,8 +126,21 @@ def estimate_yaw(face_row: np.ndarray) -> float:
     return float((nose[0] - mid_x) / eye_dist)
 
 
-def assess(aligned_bgr: np.ndarray, face_row: np.ndarray, min_face_size: int, min_detection_score: float) -> QualityReport:
-    x, y, w, h = face_row[:4]
+def assess(
+    aligned_bgr: np.ndarray,
+    face_row: np.ndarray,
+    min_face_size: int,
+    min_detection_score: float,
+    target: str | None = None,
+    pixel_scale: float = 1.0,
+) -> QualityReport:
+    """Score one face.
+
+    target is the enrollment pose that was asked for; a commanded left/right turn is not scored as
+    a failed frontal photo. pixel_scale converts a downscaled guide frame back to photo pixels.
+    """
+    w = float(face_row[2]) * pixel_scale
+    h = float(face_row[3]) * pixel_scale
     face_size = int(min(w, h))
     det_score = float(face_row[14])
 
@@ -111,8 +158,11 @@ def assess(aligned_bgr: np.ndarray, face_row: np.ndarray, min_face_size: int, mi
 
     yaw = estimate_yaw(face_row)
     roll = estimate_roll(face_row)
-    eye_dist = float(np.linalg.norm(face_row[6:8] - face_row[4:6]))
-    yaw_pose = _clip(1.0 - abs(yaw) / 0.6)
+    eye_dist = float(np.linalg.norm(face_row[6:8] - face_row[4:6])) * pixel_scale
+    if target in ("left", "right") and abs(yaw) <= ENROLL_MAX_YAW:
+        yaw_pose = 1.0
+    else:
+        yaw_pose = _clip(1.0 - abs(yaw) / 0.6)
     roll_pose = _clip(1.0 - roll / 0.5)
     pose = min(yaw_pose, roll_pose)
     size = _clip(face_size / (min_face_size * 1.5))
@@ -125,7 +175,7 @@ def assess(aligned_bgr: np.ndarray, face_row: np.ndarray, min_face_size: int, mi
         issues.append("FACE_TOO_SMALL")
     if det_score < min_detection_score:
         issues.append("LOW_DETECTION_CONFIDENCE")
-    if eye_dist < max(8.0, 0.12 * float(w)):
+    if eye_dist < max(8.0, 0.12 * w):
         issues.append("LANDMARKS_UNRELIABLE")
     if sharp < 0.3:
         issues.append("BLURRY")
@@ -133,7 +183,7 @@ def assess(aligned_bgr: np.ndarray, face_row: np.ndarray, min_face_size: int, mi
         issues.append("TOO_DARK")
     elif mean > 215:
         issues.append("TOO_BRIGHT")
-    if abs(yaw) > 0.45:
+    if abs(yaw) > ENROLL_MAX_YAW:
         issues.append("POSE_NOT_FRONTAL")
     if roll > 0.26:
         issues.append("FACE_TILTED")
@@ -146,7 +196,27 @@ def assess(aligned_bgr: np.ndarray, face_row: np.ndarray, min_face_size: int, mi
         pose_yaw=yaw,
         detection_score=det_score,
         issues=issues,
+        laplacian=lap_var,
+        luma=mean,
     )
+
+
+def enrollment_blockers(q: QualityReport, min_quality: float) -> list[str]:
+    """Why this face cannot be enrolled. Empty means it can.
+
+    A soft flag (slightly blurry, dark, bright or tilted) blocks only when it is severe, or when
+    the composite score is also below min_quality.
+    """
+    blockers = [code for code in q.issues if code in HARD_ISSUES or code == "POSE_NOT_FRONTAL"]
+    if q.laplacian < ENROLL_MIN_LAPLACIAN:
+        blockers.append("BLURRY")
+    if q.luma < ENROLL_DARKEST:
+        blockers.append("TOO_DARK")
+    elif q.luma > ENROLL_BRIGHTEST:
+        blockers.append("TOO_BRIGHT")
+    if not blockers and q.score < min_quality:
+        blockers = list(q.issues) or ["LOW_QUALITY_SCORE"]
+    return blockers
 
 
 # Nose sits about halfway from the eye line to the mouth on a level face.
@@ -220,23 +290,15 @@ def poses_ready(yaw: float, pitch: float, roll: float) -> list[str]:
 
 def pose_nudge(target: str, yaw: float | None, pitch: float | None, roll: float | None, issues: list[str]) -> tuple[bool, str]:
     """Operator instruction for the commanded pose. matched is true only when the head is in range."""
-    text = {
-        "NO_FACE": "Look into the guide",
-        "MULTIPLE_FACES": "One person only",
-        "FACE_TOO_SMALL": "Move closer",
-        "LOW_DETECTION_CONFIDENCE": "Face the camera in even light",
-        "LANDMARKS_UNRELIABLE": "Face the camera so both eyes are clear",
-        "BLURRY": "Hold still",
-        "TOO_DARK": "Too dark — add light",
-        "TOO_BRIGHT": "Too bright — soften the light",
-        "FACE_TILTED": "Keep your eyes level",
-    }
-    for code in text:
-        if code in issues:
-            return False, text[code]
+    # A pose problem or a low score is answered with a head instruction first, where there is one.
+    for code, text in REASON_TEXT.items():
+        if code in issues and code not in ("POSE_NOT_FRONTAL", "LOW_QUALITY_SCORE"):
+            return False, text
     if yaw is None or pitch is None or roll is None:
         return False, "Look into the guide"
     if target in poses_ready(yaw, pitch, roll):
+        if issues:
+            return False, REASON_TEXT.get(issues[0], "Hold still in even light")
         return True, "Hold still"
     if target == "straight":
         if yaw > 0.10:
@@ -271,35 +333,22 @@ def pose_nudge(target: str, yaw: float | None, pitch: float | None, roll: float 
     return False, "Follow the pose on screen"
 
 
-def guide_reading(img_bgr: np.ndarray, face_row: np.ndarray, target: str) -> dict:
+def guide_reading(
+    img_bgr: np.ndarray,
+    face_row: np.ndarray,
+    aligned_bgr: np.ndarray,
+    target: str,
+    min_face_size: int = ENROLL_MIN_FACE,
+    min_detection_score: float = ENROLL_MIN_DETECTION,
+    min_quality: float = ENROLL_MIN_QUALITY,
+    pixel_scale: float = 1.0,
+) -> dict:
     """Pose and capture blockers for one detected face. Does not build an embedding."""
     yaw = estimate_yaw(face_row)
     pitch = appearance_pitch(img_bgr, face_row)
     roll = estimate_roll(face_row)
-    x, y, w, h = (int(round(float(v))) for v in face_row[:4])
-    issues: list[str] = []
-    if min(w, h) < 48:
-        issues.append("FACE_TOO_SMALL")
-    if float(face_row[14]) < 0.7:
-        issues.append("LOW_DETECTION_CONFIDENCE")
-    eye_dist = float(np.linalg.norm(face_row[6:8] - face_row[4:6]))
-    if eye_dist < max(8.0, 0.12 * float(w)):
-        issues.append("LANDMARKS_UNRELIABLE")
-    if roll > 0.26:
-        issues.append("FACE_TILTED")
-    height, width = img_bgr.shape[:2]
-    x0, y0 = max(0, x), max(0, y)
-    x1, y1 = min(width, x + max(w, 1)), min(height, y + max(h, 1))
-    crop = img_bgr[y0:y1, x0:x1]
-    if crop.size:
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        if float(cv2.Laplacian(gray, cv2.CV_64F).var()) < 20.0:
-            issues.append("BLURRY")
-        mean = float(gray.mean())
-        if mean < 50:
-            issues.append("TOO_DARK")
-        elif mean > 215:
-            issues.append("TOO_BRIGHT")
+    q = assess(aligned_bgr, face_row, min_face_size, min_detection_score, target, pixel_scale)
+    issues = enrollment_blockers(q, min_quality)
     matched, nudge = pose_nudge(target, yaw, pitch, roll, issues)
     return {
         "yaw": round(yaw, 4),
@@ -309,4 +358,5 @@ def guide_reading(img_bgr: np.ndarray, face_row: np.ndarray, target: str) -> dic
         "matched": matched,
         "nudge": nudge,
         "issues": issues,
+        "quality": q.to_dict(),
     }

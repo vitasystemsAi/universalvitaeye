@@ -90,7 +90,7 @@ try {
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await page.getByRole('tab', { name: 'Upload photos' }).click();
   await page.locator('input[type=file]').setInputFiles(faceA);
-  await page.getByText('Pre-check OK').or(page.getByText('Low resolution')).first().waitFor({ timeout: 10000 });
+  await page.getByText('Captured', { exact: true }).or(page.getByText('Low resolution')).first().waitFor({ timeout: 10000 });
   await page.getByLabel('Consent / authorization reference').fill(`CONSENT-UI-${stamp}`);
   await page.getByRole('button', { name: /^Enroll 1 image/ }).click();
   await page.getByText('Confirmation is required before biometric enrollment').waitFor();

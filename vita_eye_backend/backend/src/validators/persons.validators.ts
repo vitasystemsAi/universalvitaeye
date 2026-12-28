@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { POSE_ORDER, posesField } from '../utils/enrollPose';
 import { paginationSchema } from '../utils/http';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -16,7 +17,8 @@ export const createPersonSchema = z.object({
 });
 
 export const poseTargetSchema = z.object({
-  target: z.enum(['straight', 'left', 'right', 'up', 'down']),
+  target: z.enum(POSE_ORDER),
+  sourceWidth: z.coerce.number().int().min(1).max(10000).optional(),
 });
 
 export const setStatusSchema = z.object({
@@ -51,4 +53,5 @@ export const enrollSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((v) => v === 'true'),
+  poses: posesField,
 });
