@@ -65,6 +65,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Each PG keeps its own database, so the test user must be able to create them.
+      - name: Allow the test user to create PG databases
+        run: mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "GRANT ALL PRIVILEGES ON *.* TO 'nivas_user'@'%'"
+
       - name: Run tests
         env:
           NODE_ENV: test

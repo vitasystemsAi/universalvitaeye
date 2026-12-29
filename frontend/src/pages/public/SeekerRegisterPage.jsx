@@ -61,8 +61,10 @@ const SeekerRegisterPage = () => {
     setBusy(true);
     try {
       try {
-        const cred = await createUserWithEmailAndPassword(auth, form.email, form.password);
-        await sendEmailVerification(cred.user);
+        if (auth) {
+          const cred = await createUserWithEmailAndPassword(auth, form.email, form.password);
+          await sendEmailVerification(cred.user);
+        }
       } catch {
         // Ignore if already registered in Firebase or network restricted
       }

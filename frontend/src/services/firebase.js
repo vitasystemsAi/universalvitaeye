@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyBWA6A6oWto5B7FYYLhTmolxwUSsB1SCDw',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: 'vita-stay.firebaseapp.com',
   projectId: 'vita-stay',
   storageBucket: 'vita-stay.firebasestorage.app',
@@ -11,6 +11,7 @@ const firebaseConfig = {
   measurementId: 'G-PTLH6JSX6S',
 };
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+// Without a key, auth is null and sign-up uses only our own email and phone codes.
+const app = firebaseConfig.apiKey ? initializeApp(firebaseConfig) : null;
+export const auth = app ? getAuth(app) : null;
 export default app;
