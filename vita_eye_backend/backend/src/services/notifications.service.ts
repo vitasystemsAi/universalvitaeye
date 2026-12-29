@@ -274,4 +274,9 @@ export async function registerDevice(ctx: AuthContext, token: string, userAgent:
   await UserDevice.create({ userId: ctx.userId, fcmToken: token, userAgent: userAgent?.slice(0, 255) ?? null });
 }
 
+/** Removes a push token of the signed-in user (called on logout so the device stops receiving alerts). */
+export async function unregisterDevice(ctx: AuthContext, token: string) {
+  await UserDevice.destroy({ where: { fcmToken: token, userId: ctx.userId } });
+}
+
 export { presentNotification };

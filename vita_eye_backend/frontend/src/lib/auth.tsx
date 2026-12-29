@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { SESSION_EXPIRED_EVENT, api } from './api';
+import { unregisterNativePush } from './push';
 import type { CurrentUser, FeatureKey, Permission } from './types';
 
 interface AuthState {
@@ -57,6 +58,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const impersonated = Boolean(user?.impersonatedBy);
     try {
+      // Stop push alerts on this phone for the account that is signing out (APK only; no-op in browsers).
+      if (!impersonated) await unregisterNativePush();
       await api.post('/auth/logout', {}, { noRefresh: true });
     } finally {
       setUser(null);

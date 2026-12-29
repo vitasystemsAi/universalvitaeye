@@ -17,6 +17,7 @@ export function pushClientConfigured(): boolean {
 
 /** Why push cannot be enabled on this device, or null if it can. */
 export function pushUnsupportedReason(): string | null {
+  if (isNativeApp()) return nativePushPlugin() ? null : 'Push notifications plugin is missing from this app build.';
   if (!pushClientConfigured()) return 'Web push is not configured for this deployment (NEXT_PUBLIC_FIREBASE_* variables).';
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('Notification' in window)) return 'This browser does not support web push.';
   if (!window.isSecureContext) return 'Web push requires HTTPS.';
@@ -25,6 +26,7 @@ export function pushUnsupportedReason(): string | null {
 
 /** Requests permission, obtains an FCM registration token and registers it with the backend. */
 export async function enablePush(): Promise<void> {
+  if (isNativeApp()) return registerNativePush(true);
   const reason = pushUnsupportedReason();
   if (reason) throw new Error(reason);
   const permission = await Notification.requestPermission();
@@ -36,4 +38,135 @@ export async function enablePush(): Promise<void> {
   const token = await getToken(getMessaging(app), { vapidKey, serviceWorkerRegistration: registration });
   if (!token) throw new Error('Could not obtain a push token.');
   await api.post('/notifications/devices', { token });
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Native Android push (Capacitor APK)
+ *
+ * Web push does not work inside the Android WebView, so the APK uses the native
+ * @capacitor/push-notifications plugin. The plugin is installed in the Capacitor (Android) project;
+ * this code reaches it through the bridge Capacitor injects (window.Capacitor), so the website needs
+ * no extra npm dependency and browsers are unaffected.
+ * ---------------------------------------------------------------------------------------------- */
+
+/** Must match ANDROID_CHANNEL_ID in backend/src/services/push.service.ts. */
+export const ANDROID_CHANNEL_ID = 'vita-alerts';
+const NATIVE_TOKEN_KEY = 'vita-eye.native-push-token';
+
+type PushPermission = { receive: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' };
+type ListenerHandle = { remove: () => Promise<void> };
+type NativePushPlugin = {
+  checkPermissions(): Promise<PushPermission>;
+  requestPermissions(): Promise<PushPermission>;
+  register(): Promise<void>;
+  createChannel(channel: Record<string, unknown>): Promise<void>;
+  addListener(event: string, cb: (payload: any) => void): Promise<ListenerHandle>; // eslint-disable-line @typescript-eslint/no-explicit-any
+};
+type CapacitorGlobal = {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  Plugins?: Record<string, unknown>;
+};
+
+function capacitor(): CapacitorGlobal | null {
+  if (typeof window === 'undefined') return null;
+  return ((window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor) ?? null;
+}
+
+/** True when running inside the Capacitor APK (not a normal browser). */
+export function isNativeApp(): boolean {
+  return Boolean(capacitor()?.isNativePlatform?.());
+}
+
+function nativePushPlugin(): NativePushPlugin | null {
+  return (capacitor()?.Plugins?.PushNotifications as NativePushPlugin | undefined) ?? null;
+}
+
+export type NativePushHandlers = {
+  /** User tapped a notification (also fires when the tap launched the app from closed). */
+  onOpen: (eventId: string | null) => void;
+  /** A notification arrived while the app is open in the foreground. */
+  onForeground?: (title: string, body: string) => void;
+};
+
+let listenersReady = false;
+let handlers: NativePushHandlers | null = null;
+let registerWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+
+async function ensureNativeListeners(plugin: NativePushPlugin) {
+  if (listenersReady) return;
+  listenersReady = true;
+  await plugin.addListener('registration', async ({ value }: { value: string }) => {
+    try {
+      await api.post('/notifications/devices', { token: value });
+      try { window.localStorage.setItem(NATIVE_TOKEN_KEY, value); } catch { /* storage unavailable */ }
+      registerWaiter?.resolve();
+    } catch (err) {
+      registerWaiter?.reject(err as Error);
+    } finally {
+      registerWaiter = null;
+    }
+  });
+  await plugin.addListener('registrationError', (e: { error?: string }) => {
+    console.error('[push] native registration failed', e);
+    registerWaiter?.reject(new Error(e?.error || 'Push registration failed'));
+    registerWaiter = null;
+  });
+  await plugin.addListener('pushNotificationActionPerformed', (action: { notification?: { data?: Record<string, string> } }) => {
+    const id = action?.notification?.data?.eventId;
+    handlers?.onOpen(id ? String(id) : null);
+  });
+  await plugin.addListener('pushNotificationReceived', (n: { title?: string; body?: string }) => {
+    handlers?.onForeground?.(n?.title || 'VITA EYE alert', n?.body || '');
+  });
+}
+
+/** Wires tap/foreground handlers. Call as early as possible in the signed-in app shell. */
+export async function initNativePushHandlers(h: NativePushHandlers): Promise<void> {
+  handlers = h;
+  const plugin = isNativeApp() ? nativePushPlugin() : null;
+  if (plugin) await ensureNativeListeners(plugin);
+}
+
+/**
+ * Asks for notification permission (Android 13+), creates the alert channel, obtains the FCM token
+ * and registers it with the backend for the signed-in user.
+ * `interactive` = true throws on failure (button click); false fails silently (automatic on login).
+ */
+export async function registerNativePush(interactive = false): Promise<void> {
+  const plugin = nativePushPlugin();
+  try {
+    if (!plugin) throw new Error('Push notifications plugin is missing from this app build.');
+    await ensureNativeListeners(plugin);
+    let perm = await plugin.checkPermissions();
+    if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') perm = await plugin.requestPermissions();
+    if (perm.receive !== 'granted') throw new Error('Notification permission was not granted. Enable it in Android settings.');
+    await plugin
+      .createChannel({ id: ANDROID_CHANNEL_ID, name: 'Security alerts', description: 'Unrecognized person alerts', importance: 5, visibility: 1, sound: 'default', vibration: true, lights: true })
+      .catch(() => undefined);
+    await new Promise<void>((resolve, reject) => {
+      registerWaiter = { resolve, reject };
+      plugin.register().catch(reject);
+      setTimeout(() => {
+        if (registerWaiter) { registerWaiter = null; reject(new Error('Timed out waiting for a push token.')); }
+      }, 20000);
+    });
+  } catch (err) {
+    if (interactive) throw err;
+    console.warn('[push] native push not enabled:', (err as Error).message);
+  }
+}
+
+/** Removes this phone's token from the signed-in account (call before logout). Never throws. */
+export async function unregisterNativePush(): Promise<void> {
+  if (!isNativeApp()) return;
+  let token: string | null = null;
+  try { token = window.localStorage.getItem(NATIVE_TOKEN_KEY); } catch { /* storage unavailable */ }
+  if (!token) return;
+  try {
+    await api.post('/notifications/devices/unregister', { token });
+  } catch {
+    /* session may already be gone; the backend also cleans stale tokens on send */
+  }
+  try { window.localStorage.removeItem(NATIVE_TOKEN_KEY); } catch { /* storage unavailable */ }
 }

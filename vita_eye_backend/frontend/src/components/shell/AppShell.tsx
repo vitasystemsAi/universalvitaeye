@@ -15,6 +15,7 @@ import { ROLE_LABELS } from '@/lib/format';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import type { EventSummary } from '@/lib/types';
 import { NAV, navLabel } from './nav';
+import { NativePushBridge } from './NativePushBridge';
 import { NotificationBell } from './NotificationBell';
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -226,6 +227,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
   return (
     <SocketProvider enabled={Boolean(user)}>
+      {user && <NativePushBridge />}
       <Shell>{children}</Shell>
     </SocketProvider>
   );

@@ -61,3 +61,9 @@ export async function registerDevice(req: Request, res: Response) {
   await notifications.registerDevice(authOf(req), token, req.get('user-agent') ?? null);
   ok(res, { registered: true });
 }
+
+export async function unregisterDevice(req: Request, res: Response) {
+  const { token } = parse(z.object({ token: z.string().min(20).max(512) }), req.body);
+  await notifications.unregisterDevice(authOf(req), token);
+  ok(res, { unregistered: true });
+}

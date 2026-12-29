@@ -37,6 +37,9 @@ export function pushUnavailableReason(): string | null {
   return app ? null : initError;
 }
 
+/** Must match the channel id created by the APK (frontend/src/lib/push.ts). */
+export const ANDROID_CHANNEL_ID = 'vita-alerts';
+
 const PERMANENT_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
   'messaging/invalid-registration-token',
@@ -58,6 +61,12 @@ export async function sendPushToUser(userId: string, title: string, body: string
     notification: { title, body },
     data,
     webpush: { fcmOptions: { link: data.link }, notification: { requireInteraction: true } },
+    // Native Android (Capacitor APK): deliver immediately even when the phone is idle and show the
+    // alert on the high-importance "vita-alerts" channel the app creates on first launch.
+    android: {
+      priority: 'high',
+      notification: { channelId: ANDROID_CHANNEL_ID, sound: 'default', tag: data.eventId || undefined },
+    },
   });
 
   const stale: string[] = [];

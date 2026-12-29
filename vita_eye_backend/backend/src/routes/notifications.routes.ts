@@ -13,6 +13,7 @@ r.patch('/settings', requirePermission('notifications:manage'), c.patchSettings)
 r.get('/logs', requirePermission('notifications:view'), c.logs);
 r.post('/test', sensitiveLimiter, requirePermission('notifications:manage'), c.test);
 r.post('/devices', c.registerDevice);
+r.post('/devices/unregister', c.unregisterDevice);
 r.post('/:id/read', c.read);
 
 export default r;
