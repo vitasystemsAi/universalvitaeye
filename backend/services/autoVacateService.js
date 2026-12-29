@@ -1,11 +1,38 @@
 const dayjs = require('dayjs');
 const { Op } = require('sequelize');
 const logger = require('../config/logger');
+const stay = require('./tenantStay');
+const { createAuditLog } = require('../helpers/audit');
 
 let timer = null;
 
-const vacateOne = async (db, tenant, moveOutDate) => {
-  const { User } = require('../models');
+const NOTICE_TITLE = 'Vacate date reached with rent unpaid';
+
+/** Tell the owner and the PG's supervisors once for each vacate date. */
+const alertUnpaid = async (hostel, tenant, owed) => {
+  const { Notification, SupervisorHostel } = require('../models');
+  const supervisors = await SupervisorHostel.findAll({ where: { hostel_id: hostel.id }, attributes: ['supervisor_id'] });
+  const people = [...new Set([hostel.owner_id, ...supervisors.map((row) => row.supervisor_id)].filter(Boolean).map(Number))];
+  const data = { kind: 'vacate_blocked', hostel_id: hostel.id, tenant_id: tenant.id, move_out_date: tenant.move_out_date };
+  for (const userId of people) {
+    const sent = await Notification.findAll({ where: { user_id: userId, title: NOTICE_TITLE }, order: [['id', 'DESC']], limit: 500 });
+    const already = sent.some((row) => {
+      const old = (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) || {};
+      return ['hostel_id', 'tenant_id', 'move_out_date'].every((key) => String(old[key]) === String(data[key]));
+    });
+    if (already) continue;
+    await Notification.create({
+      user_id: userId,
+      title: NOTICE_TITLE,
+      message: `${tenant.full_name || `Tenant #${tenant.id}`} at ${hostel.name} was due to leave on ${stay.showDate(tenant.move_out_date)} but owes ₹${owed}. They stay active until you collect or waive the rent and press Vacate.`,
+      type: 'warning',
+      channel: 'in_app',
+      data,
+    });
+  }
+};
+
+const vacateOne = async (db, hostel, tenant, moveOutDate) => {
   let t = null;
   try {
     t = await db.sequelize.transaction();
@@ -14,49 +41,31 @@ const vacateOne = async (db, tenant, moveOutDate) => {
       await t.rollback();
       return false;
     }
-    const bedId = locked.bed_id;
-    const roomId = locked.room_id;
-    if (bedId) {
-      await db.Bed.update({ status: 'vacant' }, { where: { id: bedId }, transaction: t });
-      if (db.BedAssignment) {
-        await db.BedAssignment.update(
-          { status: 'vacated', vacated_at: new Date() },
-          { where: { tenant_id: locked.id, status: 'active' }, transaction: t },
-        );
-      }
+    const open = await stay.openInvoices(db, locked.id, t);
+    // Rent is raised two days early, so a bill for the month after they leave may already exist.
+    const notNeeded = open.filter((row) => row.due_date > moveOutDate && !(Number(row.paid_amount) > 0));
+    const owed = open.filter((row) => !notNeeded.includes(row)).reduce((sum, row) => sum + stay.balanceOf(row), 0);
+    if (owed > 0) {
+      await t.rollback();
+      t = null;
+      await alertUnpaid(hostel, locked, Math.round(owed * 100) / 100);
+      return false;
     }
-    await locked.update({
-      status: 'inactive',
-      move_out_date: moveOutDate,
-      bed_id: null,
-      room_id: null,
-    }, { transaction: t });
-    if (roomId) {
-      const totalBeds = await db.Bed.count({ where: { room_id: roomId }, transaction: t });
-      const vacantBeds = await db.Bed.count({ where: { room_id: roomId, status: 'vacant' }, transaction: t });
-      if (totalBeds > 0 && vacantBeds === totalBeds) {
-        await db.Room.update({ status: 'vacant' }, { where: { id: roomId }, transaction: t });
-      }
-    }
+    await stay.waiveInvoices(notNeeded, { reason: `Left on ${stay.showDate(moveOutDate)}, before this rent was due`, transaction: t });
+    const place = await stay.placeOf(db, locked, t);
+    await stay.endStay(db, locked, { moveOutDate, transaction: t });
     await t.commit();
     t = null;
 
-    if (locked.user_id) {
-      const otherActive = await db.Tenant.count({
-        where: { user_id: locked.user_id, status: 'active' },
-      });
-      if (otherActive === 0) {
-        await User.update({ is_active: false }, { where: { id: locked.user_id, role: 'tenant' } });
-      }
-    }
-    require('./vitaEyePrivacy').revokeStayForPerson({
-      hostelId: locked.hostel_id,
-      personType: 'resident',
-      personId: locked.id,
-      reason: 'notice_vacated',
-    }).catch(() => {});
-    require('./gateSync').syncPerson(locked.hostel_id, 'resident', locked.id).catch(() => {});
-    require('./vitaEyeOutbox').emitTenantEvent(locked.hostel_id, locked.id, 'tenant.inactive').catch(() => {});
+    await stay.closeAccess(db, locked, 'notice_vacated');
+    await createAuditLog({
+      userId: null,
+      action: 'TENANT_AUTO_VACATE',
+      entityType: 'tenant',
+      entityId: locked.id,
+      oldValues: { status: 'active' },
+      newValues: { hostel_id: locked.hostel_id, status: 'inactive', date: moveOutDate, place },
+    });
     return true;
   } catch (err) {
     if (t) {
@@ -70,12 +79,13 @@ const vacateOne = async (db, tenant, moveOutDate) => {
 /**
  * On the vacate date, move the tenant out of every PG database, free the bed,
  * turn off the tenant login, and remove the face from the reader.
+ * A tenant who still owes rent stays active, and the owner is told.
  */
 async function runAutoVacate() {
   const { Hostel } = require('../models');
   const { getModelsForHostel } = require('../helpers/hostelContext');
   const today = dayjs().format('YYYY-MM-DD');
-  const hostels = await Hostel.findAll({ attributes: ['id', 'name', 'database_name', 'status'] });
+  const hostels = await Hostel.findAll({ attributes: ['id', 'name', 'database_name', 'status', 'owner_id'] });
   let vacatedCount = 0;
 
   for (const hostel of hostels) {
@@ -95,7 +105,7 @@ async function runAutoVacate() {
     if (!ctx.isolated) where.hostel_id = hostel.id;
     const due = await ctx.models.Tenant.findAll({ where });
     for (const tenant of due) {
-      const done = await vacateOne(ctx.models, tenant, tenant.move_out_date || today);
+      const done = await vacateOne(ctx.models, hostel, tenant, tenant.move_out_date || today);
       if (done) vacatedCount += 1;
     }
   }

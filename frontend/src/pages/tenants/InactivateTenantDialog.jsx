@@ -1,3 +1,4 @@
+import { invoiceName } from '../rent/oldDues';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -61,11 +62,13 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
   }, [tenant, enqueueSnackbar, onClose]);
 
   const hasDues = (dues?.pending_amount || 0) > 0;
-  const configuredDeposit = Number(dues?.deposit_amount ?? tenant?.deposit_amount ?? 0);
-  const unpaidDeposit = (dues?.pending_items || [])
-    .filter((i) => i.month_year === 'DEPOSIT')
-    .reduce((s, i) => s + Number(i.balance || 0), 0);
-  const depositPaid = Math.max(0, configuredDeposit - unpaidDeposit);
+  const depositPaid = Number(dues?.deposit_held) || 0;
+  const today = dayjs().format('YYYY-MM-DD');
+  const joined = dues?.move_in_date && dues.move_in_date <= today ? dues.move_in_date : undefined;
+  const returning = Number(depositReturnedAmount) || 0;
+  const refundError = !depositReturned ? ''
+    : returning > depositPaid ? `Only ${formatCurrency(depositPaid)} is held`
+      : returning <= 0 ? 'Enter the amount' : '';
   const room = dues?.room || tenant?.room;
   const bed = dues?.bed || tenant?.bed;
 
@@ -132,11 +135,17 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                 <ListItemIcon sx={{ minWidth: 36 }}><LockIcon color="action" /></ListItemIcon>
                 <ListItemText primary="Tenant portal login will be disabled" />
               </ListItem>
-              {dues.deposit_amount > 0 && (
+              {dues.uses_face_gate && (
+                <ListItem disableGutters>
+                  <ListItemIcon sx={{ minWidth: 36 }}><LockIcon color="action" /></ListItemIcon>
+                  <ListItemText primary="Gate access stops and their face is removed" secondary="If they rejoin later, register the face again." />
+                </ListItem>
+              )}
+              {depositPaid > 0 && (
                 <ListItem disableGutters>
                   <ListItemIcon sx={{ minWidth: 36 }}><AccountBalanceWalletIcon color="action" /></ListItemIcon>
                   <ListItemText
-                    primary={`Security deposit on file: ${formatCurrency(dues.deposit_amount)}`}
+                    primary={`Security deposit held: ${formatCurrency(depositPaid)}`}
                     secondary="Settle the refund as per hostel policy."
                   />
                 </ListItem>
@@ -158,7 +167,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                     {dues.pending_items.map((item) => (
                       <TableRow key={item.id}>
                         <TableCell>{item.invoice_number || `#${item.id}`}</TableCell>
-                        <TableCell>{item.month_year}</TableCell>
+                        <TableCell>{item.month_year === 'DEPOSIT' ? item.month_year : invoiceName(item)}</TableCell>
                         <TableCell sx={{ textTransform: 'capitalize' }}>{item.status}</TableCell>
                         <TableCell align="right">{formatCurrency(item.balance)}</TableCell>
                       </TableRow>
@@ -166,7 +175,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                   </TableBody>
                 </Table>
                 <Alert severity="error" sx={{ mt: 2 }}>
-                  Collect {formatCurrency(dues.pending_amount)} from the tenant first, then try again.
+                  Collect {formatCurrency(dues.pending_amount)} from the tenant first, or waive it below. Money already paid stays in their history.
                 </Alert>
                 <Stack spacing={1.5} sx={{ mt: 2 }}>
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
@@ -211,7 +220,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                   <FormControlLabel
                     disabled={depositPaid <= 0}
                     control={<Checkbox checked={depositReturned} onChange={(e) => setDepositReturned(e.target.checked)} />}
-                    label={`Security deposit returned? (Paid: ${formatCurrency(depositPaid)})`}
+                    label={`Security deposit returned? (Held: ${formatCurrency(depositPaid)})`}
                   />
                   {depositReturned && depositPaid > 0 && (
                     <TextField
@@ -221,6 +230,8 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                       inputProps={{ min: 0, max: depositPaid }}
                       value={depositReturnedAmount}
                       onChange={(e) => setDepositReturnedAmount(e.target.value)}
+                      error={Boolean(refundError)}
+                      helperText={refundError}
                       sx={{ width: 180 }}
                     />
                   )}
@@ -230,8 +241,10 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                   size="small"
                   value={moveOutDate}
                   onChange={setMoveOutDate}
+                  min={joined}
+                  max={today}
                   sx={{ mt: 2, mb: 1 }}
-                  helperText="dd/mm/yyyy"
+                  helperText="Today or earlier. For a later date, use Vacate Intimations."
                 />
                 <FormControlLabel
                   sx={{ display: 'flex' }}
@@ -257,6 +270,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
               || !dues
               || !confirmed
               || !moveOutDate
+              || Boolean(refundError)
               || submitting
               || (hasDues && waiveDues && waiveReason === 'others' && !waiveNote.trim())
             }

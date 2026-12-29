@@ -91,6 +91,8 @@ export interface StayStanding {
   reason?: string | null;
   vitaEyeRequired?: boolean;
   vitaEyeEnrolled?: boolean;
+  faceInStay?: boolean;
+  faceCountInStay?: number;
 }
 
 export async function fetchStayStandings(code: string): Promise<StayStanding[]> {

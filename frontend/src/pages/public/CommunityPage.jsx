@@ -8,7 +8,7 @@ import { Box, Button, MenuItem, TextField, Typography } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import useAuth from '../../hooks/useAuth';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { COMPLAINT_CATEGORIES, ROLES, formatCurrency } from '../../utils/constants';
+import { COMPLAINT_CATEGORIES, COMPLAINT_STATUS_LABELS, ROLES, formatCurrency } from '../../utils/constants';
 import { phoneInputProps, tenDigits } from '../../utils/phoneInput';
 import { brand } from '../../styles/theme';
 import PayRentButton from '../rent/PayRentButton';
@@ -158,7 +158,7 @@ const CommunityPage = () => {
             <Button component={RouterLink} to="/search" size="small" sx={{ mt: 1 }}>Find a room</Button>
           )}
           {isOperator && (
-            <Button component={RouterLink} to="/booking-requests" size="small" sx={{ mt: 1 }}>Open booking inbox</Button>
+            <Button component={RouterLink} to="/booking-requests" size="small" sx={{ mt: 1 }}>Open requests</Button>
           )}
         </Box>
       )}
@@ -200,7 +200,7 @@ const CommunityPage = () => {
           </Box>
 
           <Box sx={card}>
-            <Typography fontWeight={800} sx={{ color: brand.navy, mb: 1 }}>Raise a request</Typography>
+            <Typography fontWeight={800} sx={{ color: brand.navy, mb: 1 }}>Report a room issue</Typography>
             <Box sx={{ display: 'grid', gap: 1 }}>
               <TextField select label="Category" value={requestCategory} onChange={(e) => setRequestCategory(e.target.value)} size="small">
                 {COMPLAINT_CATEGORIES.map((row) => <MenuItem key={row.value} value={row.value}>{row.label}</MenuItem>)}
@@ -213,13 +213,13 @@ const CommunityPage = () => {
                   const label = COMPLAINT_CATEGORIES.find((row) => row.value === requestCategory)?.label || 'Request';
                   await api.post('/complaints', { title: label, category: requestCategory, description: requestText.trim(), priority: 'medium' });
                   setRequestText('');
-                }, 'Request sent')}
+                }, 'Room issue sent')}
               >
-                Send request
+                Send room issue
               </Button>
             </Box>
             {complaints.map((row) => (
-              <Row key={row.id} title={row.title || row.category} meta={row.status} />
+              <Row key={row.id} title={row.title || row.category} meta={COMPLAINT_STATUS_LABELS[row.status] || row.status} />
             ))}
           </Box>
 
@@ -264,10 +264,10 @@ const CommunityPage = () => {
 
       {role === ROLES.STAFF && (
         <Box sx={card}>
-          <Typography fontWeight={800} sx={{ color: brand.navy }}>Requests and notices</Typography>
-          {complaints.map((row) => <Row key={row.id} title={row.title || row.category} meta={row.status} />)}
+          <Typography fontWeight={800} sx={{ color: brand.navy }}>My jobs and notices</Typography>
+          {complaints.map((row) => <Row key={row.id} title={row.title || row.category} meta={COMPLAINT_STATUS_LABELS[row.status] || row.status} />)}
           {notices.map((row) => <Row key={`n-${row.id}`} title={row.title} meta={row.content} />)}
-          <Button component={RouterLink} to="/complaints" size="small" sx={{ mt: 1 }}>Open requests</Button>
+          <Button component={RouterLink} to="/maintenance" size="small" sx={{ mt: 1 }}>Open my jobs</Button>
         </Box>
       )}
 

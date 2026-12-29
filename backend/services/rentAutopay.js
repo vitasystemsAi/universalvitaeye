@@ -217,6 +217,7 @@ const processDueDebits = async ({ forceInvoiceId = null } = {}) => {
         rent_mandate_next_debit_at: dayjs().add(1, 'month').date(tenant.rent_due_day || 5).format('YYYY-MM-DD'),
       }, { transaction: t });
       await t.commit();
+      require('./gateSync').syncPerson(collected.payment.hostel_id, 'resident', collected.payment.tenant_id).catch(() => {});
       if (collected.payment.status === 'paid' && !collected.duplicate && !collected.alreadyPaid) {
         require('./notifyService').notifyRentReceipt(collected.payment).catch(() => {});
       }

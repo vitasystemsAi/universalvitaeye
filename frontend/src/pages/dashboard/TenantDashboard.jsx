@@ -1,3 +1,4 @@
+import { invoiceName } from '../rent/oldDues';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Card, CardContent, Typography, Box, Button, Stack, Divider, alpha, useTheme,
@@ -20,6 +21,7 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { useSnackbar } from 'notistack';
 import PayRentButton from '../rent/PayRentButton';
+import VacateRequestCard from './VacateRequestCard';
 
 const DetailItem = ({ label, value }) => (
   <Box>
@@ -127,10 +129,10 @@ const TenantDashboard = () => {
             Rent
           </Button>
           <Button component={RouterLink} to="/complaints" variant="contained" size="small" endIcon={<ArrowForwardIcon />}>
-            Complaints
+            Room issues
           </Button>
           <Button component={RouterLink} to="/visitors" variant="contained" size="small" endIcon={<ArrowForwardIcon />}>
-            Visitors
+            Guests
           </Button>
         </Stack>
       </PageHeader>
@@ -307,6 +309,8 @@ const TenantDashboard = () => {
         </Box>
       </Box>
 
+      <VacateRequestCard />
+
       {/* Recent payments */}
       <SectionCard
         title="Recent Payments"
@@ -365,7 +369,7 @@ const TenantDashboard = () => {
               >
                 <Box>
                   <Typography fontWeight={600} fontSize="0.9rem">
-                    {payment.month_year}
+                    {invoiceName(payment)}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {payment.paid_date

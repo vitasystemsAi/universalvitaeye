@@ -133,7 +133,7 @@ const SearchBar = ({ placeholder = 'Search...', onSearch, globalSearch = false, 
           hostel: `/hostels/${result.id}/edit`,
           staff: `/staff`,
           visitor: `/visitors`,
-          complaint: `/complaints`,
+          complaint: `/maintenance`,
         };
     const path = routes[result.type];
     if (path) navigate(withDemo(path));

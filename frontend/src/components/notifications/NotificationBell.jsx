@@ -30,7 +30,7 @@ const noticeData = (row) => {
 
 const ROLE_PAGES = {
   tenant: ['/rent', '/complaints', '/visitors', '/notices', '/dashboard', '/profile'],
-  staff: ['/complaints', '/maintenance', '/notices', '/gate', '/dashboard', '/profile'],
+  staff: ['/maintenance', '/visitors', '/vacate-notices', '/booking-requests', '/notices', '/gate', '/dashboard', '/profile'],
   seeker: ['/account'],
 };
 
@@ -45,8 +45,9 @@ const actionHref = (row, role) => {
   const data = noticeData(row);
   const id = data.entity_id || data.booking_id;
   let path = null;
-  if (row.type === 'rent') path = role === 'seeker' ? '/account' : '/rent';
-  else if (row.type === 'complaint') path = '/complaints';
+  if (String(data.kind || '').startsWith('vacate')) path = role === 'tenant' ? '/dashboard' : '/vacate-notices';
+  else if (row.type === 'rent') path = role === 'seeker' ? '/account' : '/rent';
+  else if (row.type === 'complaint') path = role === 'tenant' ? '/complaints' : '/maintenance';
   else if (row.type === 'visitor') path = '/visitors';
   else if (row.type === 'maintenance') path = '/maintenance';
   else if (id && (role === 'seeker' || role === 'tenant')) path = `/bookings/${id}`;
@@ -122,8 +123,8 @@ const NotificationBell = ({
     setError('');
     try {
       const [allRes, unreadRes] = await Promise.all([
-        api.get('/settings/notifications', { params: { limit: 40 } }),
-        api.get('/settings/notifications', { params: { unreadOnly: 'true', limit: 1 } }),
+        api.get('/settings/notifications', { params: { limit: 40 }, skipPageError: true }),
+        api.get('/settings/notifications', { params: { unreadOnly: 'true', limit: 1 }, skipPageError: true }),
       ]);
       const list = extractPaginated(allRes.data).data || [];
       const unreadTotal = extractPaginated(unreadRes.data).pagination?.total || 0;

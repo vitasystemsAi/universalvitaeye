@@ -34,7 +34,13 @@ export const authStorage = {
     }
   },
 
-  setAuth: ({ accessToken, refreshToken, user, rememberMe }) => {
+  setAuth: ({ accessToken, refreshToken, user, rememberMe, demo = false }) => {
+    localStorage.setItem(STORAGE_KEYS.LAST_ACTIVITY, String(Date.now()));
+    localStorage.removeItem(STORAGE_KEYS.SESSION_ENDED);
+    localStorage.removeItem(STORAGE_KEYS.STAFF_DEVICE);
+    if (demo) localStorage.setItem(STORAGE_KEYS.DEMO_LOGIN, '1');
+    else localStorage.removeItem(STORAGE_KEYS.DEMO_LOGIN);
+
     const storage = rememberMe ? localStorage : sessionStorage;
     const other = rememberMe ? sessionStorage : localStorage;
 
@@ -70,6 +76,21 @@ export const authStorage = {
       storage.removeItem(STORAGE_KEYS.USER);
     });
   },
+
+  isDemoLogin: () => localStorage.getItem(STORAGE_KEYS.DEMO_LOGIN) === '1',
+
+  /** Kept after sign-out, so opening the site again on this device goes to the staff sign-in page. */
+  markStaffDevice: () => localStorage.setItem(STORAGE_KEYS.STAFF_DEVICE, '1'),
+  isStaffDevice: () => localStorage.getItem(STORAGE_KEYS.STAFF_DEVICE) === '1',
+  /** Someone chose "Main page" on the sign-in screen, so show them the public site again. */
+  forgetStaffDevice: () => {
+    localStorage.removeItem(STORAGE_KEYS.STAFF_DEVICE);
+    localStorage.removeItem(STORAGE_KEYS.SESSION_ENDED);
+  },
+
+  /** Stored, not held in memory, so the message is still there after a refresh. */
+  markSessionEnded: () => localStorage.setItem(STORAGE_KEYS.SESSION_ENDED, '1'),
+  hasSessionEnded: () => localStorage.getItem(STORAGE_KEYS.SESSION_ENDED) === '1',
 
   getSavedEmail: () => localStorage.getItem(STORAGE_KEYS.SAVED_EMAIL) || '',
 };

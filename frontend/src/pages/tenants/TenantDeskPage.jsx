@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { rentDueLabel } from '../../utils/rentDue';
+import { depositOf } from '../../utils/deposit';
 import {
   Avatar, Box, Button, Chip, CircularProgress, IconButton, Menu, MenuItem, Paper, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography,
@@ -23,8 +24,10 @@ import useAuth from '../../hooks/useAuth';
 import { personPhotoSrc } from '../../utils/demoImages';
 import InactivateTenantDialog from './InactivateTenantDialog';
 import ChangeBedDialog from './ChangeBedDialog';
+import RejoinTenantDialog from './RejoinTenantDialog';
 import CollectStayDialog from './CollectStayDialog';
-import { invoiceName } from '../rent/oldDues';
+import { invoiceName, isWaived, waivedNote } from '../rent/oldDues';
+import PendingDues from '../rent/PendingDues';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 
@@ -77,6 +80,7 @@ const TenantDeskPage = () => {
   const [menuEl, setMenuEl] = useState(null);
   const [inactivate, setInactivate] = useState(false);
   const [changeBed, setChangeBed] = useState(false);
+  const [rejoin, setRejoin] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
   const [openDay, setOpenDay] = useState('');
@@ -206,6 +210,9 @@ const TenantDeskPage = () => {
                 <Chip size="small" label={tenant.move_out_date ? 'Fixed' : 'Permanent'} sx={{ bgcolor: '#EEF2FF', color: '#3730A3', fontWeight: 700 }} />
                 <Chip size="small" label={tenant.status === 'active' ? 'Staying' : tenant.status} sx={tenant.status === 'active' ? greenChip : { bgcolor: '#F1F5F9', fontWeight: 700 }} />
                 <Chip size="small" label={accessOpen ? 'Hardware Access: Active' : 'Hardware Access: Restricted'} sx={accessOpen ? greenChip : redChip} />
+                {log?.vita_eye?.face_count > 0 && (
+                  <Chip size="small" label="Vita Eye face registered" sx={greenChip} />
+                )}
               </Box>
             </Box>
           </Box>
@@ -215,7 +222,9 @@ const TenantDeskPage = () => {
               Record Payment
             </Button>
             <Button variant="outlined" startIcon={<EditOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit?hostelId=${tenant.hostel_id || ''}&source=${tenant.source || 'branch'}`))}>Edit Profile</Button>
-            <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setChangeBed(true)}>Change Bed</Button>
+            {!['inactive', 'moved_out'].includes(tenant.status) && (
+              <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setChangeBed(true)}>Change Bed</Button>
+            )}
             <Button variant="outlined" startIcon={<MoreHorizIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={(event) => setMenuEl(event.currentTarget)}>More Actions</Button>
             {tenant.status === 'active' ? (
               <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setInactivate(true)}>Vacate</Button>
@@ -224,15 +233,7 @@ const TenantDeskPage = () => {
                 variant="contained"
                 color="success"
                 sx={{ textTransform: 'none', borderRadius: 2 }}
-                onClick={async () => {
-                  try {
-                    await api.post(`/tenants/${tenant.id}/rejoin`, {}, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
-                    enqueueSnackbar('Tenant rejoined and moved to active tenants', { variant: 'success' });
-                    load();
-                  } catch (err) {
-                    enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-                  }
-                }}
+                onClick={() => setRejoin(true)}
               >
                 Rejoin
               </Button>
@@ -269,11 +270,12 @@ const TenantDeskPage = () => {
           <Typography sx={{ fontWeight: 800, mb: 1.5 }}>Financials & Rent Setup</Typography>
           <Field label="Standard bed rent" value={formatCurrency(tenant.room?.rent)} />
           <Field label="Custom agreed rent" value={formatCurrency(tenant.monthly_rent)} />
-          <Field label="Security deposit" value={formatCurrency(tenant.deposit_amount)} />
-          <Field label="Custom advance paid" value={formatCurrency(tenant.advance_amount)} />
+          <Field label="Security deposit (advance)" value={formatCurrency(depositOf(tenant))} />
           <Field label="Next rent due date" value={rentDueLabel(tenant)?.text || 'Not set'} warn={Boolean(rentDueLabel(tenant)?.due)} />
         </Paper>
       </Box>
+
+      <PendingDues payments={payments} sx={{ ...cardSx, height: 'auto', mb: 1.5 }} />
 
       <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
@@ -296,14 +298,17 @@ const TenantDeskPage = () => {
               <TableRow><TableCell colSpan={6} sx={{ color: '#64748B' }}>No invoices yet</TableCell></TableRow>
             )}
             {payments.map((row) => {
-              const due = Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
+              const due = row.status === 'cancelled' ? 0 : Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
               return (
                 <TableRow key={row.id}>
                   <TableCell>{invoiceName(row)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.total_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.paid_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(due)}</TableCell>
-                  <TableCell>{row.status}</TableCell>
+                  <TableCell>
+                    {isWaived(row) ? (Number(row.paid_amount) > 0 ? 'paid, rest waived' : 'waived') : row.status}
+                    {isWaived(row) && <Typography sx={{ fontSize: 12, color: '#64748B' }}>{waivedNote(row)}</Typography>}
+                  </TableCell>
                   <TableCell align="right">
                     {Number(row.paid_amount) > 0 && row.status !== 'cancelled' && (
                       <Button size="small" onClick={() => printInvoice(row)} sx={{ textTransform: 'none' }}>Print</Button>
@@ -315,6 +320,26 @@ const TenantDeskPage = () => {
           </TableBody>
         </Table>
       </Paper>
+
+      {tenant.stay_events?.length > 0 && (
+        <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5 }}>
+          <Typography sx={{ fontWeight: 800, mb: 1 }}>Vacate and rejoin history</Typography>
+          {tenant.stay_events.map((event) => (
+            <Box key={event.id} sx={{ py: 0.75, '&:not(:last-of-type)': { borderBottom: '1px solid #E2E8F0' } }}>
+              <Typography sx={{ fontSize: 14, fontWeight: 700, color: event.kind === 'rejoined' ? '#15803D' : '#B45309' }}>
+                {event.kind === 'rejoined' ? 'Rejoined' : 'Vacated'}{event.date ? ` on ${dayjs(event.date).format('DD/MM/YYYY')}` : ''}{event.place ? ` · ${event.place}` : ''}
+              </Typography>
+              <Typography sx={{ fontSize: 13, color: '#475569' }}>
+                {[
+                  `By ${event.by}, ${dayjs(event.at).format('DD/MM/YYYY hh:mm A')}`,
+                  event.waived > 0 && `${formatCurrency(event.waived)} waived (${event.waive_reason})`,
+                  event.deposit_returned > 0 && `${formatCurrency(event.deposit_returned)} deposit returned`,
+                ].filter(Boolean).join(' · ')}
+              </Typography>
+            </Box>
+          ))}
+        </Paper>
+      )}
 
       <Paper elevation={0} sx={{ ...cardSx, height: 'auto', mb: 1.5, display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
         <Box>
@@ -450,14 +475,9 @@ const TenantDeskPage = () => {
                 const passId = log?.pass?.id || tenant?.gate_pass_id;
                 if (!passId) return enableAccess();
                 try {
-                  await api.post(`/gate/passes/${passId}/access`, { access: 'open' });
-                  const overdue = log?.standing?.state === 'hold';
-                  enqueueSnackbar(
-                    overdue
-                      ? 'Face access allowed temporarily (overdue rent will re-restrict on next sync unless extended or paid)'
-                      : 'Face access allowed on reader',
-                    { variant: overdue ? 'warning' : 'success' },
-                  );
+                  const { data } = await api.post(`/gate/passes/${passId}/access`, { access: 'open' });
+                  const stillHeld = extractData(data)?.pass?.access === 'hold';
+                  enqueueSnackbar(data?.message || 'Access allowed', { variant: stillHeld ? 'warning' : 'success' });
                   load();
                 } catch (err) {
                   enqueueSnackbar(getErrorMessage(err) || 'Could not allow access', { variant: 'error' });
@@ -499,7 +519,26 @@ const TenantDeskPage = () => {
             >
               Restrict Access
             </Button>
-            {!accessOpen && (log?.pass?.id || tenant?.gate_pass_id) && !log?.pass?.exemption_used && (
+            {log?.extension_active && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="warning"
+                onClick={async () => {
+                  try {
+                    const { data } = await api.delete(`/gate/passes/${log.pass.id}/extend`);
+                    enqueueSnackbar(data?.message || 'Extension ended', { variant: 'success' });
+                    load();
+                  } catch (err) {
+                    enqueueSnackbar(getErrorMessage(err) || 'Could not end the extension', { variant: 'error' });
+                  }
+                }}
+                sx={{ textTransform: 'none', fontWeight: 700 }}
+              >
+                End extension
+              </Button>
+            )}
+            {log?.can_extend && (
               <Button
                 size="small"
                 variant="outlined"
@@ -519,32 +558,33 @@ const TenantDeskPage = () => {
           )}
         </Box>
         {!accessOpen && log?.reason && (
-          <Typography sx={{ mt: 1, color: '#B45309', fontSize: 13 }}>{log.reason}</Typography>
+          <Typography sx={{ mt: 1, color: '#B45309', fontSize: 13 }}>
+            {log.reason}
+            {log.pass?.exemption_used && !log.extension_active ? `. Extra time was already given for this due.${log.can_extend ? ' As the owner, you can extend it again.' : ' Only the owner can give it again.'}` : ''}
+          </Typography>
         )}
-        {log?.pass?.exemption_until && (() => {
+        {log?.extension_active && (() => {
           const until = dayjs(log.pass.exemption_until).startOf('day');
           const today = dayjs().startOf('day');
           const daysLeft = until.diff(today, 'day');
-          const expired = daysLeft < 0;
           return (
             <Box
               sx={{
                 mt: 1.5,
                 p: 1.5,
                 borderRadius: 2,
-                bgcolor: expired ? '#FEF2F2' : '#EFF6FF',
-                border: `1px solid ${expired ? '#FECACA' : '#BFDBFE'}`,
+                bgcolor: '#EFF6FF',
+                border: '1px solid #BFDBFE',
               }}
             >
-              <Typography sx={{ fontSize: 13, fontWeight: 700, color: expired ? '#B91C1C' : '#1D4ED8' }}>
-                {expired
-                  ? `One-time extension expired on ${until.format('DD/MM/YYYY')}`
-                  : `Gate access extended until ${until.format('DD/MM/YYYY')}`}
+              <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#1D4ED8' }}>
+                Gate access extended until {until.format('DD/MM/YYYY')}
               </Typography>
-              <Typography sx={{ fontSize: 12, color: expired ? '#991B1B' : '#1E40AF', mt: 0.25 }}>
-                {expired
-                  ? 'Extension window has ended. Regular rent restriction rules apply.'
-                  : `${daysLeft === 0 ? 'Ends today' : `${daysLeft} day(s) remaining`} · Bio ID ${log.pass.pin || tenant?.bio_id || '—'} · Reader status: ${log.pass.sync_state === 'acked' ? 'Confirmed' : 'Pending sync'}`}
+              <Typography sx={{ fontSize: 12, color: '#1E40AF', mt: 0.25 }}>
+                {`${daysLeft <= 0 ? 'Ends tonight' : `${daysLeft} day(s) remaining`} · Bio ID ${log.pass.pin || tenant?.bio_id || '—'} · Reader status: ${log.pass.sync_state === 'acked' ? 'Confirmed' : 'Pending sync'}`}
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: '#1E40AF', mt: 0.25 }}>
+                If the due is still unpaid after this date, the gate is restricted again automatically.
               </Typography>
             </Box>
           );
@@ -560,6 +600,11 @@ const TenantDeskPage = () => {
         bioId={log?.pass?.pin || tenant?.bio_id}
         onClose={() => setExtendOpen(false)}
         onDone={load}
+      />
+      <RejoinTenantDialog
+        tenant={rejoin ? tenant : null}
+        onClose={() => setRejoin(false)}
+        onDone={() => { setRejoin(false); load(); }}
       />
       <InactivateTenantDialog
         tenant={inactivate ? tenant : null}

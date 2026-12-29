@@ -52,6 +52,7 @@ const invoiceInfo = (p) => ({
   rent_payment_id: p?.id || null,
   invoice_number: p?.invoice_number || null,
   month_year: p?.month_year || null,
+  notes: p?.notes || null,
   tenant_name: p?.tenant?.full_name?.trim()
     || `${p?.tenant?.user?.first_name || ''} ${p?.tenant?.user?.last_name || ''}`.trim()
     || '—',
@@ -59,6 +60,20 @@ const invoiceInfo = (p) => ({
   hostel_name: p?.hostel?.name || '—',
   room_number: p?.room?.room_number || '—',
 });
+
+/** A due-date period that includes today also shows older unpaid dues, so they carry into each new month. */
+const dueDateClause = (query, dateField, range) => {
+  if (!Object.getOwnPropertySymbols(range).length) return null;
+  const today = dayjs().format('YYYY-MM-DD');
+  const coversToday = range[Op.gte] && range[Op.gte] <= today && (!range[Op.lte] || range[Op.lte] >= today);
+  if (dateField !== 'due_date' || !coversToday) return { [dateField]: range };
+  return {
+    [Op.or]: [
+      { due_date: range },
+      { due_date: { [Op.lt]: range[Op.gte] }, status: { [Op.in]: UNPAID_STATUSES } },
+    ],
+  };
+};
 
 const rentFilters = (query, isolated, hostelId) => {
   const where = {};
@@ -80,7 +95,8 @@ const rentFilters = (query, isolated, hostelId) => {
   const range = {};
   if (query.from && dayjs(query.from).isValid()) range[Op.gte] = dayjs(query.from).format('YYYY-MM-DD');
   if (query.to && dayjs(query.to).isValid()) range[Op.lte] = dayjs(query.to).format('YYYY-MM-DD');
-  if (Object.getOwnPropertySymbols(range).length) where[dateField] = range;
+  const clause = dueDateClause(query, dateField, range);
+  if (clause) where[Op.and] = [clause];
   return where;
 };
 
@@ -133,8 +149,34 @@ const listOwnedRent = async (req, res, ownedIds) => {
   return paginated(res, merged.slice(offset, offset + limit), { page, limit, total: merged.length });
 };
 
+/** A tenant's own invoices when their PG keeps its records in its own database. */
+const listBranchTenantRent = async (req, res, { ctx, tenant }) => {
+  const { page, limit, offset } = getPagination(req.query);
+  const where = { tenant_id: tenant.id, hostel_id: ctx.hostel.id };
+  const asked = String(req.query.status || '').split(',').map((part) => part.trim()).filter(Boolean);
+  if (asked.includes('unpaid')) where.status = { [Op.in]: UNPAID_STATUSES };
+  else if (asked.length) where.status = { [Op.in]: asked };
+  if (req.query.monthYear) where.month_year = req.query.monthYear;
+  const { count, rows } = await ctx.models.RentPayment.findAndCountAll({
+    where,
+    include: [{ model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false }],
+    order: getSort(req.query, ['due_date', 'created_at', 'paid_date']),
+    limit,
+    offset,
+  });
+  const user = await User.findByPk(req.user.id, { attributes: ['first_name', 'last_name', 'email', 'phone'] });
+  return paginated(res, rows.map((row) => ({
+    ...row.get({ plain: true }),
+    tenant: { id: tenant.id, full_name: tenant.full_name, user },
+    hostel: { id: ctx.hostel.id, name: ctx.hostel.name },
+  })), { page, limit, total: count });
+};
+
 exports.getAll = async (req, res, next) => {
   try {
+    const located = req.user?.role === 'tenant' ? await require('../helpers/deskRecord').locateTenant(req.user.id) : null;
+    if (located?.ctx.isolated) return listBranchTenantRent(req, res, located);
+
     const { liveHostelsFor, listRent } = require('../services/liveScope');
     const scope = await liveHostelsFor(req);
     if (scope) {
@@ -163,7 +205,8 @@ exports.getAll = async (req, res, next) => {
     const range = {};
     if (req.query.from && dayjs(req.query.from).isValid()) range[Op.gte] = dayjs(req.query.from).format('YYYY-MM-DD');
     if (req.query.to && dayjs(req.query.to).isValid()) range[Op.lte] = dayjs(req.query.to).format('YYYY-MM-DD');
-    if (Object.getOwnPropertySymbols(range).length) where[dateField] = range;
+    const clause = dueDateClause(req.query, dateField, range);
+    if (clause) where[Op.and] = [clause];
 
     const search = String(req.query.search || '').trim();
     if (search) {
@@ -297,6 +340,12 @@ const branchInvoiceJson = async (located) => {
 
 exports.getById = async (req, res, next) => {
   try {
+    const own = req.user.role === 'tenant' ? await require('../helpers/deskRecord').locateTenant(req.user.id) : null;
+    if (own?.ctx.isolated) {
+      const payment = await own.ctx.models.RentPayment.findOne({ where: { id: req.params.id, tenant_id: own.tenant.id, hostel_id: own.ctx.hostel.id } });
+      if (!payment) return error(res, 'Payment not found', 404);
+      return success(res, await branchInvoiceJson({ ...own.ctx, payment }));
+    }
     const { liveHostelsFor, listRent } = require('../services/liveScope');
     const scope = await liveHostelsFor(req);
     if (scope) {

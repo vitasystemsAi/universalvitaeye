@@ -2,7 +2,8 @@
  * Guest listing chrome — no ERP drawer. Same brand colours as the operator app.
  */
 import { useState } from 'react';
-import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
+import PageOutlet from '../components/layout/PageOutlet';
 import { useDispatch } from 'react-redux';
 import { AppBar, Box, Button, IconButton, ThemeProvider, Toolbar, Typography, alpha } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -164,7 +165,7 @@ const PublicListingLayout = () => {
           }}
         >
           {!isSearch && <InstallAppBanner />}
-          <Outlet />
+          <PageOutlet />
         </Box>
 
         <Box component="footer" sx={{ bgcolor: brand.navy, color: brand.cream, mt: 'auto' }}>

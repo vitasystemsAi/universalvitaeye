@@ -1,237 +1,138 @@
-import { useEffect, useState, useCallback } from 'react';
-import { usePersistentState } from '../../hooks/usePersistentState';
-import {
-  Box, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions,
-  Button, Grid, CircularProgress,
-} from '@mui/material';
-import { useForm, Controller } from 'react-hook-form';
-import { useSnackbar } from 'notistack';
+import { useCallback, useEffect, useState } from 'react';
+import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import EventRepeatIcon from '@mui/icons-material/EventRepeat';
 import dayjs from 'dayjs';
+import { useSnackbar } from 'notistack';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
+import SearchBar from '../../components/common/SearchBar';
 import StatusChip from '../../components/common/StatusChip';
-import ConfirmDialog from '../../components/common/ConfirmDialog';
 import useAuth from '../../hooks/useAuth';
-import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { DEFAULT_PAGE_SIZE, PRIORITY, PRIORITY_LABELS } from '../../utils/constants';
+import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
+import { DEFAULT_PAGE_SIZE, PRIORITY_LABELS } from '../../utils/constants';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
-import DateField from '../../components/common/DateField';
-import { dateInputRules } from '../../utils/dateFormat';
+import TicketDialog from './TicketDialog';
+import NewTicketDialog from './NewTicketDialog';
+import ServicePlansDialog from './ServicePlansDialog';
+import { STAGE_COLORS, STAGE_FILTERS, STAGE_LABELS } from './ticketRules';
 
 const MaintenanceListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
-  const { isStaff } = useAuth();
-  const canManage = !isStaff;
+  const { user, isStaff } = useAuth();
+  const canManage = !isStaff || Boolean(user?.allowed_pages?.includes?.('maintenance'));
   const [rows, setRows] = useState([]);
+  const [summary, setSummary] = useState({});
+  const [total, setTotal] = useState(0);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = usePersistentState('page', 0);
   const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
-  const [totalCount, setTotalCount] = useState(0);
-  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', '');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
-    defaultValues: {
-      hostel_id: '', title: '', description: '', type: 'other',
-      priority: 'medium', scheduled_date: dayjs().format('YYYY-MM-DD'),
-    },
-  });
+  const [stage, setStage] = usePersistentState('stage', 'open');
+  const [kind, setKind] = usePersistentState('kind', '');
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [plansOpen, setPlansOpen] = useState(false);
 
   useEffect(() => {
     if (!canManage) return;
-    api.get('/hostels', { params: { limit: 100 } })
-      .then(({ data }) => setHostels(extractPaginated(data).data))
-      .catch(() => {});
+    api.get('/hostels', { params: { limit: 100 } }).then(({ data }) => setHostels(extractPaginated(data).data || [])).catch(() => {});
   }, [canManage]);
 
-  const fetchMaintenance = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/maintenance', {
-        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
+      const { data } = await api.get('/maintenance/tickets', {
+        params: { page: page + 1, limit: rowsPerPage, stage, kind: kind || undefined, search: search || undefined },
       });
-      const { data: list, pagination } = extractPaginated(data);
-      setRows(list);
-      setTotalCount(pagination.total);
+      const result = extractData(data);
+      setRows(result.rows);
+      setTotal(result.total);
+      setSummary(result.summary);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
+  }, [page, rowsPerPage, stage, kind, search, enqueueSnackbar]);
 
-  useEffect(() => { fetchMaintenance(); }, [fetchMaintenance]);
+  useEffect(() => { load(); }, [load]);
 
-  const onSubmit = async (formData) => {
-    setSubmitting(true);
-    try {
-      await api.post('/maintenance', { ...formData, hostel_id: Number(formData.hostel_id) });
-      enqueueSnackbar('Maintenance request created', { variant: 'success' });
-      setDialogOpen(false);
-      fetchMaintenance();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleStatusUpdate = async (row, status) => {
-    try {
-      await api.put(`/maintenance/${row.id}`, { status });
-      enqueueSnackbar('Status updated', { variant: 'success' });
-      fetchMaintenance();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await api.delete(`/maintenance/${deleteTarget.id}`);
-      enqueueSnackbar('Maintenance record deleted', { variant: 'success' });
-      setDeleteTarget(null);
-      fetchMaintenance();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setDeleting(false);
-    }
-  };
+  const choose = (setter) => (value) => { setter(value); setPage(0); };
+  const onSearch = useCallback((value) => { setSearch(value); setPage(0); }, [setPage]);
+  const saved = () => { setSelected(null); setAdding(false); load(); };
 
   const columns = [
-    { field: 'title', headerName: 'Title' },
-    { field: 'type', headerName: 'Type', renderCell: ({ row, value }) => String(value || row.category || '').replace(/_/g, ' ') },
+    {
+      field: 'title',
+      headerName: 'Ticket',
+      renderCell: ({ row }) => (
+        <Box>
+          <Typography variant="body2" fontWeight={600}>{row.title}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {row.kind === 'issue' ? `Tenant issue${row.tenant?.full_name ? ` · ${row.tenant.full_name}` : ''}` : 'PG job'}
+          </Typography>
+        </Box>
+      ),
+    },
+    { field: 'room', headerName: 'Room', renderCell: ({ row }) => row.room?.room_number || 'Building' },
+    ...(hostels.length > 1 ? [{ field: 'hostel', headerName: 'PG', renderCell: ({ row }) => row.hostel?.name || '—' }] : []),
     { field: 'priority', headerName: 'Priority', renderCell: ({ value }) => <StatusChip status={value} label={PRIORITY_LABELS[value]} /> },
-    { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    { field: 'scheduled_date', headerName: 'Scheduled', renderCell: ({ value }) => value ? dayjs(value).format('DD/MM/YYYY') : '—' },
-    { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value} /> },
+    { field: 'assignee_name', headerName: 'Given to', renderCell: ({ value }) => value || 'Nobody yet' },
+    {
+      field: 'stage',
+      headerName: 'Status',
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={0.5}>
+          <Chip size="small" color={STAGE_COLORS[row.stage]} label={STAGE_LABELS[row.stage]} />
+          {row.overdue && <Chip size="small" color="error" variant="outlined" label="Late" />}
+        </Stack>
+      ),
+    },
+    { field: 'created_at', headerName: 'Added', renderCell: ({ value }) => (value ? dayjs(value).format('DD/MM/YYYY') : '—') },
+    { field: 'open', headerName: '', renderCell: ({ row }) => <Button size="small" onClick={() => setSelected(row)}>Open</Button> },
   ];
 
   return (
     <Box>
       <PageHeader
         title="Maintenance"
-        subtitle={canManage ? 'Work on the building, and who it is assigned to.' : 'Jobs assigned to you.'}
-        {...(canManage ? {
-          actionLabel: 'New Request',
-          onAction: () => {
-            reset({
-              hostel_id: hostels[0]?.id || '',
-              title: '',
-              description: '',
-              type: 'other',
-              priority: 'medium',
-              scheduled_date: dayjs().format('YYYY-MM-DD'),
-            });
-            setDialogOpen(true);
-          },
-        } : {})}
-      />
+        subtitle={canManage ? 'Room issues from tenants and jobs for the PG. Each stays here until the work is done and checked.' : 'Jobs given to you.'}
+        {...(canManage ? { actionLabel: 'New ticket', onAction: () => setAdding(true) } : {})}
+      >
+        {canManage && <Button variant="outlined" startIcon={<EventRepeatIcon />} onClick={() => setPlansOpen(true)}>Repeat services</Button>}
+      </PageHeader>
 
-      <Box sx={{ mb: 2 }}>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+        {STAGE_FILTERS.map(([value, label]) => (
+          <Chip
+            key={value} clickable onClick={() => choose(setStage)(value)}
+            color={stage === value ? 'primary' : 'default'} variant={stage === value ? 'filled' : 'outlined'}
+            label={summary[value] == null ? label : `${label} (${summary[value]})`}
+          />
+        ))}
+      </Stack>
+      <Box sx={{ mb: 2, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        <SearchBar placeholder="Search tenant, room, work…" onSearch={onSearch} sx={{ flex: 1, maxWidth: 360, minWidth: 220 }} />
         <TextField
-          select
-          size="small"
-          label="Status"
-          value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
-          sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
+          select size="small" label="Type" value={kind} onChange={(event) => choose(setKind)(event.target.value)}
+          sx={{ minWidth: 160, ...atmosphereFilterSx }} SelectProps={{ MenuProps: atmosphereSelectMenuProps, displayEmpty: true }} InputLabelProps={{ shrink: true }}
         >
-          <MenuItem value="">All</MenuItem>
-          <MenuItem value="pending">Pending</MenuItem>
-          <MenuItem value="in_progress">In Progress</MenuItem>
-          <MenuItem value="completed">Completed</MenuItem>
-          <MenuItem value="cancelled">Cancelled</MenuItem>
+          <MenuItem value="">All tickets</MenuItem>
+          <MenuItem value="issue">Tenant issues</MenuItem>
+          <MenuItem value="job">PG jobs</MenuItem>
         </TextField>
       </Box>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        loading={loading}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={totalCount}
-        onPageChange={setPage}
-        onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        {...(canManage ? {
-          onEdit: (row) => {
-            if (row.status === 'pending') handleStatusUpdate(row, 'in_progress');
-            else if (row.status === 'in_progress') handleStatusUpdate(row, 'completed');
-          },
-          onDelete: (row) => setDeleteTarget(row),
-        } : { showActions: false })}
+        columns={columns} rows={rows} loading={loading} page={page} rowsPerPage={rowsPerPage} totalCount={total}
+        onPageChange={setPage} onRowsPerPageChange={choose(setRowsPerPage)} showActions={false} emptyMessage="No tickets here"
       />
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle>New Maintenance Request</DialogTitle>
-        <Box component="form" onSubmit={handleSubmit(onSubmit)}>
-          <DialogContent>
-            <Grid container spacing={2}>
-              <Grid item xs={12}>
-                <Controller name="hostel_id" control={control} rules={{ required: true }} render={({ field }) => (
-                  <TextField select fullWidth label="Hostel" {...field}>
-                    {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
-                  </TextField>
-                )} />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField fullWidth label="Title" {...register('title', { required: true })} error={!!errors.title} />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField fullWidth label="Description" multiline rows={2} {...register('description', { required: true })} />
-              </Grid>
-              <Grid item xs={12} sm={6}>
-                <TextField select fullWidth label="Type" defaultValue="other" {...register('type', { required: true })}>
-                  {['room_repair', 'electric', 'plumbing', 'painting', 'furniture', 'other'].map((type) => (
-                    <MenuItem key={type} value={type}>{type.replace(/_/g, ' ')}</MenuItem>
-                  ))}
-                </TextField>
-              </Grid>
-              <Grid item xs={12} sm={6}>
-                <Controller name="priority" control={control} render={({ field }) => (
-                  <TextField select fullWidth label="Priority" {...field}>
-                    {Object.values(PRIORITY).map((p) => <MenuItem key={p} value={p}>{PRIORITY_LABELS[p]}</MenuItem>)}
-                  </TextField>
-                )} />
-              </Grid>
-              <Grid item xs={12}>
-                <Controller
-                  name="scheduled_date"
-                  control={control}
-                  rules={dateInputRules()}
-                  render={({ field }) => (
-                    <DateField
-                      fullWidth
-                      label="Scheduled Date"
-                      propagateDraft
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      error={!!errors.scheduled_date}
-                      helperText={errors.scheduled_date?.message || 'dd/mm/yyyy'}
-                    />
-                  )}
-                />
-              </Grid>
-            </Grid>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={submitting}>{submitting ? <CircularProgress size={20} /> : 'Create'}</Button>
-          </DialogActions>
-        </Box>
-      </Dialog>
-
-      <ConfirmDialog open={Boolean(deleteTarget)} title="Delete Request" message="Delete this maintenance request?" confirmLabel="Delete" severity="error" loading={deleting} onConfirm={handleDelete} onCancel={() => setDeleteTarget(null)} />
+      <TicketDialog ticket={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={saved} />
+      <NewTicketDialog open={adding} hostels={hostels} onClose={() => setAdding(false)} onSaved={saved} />
+      <ServicePlansDialog open={plansOpen} hostels={hostels} onClose={() => { setPlansOpen(false); load(); }} />
     </Box>
   );
 };

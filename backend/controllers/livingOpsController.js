@@ -4,7 +4,7 @@
  * shortcut: checklist photos are stored paths, not verified images.
  * shortcut: no face match on the selfie; geo uses a 200m circle around the hostel pin.
  * shortcut: room QR is a signed token, not a printable PDF sheet.
- * shortcut: notice approval does not vacate the bed.
+ * An approved notice sets the vacate date. The bed is freed on that date by autoVacateService.
  */
 const crypto = require('crypto');
 const dayjs = require('dayjs');
@@ -12,6 +12,8 @@ const { Op } = require('sequelize');
 const { success, created, error } = require('../utils/response');
 const rentLines = require('../services/rentLines');
 const depositLedger = require('../services/depositLedger');
+const deskRecord = require('../helpers/deskRecord');
+const { notifyManagers, notifyTenant } = require('../services/deskNotify');
 
 const PHOTO_TAGS = ['walls', 'mattress', 'bathroom'];
 const RADIUS_M = 200;
@@ -347,42 +349,117 @@ exports.saveInspection = guard(async (req, res) => {
   return created(res, { id: row.id });
 });
 
-exports.requestNotice = guard(async (req, res) => {
-  const { Tenant, NoticeRequest } = require('../models');
-  const tenant = await Tenant.findOne({ where: { user_id: req.user.id } });
-  if (!tenant) fail(404, 'Tenant profile not found');
-  const open = await NoticeRequest.findOne({ where: { tenant_id: tenant.id, status: 'pending' } });
-  if (open) fail(422, 'A notice request is already pending');
-  const row = await NoticeRequest.create({ hostel_id: tenant.hostel_id, tenant_id: tenant.id });
-  return created(res, { id: row.id, status: 'pending' });
-});
+const isoDay = (value) => {
+  const day = dayjs(String(value || ''));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) || !day.isValid()) fail(422, 'Enter a valid date');
+  return day.format('YYYY-MM-DD');
+};
+const today = () => require('../services/gateSync').indiaDate();
 
-exports.approveNotice = guard(async (req, res) => {
-  const { NoticeRequest, Hostel, RentPayment } = require('../models');
-  const row = await NoticeRequest.findByPk(req.params.id);
-  if (!row || row.status !== 'pending') fail(422, 'Notice is not pending');
-  const hostel = await Hostel.findByPk(row.hostel_id);
-  const notice = require('../services/noticePeriod').noticePeriodOf(hostel);
-  const invoices = await RentPayment.findAll({
-    where: { tenant_id: row.tenant_id, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
+const noticeMoney = async (db, tenant) => {
+  const invoices = await db.RentPayment.findAll({
+    where: { tenant_id: tenant.id, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
   });
   const outstanding = round2(invoices.reduce((sum, inv) => (
     sum + Number(inv.total_amount) - Number(inv.paid_amount || 0)
   ), 0));
-  const tenant = await require('../models').Tenant.findByPk(row.tenant_id);
   const credit = depositLedger.heldOf(tenant);
-  const finalDue = round2(Math.max(0, outstanding - credit));
-  await row.update({
-    status: 'approved',
-    last_day: dayjs().add(notice.amount, notice.unit).format('YYYY-MM-DD'),
-    outstanding,
-    deposit_credit: credit,
-    final_due: finalDue,
+  return { outstanding, deposit_credit: credit, final_due: round2(Math.max(0, outstanding - credit)) };
+};
+
+const noticeDay = (hostel) => {
+  const notice = require('../services/noticePeriod').noticePeriodOf(hostel);
+  return { label: notice.label, date: dayjs(today()).add(notice.amount, notice.unit).format('YYYY-MM-DD') };
+};
+
+exports.requestNotice = guard(async (req, res) => {
+  const { NoticeRequest } = require('../models');
+  const { tenant, ctx } = await deskRecord.requireTenant(req.user.id);
+  if (tenant.status !== 'active') fail(422, 'Only current tenants can ask to vacate');
+  if (tenant.move_out_date) fail(422, `Your vacate date is already ${dayjs(tenant.move_out_date).format('DD/MM/YYYY')}. Ask the PG to change it.`);
+  const mine = { hostel_id: ctx.hostel.id, tenant_id: tenant.id };
+  if (await NoticeRequest.findOne({ where: { ...mine, status: 'pending' } })) fail(422, 'A notice request is already pending');
+  const lastDay = req.body?.last_day ? isoDay(req.body.last_day) : null;
+  if (lastDay && lastDay < today()) fail(422, 'Choose today or a later date');
+  const row = await NoticeRequest.create({ ...mine, last_day: lastDay });
+  await notifyManagers(ctx.hostel.id, 'vacate_intimations', {
+    title: 'A tenant wants to vacate',
+    message: `${tenant.full_name || 'A tenant'} asked to leave${lastDay ? ` on ${dayjs(lastDay).format('DD/MM/YYYY')}` : ''}. Approve or reject.`,
+    type: 'warning',
+    data: { kind: 'vacate_request', notice_id: row.id },
   });
+  return created(res, { id: row.id, status: 'pending', last_day: lastDay });
+});
+
+/** What the tenant sees on their home page: their latest request and the notice period. */
+exports.myNotice = guard(async (req, res) => {
+  const { NoticeRequest } = require('../models');
+  const { tenant, ctx } = await deskRecord.requireTenant(req.user.id);
+  const row = await NoticeRequest.findOne({ where: { hostel_id: ctx.hostel.id, tenant_id: tenant.id }, order: [['id', 'DESC']] });
   return success(res, {
-    last_day: row.last_day,
-    outstanding,
-    deposit_credit: credit,
-    final_due: finalDue,
+    move_out_date: tenant.move_out_date || null,
+    notice: noticeDay(ctx.hostel),
+    request: row ? { id: row.id, status: row.status, last_day: row.last_day } : null,
   });
+});
+
+exports.listNotices = guard(async (req, res) => {
+  const { NoticeRequest } = require('../models');
+  await deskRecord.requireManager(req.user, 'vacate_intimations');
+  const rows = [];
+  for (const ctx of await deskRecord.contextsForRequest(req)) {
+    const pending = await NoticeRequest.findAll({ where: { hostel_id: ctx.hostel.id, status: 'pending' }, order: [['id', 'ASC']] });
+    for (const row of pending) {
+      const tenant = await ctx.models.Tenant.findOne({
+        where: { id: row.tenant_id, hostel_id: ctx.hostel.id },
+        include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
+      });
+      if (!tenant || tenant.status !== 'active') continue;
+      rows.push({
+        id: row.id,
+        hostel: { id: ctx.hostel.id, name: ctx.hostel.name },
+        tenant: { id: tenant.id, full_name: tenant.full_name, room_number: tenant.room?.room_number || null },
+        asked_on: row.created_at || row.createdAt,
+        last_day: row.last_day,
+        notice: noticeDay(ctx.hostel),
+        ...(await noticeMoney(ctx.models, tenant)),
+      });
+    }
+  }
+  return success(res, rows);
+});
+
+const pendingNotice = async (req) => {
+  await deskRecord.requireManager(req.user, 'vacate_intimations');
+  const row = await require('../models').NoticeRequest.findByPk(req.params.id);
+  const ctx = row && (await deskRecord.contextsForRequest(req)).find((item) => Number(item.hostel.id) === Number(row.hostel_id));
+  if (!ctx) fail(404, 'Notice not found');
+  if (row.status !== 'pending') fail(422, 'Notice is not pending');
+  const tenant = await ctx.models.Tenant.findOne({ where: { id: row.tenant_id, hostel_id: ctx.hostel.id } });
+  if (!tenant) fail(404, 'Tenant not found');
+  return { row, ctx, tenant };
+};
+
+exports.approveNotice = guard(async (req, res) => {
+  const { row, ctx, tenant } = await pendingNotice(req);
+  if (tenant.status !== 'active') fail(422, 'This tenant has already left');
+  const lastDay = req.body?.last_day ? isoDay(req.body.last_day) : (row.last_day || noticeDay(ctx.hostel).date);
+  if (lastDay < today()) fail(422, 'The vacate date has passed. Choose today or a later date.');
+  const money = await noticeMoney(ctx.models, tenant);
+  await tenant.update({ move_out_date: lastDay });
+  await row.update({ status: 'approved', last_day: lastDay, ...money });
+  await notifyTenant(tenant, {
+    title: 'Vacate request approved', message: `Your last day is ${dayjs(lastDay).format('DD/MM/YYYY')}.${money.outstanding > 0 ? ` Please clear ₹${money.outstanding} before you leave.` : ''}`, type: 'info', data: { kind: 'vacate_approved', notice_id: row.id },
+  });
+  return success(res, { last_day: lastDay, ...money });
+});
+
+exports.rejectNotice = guard(async (req, res) => {
+  const { row, tenant } = await pendingNotice(req);
+  await row.update({ status: 'rejected' });
+  const reason = String(req.body?.reason || '').trim().slice(0, 300);
+  await notifyTenant(tenant, {
+    title: 'Vacate request not approved', message: reason || 'Please speak to the PG office.', type: 'warning', data: { kind: 'vacate_rejected', notice_id: row.id },
+  });
+  return success(res, { id: row.id, status: 'rejected' }, 'Request rejected');
 });

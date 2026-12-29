@@ -7,8 +7,8 @@ import { formatCurrency } from '../../utils/constants';
 const tiles = [
   ['dues', 'Dues', '/rent', true],
   ['vacantBeds', 'Vacant beds', '/rooms', false],
-  ['openComplaints', 'Complaints', '/complaints', false],
-  ['bookingRequests', 'Bookings', '/booking-requests', false],
+  ['openComplaints', 'Room issues', '/maintenance', false],
+  ['bookingRequests', 'Requests', '/booking-requests', false],
 ];
 
 const OwnerToday = () => {

@@ -128,16 +128,16 @@ const StaffDashboard = () => {
       />
 
       <JobCard
-        title="Assigned complaints"
+        title="Tenant issues for you"
         icon={ReportProblemIcon}
-        actionTo="/complaints"
+        actionTo="/maintenance"
         actionLabel="All"
-        empty={complaints.length ? null : 'No open complaints assigned to you.'}
+        empty={complaints.length ? null : 'No tenant issues assigned to you.'}
       >
         {complaints.map((row) => (
           <JobRow
             key={row.id}
-            to="/complaints"
+            to="/maintenance"
             title={row.title}
             status={row.status}
             meta={[row.room?.room_number ? `Room ${row.room.room_number}` : null, row.hostel?.name]
@@ -148,7 +148,7 @@ const StaffDashboard = () => {
       </JobCard>
 
       <JobCard
-        title="Today's maintenance"
+        title="Today's jobs"
         icon={BuildIcon}
         actionTo="/maintenance"
         actionLabel="All"

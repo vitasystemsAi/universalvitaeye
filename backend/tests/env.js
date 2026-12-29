@@ -13,3 +13,6 @@ process.env.DEMO_MODE = 'true';
 process.env.PAYMENT_GATEWAY = 'mock';
 process.env.PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || 'test-webhook-secret';
 process.env.MAIL_QUEUE_RETRY_MS = process.env.MAIL_QUEUE_RETRY_MS || '0';
+
+// Tests must never send real texts. An empty value also stops .env from filling it in.
+process.env.BREVO_API_KEY = '';

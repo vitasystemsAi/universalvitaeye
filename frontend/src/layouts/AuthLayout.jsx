@@ -3,6 +3,7 @@ import { Box, ThemeProvider, Typography, alpha } from '@mui/material';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
 import { brand, createAppTheme } from '../styles/theme';
 import AtmosphereBackground from '../components/layout/AtmosphereBackground';
+import authStorage from '../utils/authStorage';
 import { BrandMark } from '../components/common/BrandLockup';
 
 const lightTheme = createAppTheme('light');
@@ -24,6 +25,7 @@ const AuthLayout = () => {
       <Box
         component={RouterLink}
         to="/"
+        onClick={() => authStorage.forgetStaffDevice()}
         sx={{
           position: 'absolute',
           top: { xs: 16, lg: 28 },

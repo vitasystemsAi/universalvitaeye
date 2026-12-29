@@ -12,7 +12,7 @@ const { userCanAccessVitaEye } = require('../middleware/vitaEyeAccess');
 const { isListingPubliclyVisible, loadChecklist } = require('./mediaPublishGuard');
 
 const ACCESS_COOKIE = 'vitastay_at';
-const PRIVATE_PREFIXES = ['/uploads/tenants/', '/uploads/complaints/', '/uploads/vita-eye/', '/uploads/owner-kyc/', '/uploads/seeker-kyc/', '/uploads/agreements/'];
+const PRIVATE_PREFIXES = ['/uploads/tenants/', '/uploads/complaints/', '/uploads/visitors/', '/uploads/vita-eye/', '/uploads/owner-kyc/', '/uploads/seeker-kyc/', '/uploads/agreements/'];
 const LISTING_PREFIXES = ['/uploads/media/', '/uploads/hostels/', '/uploads/rooms/'];
 const OPERATOR_ROLES = new Set(['super_admin', 'owner', 'supervisor']);
 const SIG_TTL_SEC = 15 * 60;

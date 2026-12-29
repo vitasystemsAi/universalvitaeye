@@ -1,5 +1,7 @@
 import axios from 'axios';
 import authStorage from '../utils/authStorage';
+import { isStaffSession } from '../utils/staffSession';
+import { installPageErrors } from './pageErrors';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -47,6 +49,7 @@ const isTransientFailure = (error) => {
 };
 
 const clearAuthStorage = () => {
+  if (isStaffSession(authStorage.getUser())) authStorage.markSessionEnded();
   authStorage.clearAuth();
   delete api.defaults.headers.common.Authorization;
   if (isGuestPublicPath()) return;
@@ -129,7 +132,8 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
-        clearAuthStorage();
+        // A restart or a lost connection is not a finished login. Only the server's refusal is.
+        if ([400, 401, 403].includes(refreshError.response?.status)) clearAuthStorage();
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
@@ -139,6 +143,8 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+installPageErrors(api);
 
 export default api;
 

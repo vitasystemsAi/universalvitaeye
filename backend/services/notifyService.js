@@ -9,6 +9,7 @@ const { getNotificationSettings } = require('./notifySettings');
 const { enqueue } = require('./mailQueue');
 const { renderTemplate } = require('./emailService');
 const { isConfigured: smsConfigured } = require('./smsService');
+const { dueName, isOldDue } = require('./oldDues');
 
 const appUrl = () => (config.appUrl || 'http://localhost:3000').replace(/\/$/, '');
 
@@ -84,21 +85,24 @@ const queueSms = ({ to, text }) => {
   enqueue({ channel: 'sms', to, text, subject: text });
 };
 
+/** The tenant lives in the PG's own database, where the same number can be a different person elsewhere. */
+const complaintTenant = async (complaint) => {
+  const { models } = await require('../helpers/hostelContext').getModelsForHostel(Number(complaint.hostel_id));
+  return models.Tenant.findByPk(complaint.tenant_id);
+};
+
 const notifyComplaintAssigned = async (complaint) => {
   try {
-    const { User, Tenant, Hostel, Staff } = require('../models');
+    const { User, Hostel } = require('../models');
     const prefs = await getNotificationSettings(complaint.hostel_id);
-    const tenant = await Tenant.findByPk(complaint.tenant_id);
+    const tenant = await complaintTenant(complaint);
     const hostel = await Hostel.findByPk(complaint.hostel_id, { attributes: ['id', 'name', 'owner_id'] });
     const tenantUser = tenant?.user_id ? await User.findByPk(tenant.user_id) : null;
 
-    const assigneeUserId = await (async () => {
-      if (!complaint.assigned_to) return null;
-      const asUser = await User.findByPk(complaint.assigned_to);
-      if (asUser) return asUser.id;
-      const staff = await Staff.findByPk(complaint.assigned_to);
-      return staff?.user_id || null;
-    })();
+    const { assigneesFor, pickAssignee } = require('../helpers/staffScope');
+    const assigneeUserId = complaint.assigned_to
+      ? pickAssignee(await assigneesFor(complaint.hostel_id), complaint.assigned_to)?.user_id
+      : null;
     const assignee = assigneeUserId ? await User.findByPk(assigneeUserId) : null;
 
     const title = complaint.title || 'Complaint';
@@ -160,9 +164,9 @@ const notifyComplaintAssigned = async (complaint) => {
 
 const notifyComplaintResolved = async (complaint) => {
   try {
-    const { User, Tenant, Hostel } = require('../models');
+    const { User, Hostel } = require('../models');
     const prefs = await getNotificationSettings(complaint.hostel_id);
-    const tenant = await Tenant.findByPk(complaint.tenant_id);
+    const tenant = await complaintTenant(complaint);
     const hostel = await Hostel.findByPk(complaint.hostel_id, { attributes: ['id', 'name'] });
     const tenantUser = tenant?.user_id ? await User.findByPk(tenant.user_id) : null;
     if (!tenantUser) return;
@@ -172,7 +176,7 @@ const notifyComplaintResolved = async (complaint) => {
     await insertInApp({
       userId: tenantUser.id,
       title: 'Complaint resolved',
-      message: `"${title}" has been marked resolved.`,
+      message: `"${title}" is marked done. Open your room issues and tell us if it is fixed.`,
       type: 'complaint',
       data,
     });
@@ -259,7 +263,7 @@ const notifyRentReceipt = async (payment) => {
     })) return false;
     const prefs = await getNotificationSettings(payment.hostel_id);
     const month = payment.month_year
-      ? dayjs(`${payment.month_year}-01`).format('MMM YYYY')
+      ? dueName(payment)
       : dayjs(payment.paid_date || undefined).format('MMM YYYY');
     const amount = Number(payment.paid_amount || 0).toFixed(2);
     const receiptNumber = payment.receipt_number || payment.invoice_number || '';
@@ -302,7 +306,7 @@ const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
 
   const dueDate = dayjs(invoice.due_date).format('DD MMM YYYY');
   const month = invoice.month_year
-    ? dayjs(`${invoice.month_year}-01`).format('MMM YYYY')
+    ? dueName(invoice)
     : dueDate;
   const balance = Math.max(
     0,
@@ -313,7 +317,7 @@ const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
 
   await insertInApp({
     userId: user.id,
-    title: 'Rent due',
+    title: isOldDue(invoice) ? 'Old due' : 'Rent due',
     message: `₹${amount} due on ${dueDate}${hostelName ? ` · ${hostelName}` : ''}.`,
     type: 'rent',
     data,
@@ -336,7 +340,7 @@ const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
   if (prefs.sms_enabled) {
     queueSms({
       to: user.phone,
-      text: `Vita Stay: rent ₹${amount} is due on ${dueDate}. Pay in the tenant portal.`,
+      text: `Vita Stay: ${isOldDue(invoice) ? 'old due' : 'rent'} ₹${amount} is due on ${dueDate}. Pay in the tenant portal.`,
     });
   }
   return true;

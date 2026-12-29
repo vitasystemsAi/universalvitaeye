@@ -23,7 +23,21 @@ export const invoiceName = (row) => {
   return extra ? `${monthLabel(row)} · ${extra}` : monthLabel(row);
 };
 
+const WAIVED = /Waived ₹([\d.]+): (.+)/;
+
+/** The unpaid part was given up when the tenant left. */
+export const isWaived = (row) => WAIVED.test(String(row?.notes || ''));
+
+export const waivedNote = (row) => {
+  const [, amount, reason] = WAIVED.exec(String(row?.notes || '')) || [];
+  return amount ? `₹${Number(amount).toLocaleString('en-IN')}: ${reason}` : '';
+};
+
 export const oldDueLabel = (row) => (isCarriedDue(row) ? invoiceName(row) : `Old due · ${invoiceName(row)}`);
+
+/** Unpaid from before this month: a carried balance, or an earlier month's rent. */
+export const isOldDue = (row) => isCarriedDue(row)
+  || String(row?.month_year || '9999') < dayjs().format('YYYY-MM');
 
 const byMonth = (a, b) => String(a.month_year || '').localeCompare(String(b.month_year || ''))
   || String(a.due_date || '').localeCompare(String(b.due_date || ''))

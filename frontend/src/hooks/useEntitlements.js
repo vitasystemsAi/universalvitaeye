@@ -24,7 +24,7 @@ export const EntitlementsProvider = ({ children }) => {
     }
     let cancelled = false;
     setReady(false);
-    api.get('/hostels', { params: { limit: 100 } })
+    api.get('/hostels', { params: { limit: 100 }, skipPageError: true })
       .then(({ data }) => {
         if (!cancelled) setHostels(extractData(data) || []);
       })

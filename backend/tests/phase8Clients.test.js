@@ -29,7 +29,7 @@ describe('PH-8 client gate (APP-001)', () => {
     expect(frontApp).toMatch(/path="\/listings\/:idOrSlug"/);
     expect(frontApp).toMatch(/path="\/bookings\/:id"/);
     expect(frontApp).toMatch(/path="\/account\/register"/);
-    expect(frontApp).toMatch(/path="\/" element=\{<HomePage \/>\}/);
+    expect(frontApp).toMatch(/path="\/" element=\{<HomeRoute \/>\}/);
     expect(frontApp).toMatch(/path="\/download"/);
     expect(manifest.start_url).toBe('/');
     expect(manifest.display).toBe('standalone');

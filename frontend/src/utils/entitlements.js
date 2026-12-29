@@ -1,5 +1,4 @@
 export const ROUTE_ENTITLEMENT = {
-  '/booking-requests': 'online_booking',
   '/listing-analytics': 'listing_analytics',
 };
 

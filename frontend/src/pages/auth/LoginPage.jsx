@@ -45,6 +45,7 @@ const LoginPage = () => {
   const { login, loading, error, clearError } = useAuth();
   const { enqueueSnackbar } = useSnackbar();
   const [showPassword, setShowPassword] = useState(false);
+  const [sessionEnded] = useState(() => authStorage.hasSessionEnded());
 
   const { register, handleSubmit, control, formState: { errors } } = useForm({
     defaultValues: {
@@ -89,6 +90,12 @@ const LoginPage = () => {
       >
         Email and password for the Super Admin, owner, staff, or resident account.
       </Typography>
+
+      {sessionEnded && !error && (
+        <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2 }}>
+          Your session has ended and you were logged out. Please sign in again.
+        </Alert>
+      )}
 
       {error && (
         <Alert severity="error" sx={{ mb: 2.5, borderRadius: 2 }} onClose={clearError}>
@@ -222,7 +229,7 @@ const LoginPage = () => {
           color: brand.ink,
         }}
       >
-        This session stays on this device until you sign out.
+        Owner and staff logins sign out after 30 minutes without use.
       </Typography>
       <Typography sx={{ mt: 2, textAlign: 'center', fontSize: '0.875rem', color: brand.ink }}>
         Looking for a PG?{' '}

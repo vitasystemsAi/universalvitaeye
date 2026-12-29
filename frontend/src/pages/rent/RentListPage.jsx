@@ -32,6 +32,7 @@ import RentDueTab from './RentDueTab';
 import ChangeDueDateDialog from './ChangeDueDateDialog';
 import PayRentButton from './PayRentButton';
 import { dueIndicator, plural } from './rentUtils';
+import { invoiceName, isCarriedDue, isOldDue } from './oldDues';
 
 const UNPAID = ['pending', 'partial', 'overdue'];
 
@@ -290,7 +291,14 @@ const RentListPage = () => {
     {
       field: 'month_year',
       headerName: sortLabel('month_year', 'Month'),
-      renderCell: ({ value }) => (value ? dayjs(`${value}-01`).format('MMM YYYY') : '—'),
+      renderCell: ({ row, value }) => (value ? (
+        <Box>
+          <Typography variant="body2">{invoiceName(row)}</Typography>
+          {UNPAID.includes(row.status) && isOldDue(row) && !isCarriedDue(row) && (
+            <Chip size="small" color="warning" variant="outlined" label="Old due" sx={{ height: 20 }} />
+          )}
+        </Box>
+      ) : '—'),
     },
     { field: 'tenant', headerName: sortLabel('tenant', 'Tenant'), renderCell: ({ row }) => tenantNameOf(row) },
     { field: 'hostel', headerName: sortLabel('hostel', 'Hostel'), renderCell: ({ row }) => row.hostel?.name || '—' },
@@ -370,7 +378,7 @@ const RentListPage = () => {
       ],
       rows: all.map((r) => ({
         ...r,
-        month: r.month_year ? dayjs(`${r.month_year}-01`).format('MMM YYYY') : '',
+        month: r.month_year ? invoiceName(r) : '',
         tenant: tenantNameOf(r),
         phone: r.tenant?.user?.phone || '',
         hostel: r.hostel?.name || '',

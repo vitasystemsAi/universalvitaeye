@@ -4,6 +4,8 @@ import { logger } from '../config/logger';
 import { MAINTENANCE_QUEUE } from './queues';
 import { runRetention } from './retention';
 import { reconcileCameras } from '../services/ingestion.service';
+import { forEachTenant } from '../services/tenancy.service';
+import { reconcileWithStay } from '../services/vitaStaySync.service';
 
 export function startMaintenanceWorker() {
   const worker = new Worker(
@@ -11,6 +13,9 @@ export function startMaintenanceWorker() {
     async (job) => {
       if (job.name === 'camera-health') return reconcileCameras();
       if (job.name === 'retention') return runRetention();
+      if (job.name === 'vita-stay-sync') {
+        return forEachTenant(async (tenant) => { await reconcileWithStay(tenant.organizationId); }, { statuses: ['ACTIVE'] });
+      }
       return undefined;
     },
     { connection: bullConnection(), concurrency: 1 },

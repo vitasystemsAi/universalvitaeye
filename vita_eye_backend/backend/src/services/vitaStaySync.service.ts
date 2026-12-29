@@ -115,6 +115,55 @@ export async function pullAndApplyStandings(code: string) {
   return applyStayStandings(org.id, standings);
 }
 
+/** Registered faces Vita Stay does not have yet. Moved-out residents are skipped: Vita Stay refuses them. */
+export function missingInStay(
+  standings: StayStanding[],
+  enrolled: Array<{ personId: string; mobile: string | null; faceCount: number }>,
+): string[] {
+  const byMobile = new Map(standings.flatMap((row) => {
+    const mobile = mobileDigits(row.mobile);
+    return mobile ? [[mobile, row] as const] : [];
+  }));
+  return enrolled.flatMap(({ personId, mobile, faceCount }) => {
+    const row = mobile ? byMobile.get(mobile) : undefined;
+    if (!row || row.status === 'INACTIVE' || row.faceInStay === undefined) return [];
+    return !row.faceInStay || (row.faceCountInStay ?? 0) < faceCount ? [personId] : [];
+  });
+}
+
+/**
+ * Keeps a linked hostel in step even when an instant update was lost: copies who is allowed or
+ * restricted from Vita Stay, then sends any registered face Vita Stay is missing.
+ */
+export async function reconcileWithStay(organizationId: string) {
+  const org = await Organization.findByPk(organizationId);
+  if (!org?.vitaStayLinkCode) return null;
+  const standings = await fetchStayStandings(org.vitaStayLinkCode);
+  const { statusChanged } = await applyStayStandings(org.id, standings);
+  const enrolled = await runInTenant(org.id, async () => {
+    const persons = await RegisteredPerson.findAll({
+      where: { organizationId: org.id, enrollmentStatus: 'ENROLLED' },
+      include: [{ model: FaceTemplate, as: 'templates', attributes: ['id'] }],
+    });
+    return persons.map((person) => ({
+      personId: person.id,
+      mobile: mobileDigits(person.referenceId),
+      faceCount: person.templates?.length ?? 0,
+    }));
+  });
+  let facesSent = 0;
+  for (const personId of missingInStay(standings, enrolled)) {
+    try {
+      await notifyStayOfEnrollment(org.id, personId);
+      facesSent += 1;
+    } catch (err) {
+      logger.warn({ err: (err as Error).message, personId }, 'Vita Stay did not accept a registered face');
+    }
+  }
+  if (statusChanged || facesSent) logger.info({ organizationId, statusChanged, facesSent }, 'Matched with Vita Stay');
+  return { statusChanged, facesSent };
+}
+
 export async function rotateLinkedCode(input: { hostelId?: number; previous?: string | null; code: string }) {
   const org = await Organization.findOne({
     where: {
