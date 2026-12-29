@@ -21,32 +21,26 @@ import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { METHOD_LABELS } from '../rent/rentUtils';
-import SplitPaymentFields, { newSplit, splitError, splitPayload, splitTotal } from '../rent/SplitPaymentFields';
+import SplitPaymentFields, {
+  newSplit, shiftFirstSplit, splitError, splitPayload, splitTotal,
+} from '../rent/SplitPaymentFields';
+import OldDueOptions from '../rent/OldDueOptions';
+import ReceiptsDialog from '../rent/ReceiptsDialog';
+import {
+  balanceOf, currentInvoiceOf, invoiceName, oldDuesFor, openInvoicesOf, sumBalances,
+} from '../rent/oldDues';
 import DateField from '../../components/common/DateField';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 
-const balanceOf = (row) => Math.max(0, Math.round((Number(row.total_amount || 0) - Number(row.paid_amount || 0)) * 100) / 100);
-
-const invoiceLabel = (row) => {
-  const period = row.month_year ? dayjs(`${row.month_year}-01`).format('MMM YYYY') : (row.invoice_number || `Invoice #${row.id}`);
-  return `${period} · due ${formatCurrency(balanceOf(row))}`;
-};
+const invoiceLabel = (row) => `${invoiceName(row)} · due ${formatCurrency(balanceOf(row))}`;
 
 const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
   const { enqueueSnackbar } = useSnackbar();
   const [loaded, setLoaded] = useState(payments || []);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
 
-  const openInvoices = useMemo(
-    () => (loaded || [])
-      .filter((row) => row.status && !['paid', 'cancelled'].includes(row.status) && balanceOf(row) > 0)
-      .sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')) || Number(a.id) - Number(b.id)),
-    [loaded],
-  );
-  const totalDue = useMemo(
-    () => Math.round(openInvoices.reduce((sum, row) => sum + balanceOf(row), 0) * 100) / 100,
-    [openInvoices],
-  );
+  const openInvoices = useMemo(() => openInvoicesOf(loaded), [loaded]);
+  const totalDue = useMemo(() => sumBalances(openInvoices), [openInvoices]);
   const latestPaidInvoice = useMemo(
     () => (loaded || [])
       .filter((row) => row.status !== 'cancelled' && Number(row.paid_amount || 0) > 0)
@@ -56,6 +50,8 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
 
   // Section 1: Rent Due
   const [invoiceId, setInvoiceId] = useState('');
+  const [oldDueIds, setOldDueIds] = useState([]);
+  const [receipts, setReceipts] = useState(null);
   const [rentSplits, setRentSplits] = useState(() => [newSplit()]);
   const [rentPaidDate, setRentPaidDate] = useState(dayjs().format('YYYY-MM-DD'));
 
@@ -90,8 +86,9 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
 
   useEffect(() => {
     if (!open) return;
-    const first = openInvoices[0];
+    const first = currentInvoiceOf(openInvoices);
     setInvoiceId(first ? String(first.id) : '');
+    setOldDueIds([]);
     setRentSplits([newSplit(first ? balanceOf(first) : '')]);
     setRentPaidDate(dayjs().format('YYYY-MM-DD'));
 
@@ -103,7 +100,14 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
   }, [open, openInvoices]);
 
   const selectedInvoice = openInvoices.find((row) => String(row.id) === String(invoiceId)) || null;
-  const selectedBalance = selectedInvoice ? balanceOf(selectedInvoice) : 0;
+  const oldDues = oldDuesFor(openInvoices, selectedInvoice);
+  const tickedOldDues = oldDues.filter((row) => oldDueIds.includes(row.id));
+  const selectedBalance = selectedInvoice ? sumBalances([selectedInvoice, ...tickedOldDues]) : 0;
+
+  const toggleOldDue = (row, checked) => {
+    setOldDueIds((ids) => (checked ? [...ids, row.id] : ids.filter((id) => id !== row.id)));
+    setRentSplits((rows) => shiftFirstSplit(rows, checked ? balanceOf(row) : -balanceOf(row)));
+  };
 
   const parsedRent = selectedInvoice ? splitTotal(rentSplits) : 0;
   const rentProblem = selectedInvoice ? splitError(rentSplits, selectedBalance) : '';
@@ -130,6 +134,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
       ...(parsedRent > 0 ? {
         rent_due: {
           payment_id: selectedInvoice.id,
+          old_payment_ids: tickedOldDues.map((row) => row.id),
           payments: splitPayload(rentSplits),
           paid_date: rentPaidDate,
         },
@@ -150,14 +155,33 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
     try {
       const { data } = await api.post('/rent/collect-stay', payload);
       enqueueSnackbar(data?.message || 'Payment collected successfully', { variant: 'success' });
-      onDone?.();
-      onClose();
+      const done = extractData(data)?.receipts || [];
+      if (done.length) {
+        setReceipts(done);
+      } else {
+        onDone?.();
+        onClose();
+      }
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setSaving(false);
     }
   };
+
+  if (open && receipts) {
+    return (
+      <ReceiptsDialog
+        receipts={receipts}
+        hostelId={tenant?.hostel_id}
+        onClose={() => {
+          setReceipts(null);
+          onClose();
+          onDone?.();
+        }}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
@@ -224,6 +248,7 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
                   onChange={(event) => {
                     const id = event.target.value;
                     setInvoiceId(id);
+                    setOldDueIds([]);
                     const row = openInvoices.find((item) => String(item.id) === String(id));
                     setRentSplits([newSplit(row ? balanceOf(row) : '')]);
                   }}
@@ -244,6 +269,14 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
                   onChange={setRentSplits}
                   balance={selectedBalance}
                   size="small"
+                  disabled={saving}
+                />
+                <OldDueOptions
+                  oldDues={oldDues}
+                  checkedIds={oldDueIds}
+                  onToggle={toggleOldDue}
+                  selected={selectedInvoice}
+                  total={parsedRent}
                   disabled={saving}
                 />
                 <Typography variant="caption" color="text.secondary">

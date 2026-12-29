@@ -24,6 +24,8 @@ import { personPhotoSrc } from '../../utils/demoImages';
 import InactivateTenantDialog from './InactivateTenantDialog';
 import ChangeBedDialog from './ChangeBedDialog';
 import CollectStayDialog from './CollectStayDialog';
+import { invoiceName } from '../rent/oldDues';
+import { printRentInvoice } from '../../utils/printRentInvoice';
 import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 
 const cardSx = { p: 2, border: '1px solid #E6E8EF', borderRadius: 3, bgcolor: '#fff', height: '100%' };
@@ -80,6 +82,15 @@ const TenantDeskPage = () => {
   const [openDay, setOpenDay] = useState('');
   const [visibleDays, setVisibleDays] = useState(5);
   const [syncing, setSyncing] = useState(false);
+
+  const printInvoice = async (row) => {
+    try {
+      const { data } = await api.get(`/rent/${row.id}`, { params: { hostelId: row.hostel_id } });
+      printRentInvoice(extractData(data));
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    }
+  };
 
   const load = () => {
     setLoading(true);
@@ -277,21 +288,27 @@ const TenantDeskPage = () => {
               <TableCell align="right">Paid</TableCell>
               <TableCell align="right">Due</TableCell>
               <TableCell>Status</TableCell>
+              <TableCell align="right">Invoice</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {payments.length === 0 && (
-              <TableRow><TableCell colSpan={5} sx={{ color: '#64748B' }}>No invoices yet</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} sx={{ color: '#64748B' }}>No invoices yet</TableCell></TableRow>
             )}
             {payments.map((row) => {
               const due = Math.max(0, Number(row.total_amount) - Number(row.paid_amount));
               return (
                 <TableRow key={row.id}>
-                  <TableCell>{row.month_year ? dayjs(`${row.month_year}-01`).format('MMM YYYY') : row.invoice_number || 'Charge'}</TableCell>
+                  <TableCell>{invoiceName(row)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.total_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(row.paid_amount)}</TableCell>
                   <TableCell align="right">{formatCurrency(due)}</TableCell>
                   <TableCell>{row.status}</TableCell>
+                  <TableCell align="right">
+                    {Number(row.paid_amount) > 0 && row.status !== 'cancelled' && (
+                      <Button size="small" onClick={() => printInvoice(row)} sx={{ textTransform: 'none' }}>Print</Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               );
             })}

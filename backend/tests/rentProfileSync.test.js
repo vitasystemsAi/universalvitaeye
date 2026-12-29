@@ -82,6 +82,24 @@ describe('Rent profile sync and split collect', () => {
     expect(Number(extra.total_amount)).toBe(300);
   });
 
+  test('saving an unchanged rent repairs an outdated due, but not a custom invoice', async () => {
+    await tenant.update({ monthly_rent: 7900 });
+    const old = await invoiceFor(today.subtract(2, 'month'), { amount: 7500, total_amount: 7500 });
+    const stale = await invoiceFor(today, { amount: 7500, total_amount: 7500, status: 'overdue' });
+    const custom = await invoiceFor(today.add(1, 'month'), { amount: 5000, total_amount: 5000, notes: 'Agreed amount' });
+
+    const other = await request(app).put(`/api/tenants/${tenant.id}`).query({ hostelId: fx().hostel.id })
+      .set(auth(token)).send({ occupation: 'Engineer' });
+    expect(other.body.data.rent_updates).toEqual([]);
+
+    const res = await setRent(7900);
+    expect(res.body.message).toMatch(/rent due is now ₹7,900/);
+    await Promise.all([old.reload(), stale.reload(), custom.reload()]);
+    expect(Number(stale.total_amount)).toBe(7900);
+    expect(Number(old.total_amount)).toBe(7500);
+    expect(Number(custom.total_amount)).toBe(5000);
+  });
+
   test('recalculates GST and the rent line', async () => {
     const current = await invoiceFor(today, {
       gst_rate: 18, taxable_amount: 6000, cgst_amount: 540, sgst_amount: 540, total_amount: 7080,
@@ -164,6 +182,90 @@ describe('Rent profile sync and split collect', () => {
     expect(res.status).toBe(200);
     expect(Number(res.body.data.rent_payment.paid_amount)).toBe(3000);
     expect(res.body.data.rent_payment.status).toBe('partial');
+  });
+
+  test('old due and rent are paid together but stay separate invoices', async () => {
+    const old = await invoiceFor(today.subtract(1, 'month'), { amount: 1000, total_amount: 1000, status: 'overdue' });
+    const rent = await invoiceFor(today);
+    const stay = (rent_due) => request(app).post('/api/rent/collect-stay').set(auth(token))
+      .send({ hostel_id: fx().hostel.id, tenant_id: tenant.id, rent_due });
+
+    const tooMuch = await stay({ payment_id: rent.id, payments: [{ method: 'cash', amount: 7000 }] });
+    expect(tooMuch.status).toBe(400);
+    const foreign = await stay({ payment_id: rent.id, old_payment_ids: [fx().pendingRent.id], payments: [{ method: 'cash', amount: 100 }] });
+    expect(foreign.status).toBe(404);
+
+    const res = await stay({
+      payment_id: rent.id,
+      old_payment_ids: [old.id],
+      payments: [{ method: 'cash', amount: 3000 }, { method: 'upi', amount: 4000, reference: 'OLD-UPI' }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.receipts.map((r) => [r.payment_id, r.kind, r.amount]))
+      .toEqual([[old.id, 'old_due', 1000], [rent.id, 'rent', 6000]]);
+    await Promise.all([old.reload(), rent.reload()]);
+    expect([old.status, rent.status]).toEqual(['paid', 'paid']);
+    const { installmentsFor } = require('../services/rentLedger');
+    expect((await installmentsFor(db, old.id)).map((r) => [r.method, r.amount])).toEqual([['cash', 1000]]);
+    expect((await installmentsFor(db, rent.id)).map((r) => [r.method, r.amount])).toEqual([['cash', 2000], ['upi', 4000]]);
+  });
+
+  test('an extra payment can be recorded in a month that already has rent', async () => {
+    const rent = await invoiceFor(today);
+    const res = await request(app).post('/api/rent/collect-stay').set(auth(token)).send({
+      hostel_id: fx().hostel.id,
+      tenant_id: tenant.id,
+      rent_due: { payment_id: rent.id, payments: [{ method: 'cash', amount: 6000 }] },
+      new_payment: { amount: 300, payment_method: 'upi', notes: 'Mess' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.receipts.map((r) => [r.kind, r.amount])).toEqual([['rent', 6000], ['extra', 300]]);
+    expect(res.body.data.new_payment.notes).toBe('extra_charge | Mess');
+
+    const charge = await request(app).post('/api/rent/charges').set(auth(token))
+      .send({ hostel_id: fx().hostel.id, tenant_id: tenant.id, amount: 200 });
+    expect(charge.status).toBe(201);
+    await expect(invoiceFor(today)).rejects.toThrow();
+  });
+
+  test('the migration widens an older month rule and keeps it for rent', async () => {
+    const { ensureRentMonthSchema } = require('../database/migrate-rent-month');
+    await invoiceFor(today);
+    await db.sequelize.query(`ALTER TABLE rent_payments DROP INDEX uq_rent_tenant_month, DROP COLUMN open_month,
+      ADD COLUMN open_month VARCHAR(7) GENERATED ALWAYS AS (IF(status = 'cancelled', NULL, month_year)) VIRTUAL,
+      ADD UNIQUE INDEX uq_rent_tenant_month (tenant_id, open_month)`);
+    await expect(invoiceFor(today, { notes: 'extra_charge | Mess' })).rejects.toThrow();
+    const logs = [];
+    await ensureRentMonthSchema(db.sequelize, (line) => logs.push(line));
+    await ensureRentMonthSchema(db.sequelize, (line) => logs.push(line));
+    expect(logs).toEqual(['rent_payments.open_month now allows extra charges']);
+    await invoiceFor(today, { notes: 'extra_charge | Mess' });
+    await expect(invoiceFor(today)).rejects.toThrow();
+  });
+
+  test('imported previous balances move to their own invoice, once', async () => {
+    const { splitOldDues } = require('../services/oldDues');
+    const mixed = await invoiceFor(today, { total_amount: 7000, status: 'overdue', notes: 'previous_balance=1000 | dec_balance=6000' });
+    const partPaid = await invoiceFor(today.add(1, 'month'), { total_amount: 6500, paid_amount: 100, status: 'partial', notes: 'previous_balance=500' });
+    const mine = (r) => [r.split, r.review].map((rows) => rows.filter((x) => x.tenant_id === tenant.id).length);
+
+    expect(mine(await splitOldDues(db))).toEqual([1, 1]);
+    await mixed.reload();
+    expect(Number(mixed.total_amount)).toBe(7000);
+
+    await splitOldDues(db, { apply: true });
+    await Promise.all([mixed.reload(), partPaid.reload()]);
+    expect(Number(mixed.total_amount)).toBe(6000);
+    expect(Number(partPaid.total_amount)).toBe(6500);
+    const old = await db.RentPayment.findOne({ where: { tenant_id: tenant.id, month_year: today.subtract(1, 'month').format('YYYY-MM') } });
+    expect(Number(old.total_amount)).toBe(1000);
+    expect([old.status, old.due_date]).toEqual(['overdue', mixed.due_date]);
+    expect(mine(await splitOldDues(db, { apply: true }))).toEqual([0, 1]);
+
+    await setRent(7000);
+    await Promise.all([old.reload(), mixed.reload()]);
+    expect(Number(old.total_amount)).toBe(1000);
+    expect(Number(mixed.total_amount)).toBe(7000);
   });
 
   test('branch database: due follows the profile and a later late fee keeps the new rent', async () => {

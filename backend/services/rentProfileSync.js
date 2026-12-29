@@ -7,7 +7,7 @@ const dayjs = require('dayjs');
 const { nextCycleAfter, billingDayOf } = require('./rentCycle');
 const { UNPAID_STATUSES, round2 } = require('./rentCollect');
 
-const EXTRA_NOTE = /^\s*(extra_charge|additional charge|stay extended)/i;
+const EXTRA_NOTE = /^\s*(extra_charge|additional charge|stay extended|old due)/i;
 const CYCLE_NOTE = /^\s*monthly rent for/i;
 
 /** Extra charges share this table, so only touch rows we can tell are the monthly rent. */
@@ -75,7 +75,10 @@ const applyRentToInvoice = async (db, invoice, newRent, transaction) => {
 const syncRentFromProfile = async ({ db, tenant, previousRent, transaction, today = dayjs() }) => {
   const oldRent = round2(previousRent);
   const newRent = round2(tenant.monthly_rent);
-  if (!(newRent > 0) || Math.abs(newRent - oldRent) < 0.01) return [];
+  if (!(newRent > 0)) return [];
+  // Saving an unchanged rent still repairs a due left behind by an earlier rent change, but only on
+  // system-raised monthly invoices. Their amount always came from the profile rent.
+  const rentChanged = Math.abs(newRent - oldRent) >= 0.01;
 
   const now = dayjs(today).startOf('day');
   const day = billingDayOf(tenant);
@@ -90,7 +93,8 @@ const syncRentFromProfile = async ({ db, tenant, previousRent, transaction, toda
   const updated = [];
   for (const invoice of invoices) {
     if (invoice.status === 'paid' && !isOverpaid(invoice)) continue;
-    if (!isRentInvoice(invoice, oldRent) || !isCurrentOrLater(invoice, day, now)) continue;
+    const matches = rentChanged ? isRentInvoice(invoice, oldRent) : CYCLE_NOTE.test(String(invoice.notes || ''));
+    if (!matches || !isCurrentOrLater(invoice, day, now)) continue;
     if (Math.abs(Number(invoice.amount) - newRent) < 0.01) continue;
     updated.push(await applyRentToInvoice(db, invoice, newRent, transaction));
   }

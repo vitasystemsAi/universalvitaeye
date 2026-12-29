@@ -17,6 +17,12 @@ const UNPAID_STATUSES = ['pending', 'partial', 'overdue'];
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+/** Marks a charge that sits beside the month's rent; uq_rent_tenant_month exempts this prefix. */
+const extraChargeNote = (text) => {
+  const label = String(text || '').replace(/^\s*extra_charge\s*\|?\s*/i, '').trim() || 'Additional charge';
+  return `extra_charge | ${label}`.slice(0, 500);
+};
+
 const remainingOf = (payment) => round2(
   (Number(payment.total_amount) || 0) - (Number(payment.paid_amount) || 0)
 );
@@ -163,6 +169,35 @@ const applySplitCollection = async ({ splits, ...common }) => {
   return result;
 };
 
+/**
+ * Pay several invoices from one collection, filling them in the order given. Each invoice keeps its
+ * own ledger rows and receipt; a payment that spans two invoices is recorded in part on each.
+ * @param targets [{ id, remaining }]
+ * @returns [{ payment, amount }] for the invoices that received money
+ */
+const collectAcrossInvoices = async ({ targets, splits, ...common }) => {
+  const pool = splits.map((row) => ({ ...row }));
+  const results = [];
+  for (const target of targets) {
+    let need = round2(target.remaining);
+    const slices = [];
+    for (const row of pool) {
+      const take = round2(Math.min(need, row.amount));
+      if (!(take > 0)) continue;
+      slices.push({ ...row, amount: take });
+      row.amount = round2(row.amount - take);
+      need = round2(need - take);
+    }
+    if (!slices.length) continue;
+    const result = await applySplitCollection({ ...common, paymentId: target.id, splits: slices });
+    if (result.duplicate || result.alreadyPaid) {
+      throw badRequest('One of these payments is already recorded. Refresh and try again.', 409);
+    }
+    results.push({ payment: result.payment, amount: sumSplits(slices) });
+  }
+  return results;
+};
+
 module.exports = {
   PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -174,4 +209,6 @@ module.exports = {
   normalizeSplits,
   sumSplits,
   applySplitCollection,
+  collectAcrossInvoices,
+  extraChargeNote,
 };
