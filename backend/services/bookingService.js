@@ -270,6 +270,7 @@ const canViewBooking = async (user, booking) => {
     });
     return Boolean(assigned);
   }
+  if (user.role === 'staff') return (await operatorHostelIds(user)).map(Number).includes(Number(hostel.id));
   return false;
 };
 
@@ -320,6 +321,12 @@ const operatorHostelIds = async (user, { marketplaceOnly = false } = {}) => {
       where: { id: { [Op.in]: ids } },
       attributes: ['id', 'plan', 'plan_status'],
     });
+  } else if (user.role === 'staff') {
+    const { Staff } = require('../models');
+    const staff = await Staff.findOne({ where: { user_id: user.id }, attributes: ['hostel_id', 'allowed_pages'] });
+    if (staff && Array.isArray(staff.allowed_pages) && staff.allowed_pages.includes('requests')) {
+      rows = await Hostel.findAll({ where: { id: staff.hostel_id }, attributes: ['id', 'plan', 'plan_status'] });
+    }
   }
   if (marketplaceOnly) {
     const { entitlementsOf } = require('./ownerPlan');

@@ -10,6 +10,7 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 import { extensionQuote, plural } from './rentUtils';
 import DateField from '../../components/common/DateField';
+import { invoiceName } from './oldDues';
 import { rentDueLabel } from '../../utils/rentDue';
 
 const QUICK_DAYS = [3, 5, 7, 10, 15];
@@ -122,7 +123,7 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
           <Typography variant="h6" fontWeight={700} lineHeight={1.2}>Change Due Date</Typography>
           <Typography variant="caption" color="text.secondary">
             {invoice.tenant_name} · {invoice.invoice_number || `#${invoice.id}`}
-            {invoice.month_year ? ` · ${dayjs(`${invoice.month_year}-01`).format('MMM YYYY')}` : ''}
+            {invoice.month_year ? ` · ${invoiceName(invoice)}` : ''}
           </Typography>
         </Box>
       </DialogTitle>

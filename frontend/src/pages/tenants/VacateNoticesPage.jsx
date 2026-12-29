@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import {
-  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import DateField from '../../components/common/DateField';
 import SearchBar from '../../components/common/SearchBar';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import InactivateTenantDialog from './InactivateTenantDialog';
-import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { dateInputRules, todayIso } from '../../utils/dateFormat';
+import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
+import { isoToDisplay, todayIso } from '../../utils/dateFormat';
+import { formatCurrency } from '../../utils/constants';
 
 const VacateNoticesPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -20,8 +21,13 @@ const VacateNoticesPage = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [openAdd, setOpenAdd] = useState(false);
-  const [selectedTenantId, setSelectedTenantId] = useState('');
-  const [vacateDate, setVacateDate] = useState(todayIso());
+  const [picked, setPicked] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [vacateDate, setVacateDate] = useState('');
+  const [requests, setRequests] = useState([]);
+  const [answering, setAnswering] = useState(null);
+  const [reason, setReason] = useState('');
+  const [clearTarget, setClearTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [vacateTarget, setVacateTarget] = useState(null);
 
@@ -37,9 +43,14 @@ const VacateNoticesPage = () => {
     }
   }, [enqueueSnackbar]);
 
+  const loadRequests = useCallback(() => api.get('/ops/notices', { skipPageError: true })
+    .then(({ data }) => setRequests(extractData(data) || []))
+    .catch(() => setRequests([])), []);
+
   useEffect(() => {
     loadTenants();
-  }, [loadTenants]);
+    loadRequests();
+  }, [loadTenants, loadRequests]);
 
   const intimations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -54,34 +65,41 @@ const VacateNoticesPage = () => {
     [tenants],
   );
 
-  const handleSaveIntimation = async () => {
-    if (!selectedTenantId || !vacateDate) return;
-    const tenant = tenants.find((row) => String(row.id) === String(selectedTenantId));
-    if (!tenant) return;
+  const openDate = (tenant = null) => {
+    setPicked(tenant);
+    setEditing(tenant);
+    setVacateDate(tenant?.move_out_date || '');
+    setOpenAdd(true);
+  };
+
+  const run = async (work, message) => {
     setSaving(true);
     try {
-      await api.put(`/tenants/${selectedTenantId}`, { move_out_date: vacateDate }, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
-      enqueueSnackbar('Vacate intimation saved', { variant: 'success' });
+      await work();
+      enqueueSnackbar(message, { variant: 'success' });
       setOpenAdd(false);
-      setSelectedTenantId('');
-      setVacateDate(todayIso());
+      setClearTarget(null);
+      setAnswering(null);
       loadTenants();
+      loadRequests();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setSaving(false);
     }
   };
-
-  const handleClearIntimation = async (tenant) => {
-    try {
-      await api.put(`/tenants/${tenant.id}`, { move_out_date: null }, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } });
-      enqueueSnackbar('Vacate intimation cancelled', { variant: 'success' });
-      loadTenants();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    }
+  const saveDate = (tenant, date, message) => run(() => api.put(
+    `/tenants/${tenant.id}`, { move_out_date: date }, { params: { hostelId: tenant.hostel_id, source: tenant.source || 'branch' } },
+  ), message);
+  const openAnswer = (row, approve) => {
+    setAnswering({ row, approve });
+    setVacateDate(row.last_day || row.notice.date);
+    setReason('');
   };
+  const sendAnswer = () => run(
+    () => api.post(`/ops/notice/${answering.row.id}/${answering.approve ? 'approve' : 'reject'}`, answering.approve ? { last_day: vacateDate } : { reason: reason.trim() }),
+    answering.approve ? 'Vacate date set, and the tenant has been told' : 'Request rejected, and the tenant has been told',
+  );
 
   const today = dayjs().startOf('day');
 
@@ -89,13 +107,28 @@ const VacateNoticesPage = () => {
     <Box>
       <PageHeader
         title="Vacate Intimations"
-        subtitle="On the vacate date the tenant is moved out, the bed is freed, the login is turned off, and the reader face is removed. Use Vacate Now to do that before the date."
-        action={(
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpenAdd(true)}>
-            Add Intimation
-          </Button>
-        )}
+        subtitle="On the vacate date the tenant is moved out, the bed is freed, the login is turned off, and the reader face is removed. If rent is unpaid they stay active and you get a notification. Use Vacate Now to do that before the date."
+        actionLabel="Add Intimation"
+        onAction={() => openDate()}
       />
+
+      {requests.map((row) => (
+        <Alert
+          key={row.id}
+          severity="warning"
+          sx={{ mb: 1.5, borderRadius: 3 }}
+          action={(
+            <Stack direction="row" spacing={0.5}>
+              <Button color="inherit" size="small" onClick={() => openAnswer(row, true)}>Approve</Button>
+              <Button color="inherit" size="small" onClick={() => openAnswer(row, false)}>Reject</Button>
+            </Stack>
+          )}
+        >
+          <b>{row.tenant.full_name}</b>{row.tenant.room_number ? ` (Room ${row.tenant.room_number})` : ''} asked to leave{row.last_day ? ` on ${isoToDisplay(row.last_day)}` : ''}.
+          {' '}Notice period {row.notice.label}, ends {isoToDisplay(row.notice.date)}.
+          {row.outstanding > 0 ? ` Owes ${formatCurrency(row.outstanding)}.` : ' No rent due.'}
+        </Alert>
+      ))}
 
       <Paper elevation={0} sx={{ border: '1px solid #E6E8EF', borderRadius: 3, overflow: 'hidden' }}>
         <Box sx={{ p: 1.5, borderBottom: '1px solid #E6E8EF', bgcolor: '#FAFBFD', display: 'flex', gap: 1.5 }}>
@@ -153,13 +186,23 @@ const VacateNoticesPage = () => {
                       color={daysLeft <= 0 ? 'error' : daysLeft <= 3 ? 'warning' : 'default'}
                       label={daysLeft <= 0 ? 'Due today / past' : `${daysLeft} day(s)`}
                     />
+                    {(Number(row.rent_owing) || 0) + (Number(row.old_due_owing) || 0) > 0 && (
+                      <Chip
+                        size="small"
+                        sx={{ ml: 0.5, bgcolor: '#FDECEC', color: '#DC2626', fontWeight: 700 }}
+                        label={`Unpaid ${formatCurrency((Number(row.rent_owing) || 0) + (Number(row.old_due_owing) || 0))}`}
+                      />
+                    )}
                   </TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={1} justifyContent="flex-end">
                       <Button size="small" variant="outlined" color="error" onClick={() => setVacateTarget(row)}>
                         Vacate Now
                       </Button>
-                      <Button size="small" variant="text" onClick={() => handleClearIntimation(row)}>
+                      <Button size="small" variant="text" onClick={() => openDate(row)}>
+                        Change date
+                      </Button>
+                      <Button size="small" variant="text" onClick={() => setClearTarget(row)}>
                         Cancel
                       </Button>
                     </Stack>
@@ -174,24 +217,21 @@ const VacateNoticesPage = () => {
       <Dialog open={openAdd} onClose={() => !saving && setOpenAdd(false)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <EventBusyIcon color="warning" />
-          Add Vacate Intimation
+          {editing ? `Vacate date for ${editing.full_name}` : 'Add Vacate Intimation'}
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField
-              select
-              fullWidth
-              required
-              label="Select Tenant"
-              value={selectedTenantId}
-              onChange={(e) => setSelectedTenantId(e.target.value)}
-            >
-              {availableToIntimate.map((t) => (
-                <MenuItem key={t.id} value={t.id}>
-                  {t.full_name} — Room {t.room?.room_number || '—'}
-                </MenuItem>
-              ))}
-            </TextField>
+            {!editing && (
+              <Autocomplete
+                options={availableToIntimate}
+                value={picked}
+                onChange={(_, tenant) => setPicked(tenant)}
+                getOptionLabel={(row) => `${row.full_name} · Room ${row.room?.room_number || '—'}`}
+                isOptionEqualToValue={(one, two) => one.id === two.id && one.hostel_id === two.hostel_id}
+                renderOption={(props, row) => <li {...props} key={`${row.hostel_id}-${row.id}`}>{row.full_name} · Room {row.room?.room_number || '—'}</li>}
+                renderInput={(params) => <TextField {...params} required label="Tenant" placeholder="Type a name or room" />}
+              />
+            )}
             <DateField
               fullWidth
               required
@@ -200,7 +240,6 @@ const VacateNoticesPage = () => {
               onChange={setVacateDate}
               min={todayIso()}
               helperText="dd/mm/yyyy"
-              rules={dateInputRules({ required: true })}
             />
           </Stack>
         </DialogContent>
@@ -208,13 +247,41 @@ const VacateNoticesPage = () => {
           <Button onClick={() => setOpenAdd(false)} disabled={saving}>Cancel</Button>
           <Button
             variant="contained"
-            onClick={handleSaveIntimation}
-            disabled={saving || !selectedTenantId || !vacateDate}
+            onClick={() => saveDate(picked, vacateDate, 'Vacate date saved')}
+            disabled={saving || !picked || !vacateDate}
           >
-            {saving ? 'Saving…' : 'Save Intimation'}
+            {saving ? 'Saving…' : 'Save date'}
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={Boolean(answering)} onClose={() => !saving && setAnswering(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{answering?.approve ? 'Approve' : 'Reject'} {answering?.row.tenant.full_name}&apos;s request?</DialogTitle>
+        <DialogContent>
+          {answering?.approve ? (
+            <DateField fullWidth sx={{ mt: 1 }} label="Last day" value={vacateDate} min={todayIso()} onChange={setVacateDate} helperText="dd/mm/yyyy" />
+          ) : (
+            <TextField fullWidth multiline minRows={2} sx={{ mt: 1 }} label="Reason (the tenant will see it)" value={reason} onChange={(event) => setReason(event.target.value)} />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setAnswering(null)} disabled={saving}>Back</Button>
+          <Button variant="contained" color={answering?.approve ? 'primary' : 'error'} disabled={saving || (answering?.approve && !vacateDate)} onClick={sendAnswer}>
+            {answering?.approve ? 'Approve' : 'Reject'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(clearTarget)}
+        title="Cancel this vacate date?"
+        message={`${clearTarget?.full_name || 'The tenant'} will stay, and will not be moved out on ${clearTarget ? isoToDisplay(clearTarget.move_out_date) : ''}.`}
+        confirmLabel="Yes, they are staying"
+        cancelLabel="Back"
+        loading={saving}
+        onConfirm={() => saveDate(clearTarget, null, 'Vacate date cancelled')}
+        onCancel={() => setClearTarget(null)}
+      />
 
       <InactivateTenantDialog
         tenant={vacateTarget}

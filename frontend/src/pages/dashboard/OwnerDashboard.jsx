@@ -301,10 +301,10 @@ const OwnerDashboard = () => {
         <KpiCard
           label="Open jobs"
           value={openJobs}
-          hint={`${stats.complaints || 0} complaints · ${stats.maintenance || 0} maintenance`}
+          hint={`${stats.complaints || 0} room issues · ${stats.maintenance || 0} jobs`}
           icon={BuildIcon}
           color="warning"
-          to="/complaints"
+          to="/maintenance"
         />
         <KpiCard
           label="Deposits"
@@ -529,15 +529,15 @@ const OwnerDashboard = () => {
           />
           <AttentionRow
             icon={ReportProblemIcon}
-            label="Open complaints"
+            label="Open room issues"
             value={stats.complaints || 0}
-            to="/complaints"
+            to="/maintenance"
             tone={theme.palette.error.main}
             alert={Number(stats.complaints) > 0}
           />
           <AttentionRow
             icon={BuildIcon}
-            label="Maintenance"
+            label="Maintenance jobs"
             value={stats.maintenance || 0}
             to="/maintenance"
             tone={theme.palette.warning.dark}

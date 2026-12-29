@@ -231,27 +231,29 @@ const getSupervisorDashboard = async (supervisorId, hostelId) => {
 };
 
 const getTenantDashboard = async (userId) => {
-  const tenant = await Tenant.findOne({
-    where: { user_id: userId },
-    include: ['hostel', 'room', 'bed', { model: User, as: 'user', attributes: ['first_name', 'last_name', 'email', 'phone', 'avatar'] }],
-  });
-
-  if (!tenant) throw Object.assign(new Error('Tenant profile not found'), { statusCode: 404 });
+  const located = await require('../helpers/deskRecord').requireTenant(userId);
+  const { ctx: { models: db, hostel }, tenant } = located;
+  const [room, bed, user] = await Promise.all([
+    tenant.room_id ? db.Room.findByPk(tenant.room_id) : null,
+    tenant.bed_id ? db.Bed.findByPk(tenant.bed_id) : null,
+    User.findByPk(userId, { attributes: ['first_name', 'last_name', 'email', 'phone', 'avatar'] }),
+  ]);
+  const profile = { ...tenant.get({ plain: true }), hostel, room, bed, user };
 
   const [rentDue, paymentHistory, complaints, visitors, documents, announcements] = await Promise.all([
-    RentPayment.findOne({
+    db.RentPayment.findOne({
       where: { tenant_id: tenant.id, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
       order: [['due_date', 'ASC']],
     }),
-    RentPayment.findAll({
+    db.RentPayment.findAll({
       where: { tenant_id: tenant.id, status: 'paid' },
       order: [['paid_date', 'DESC']],
       limit: 5,
     }),
-    Complaint.count({ where: { tenant_id: tenant.id, status: { [Op.notIn]: ['resolved', 'closed'] } } }),
-    Visitor.count({ where: { tenant_id: tenant.id, status: { [Op.in]: ['approved', 'checked_in'] } } }),
-    require('../models').TenantDocument.count({ where: { tenant_id: tenant.id } }),
-    require('../models').Notice.findAll({
+    db.Complaint.count({ where: { tenant_id: tenant.id, status: { [Op.notIn]: ['resolved', 'closed', 'rejected'] } } }),
+    db.Visitor.count({ where: { tenant_id: tenant.id, status: { [Op.in]: ['approved', 'checked_in'] } } }),
+    db.TenantDocument.count({ where: { tenant_id: tenant.id } }),
+    db.Notice.findAll({
       where: {
         [Op.and]: [
           { [Op.or]: [{ hostel_id: tenant.hostel_id }, { hostel_id: null }] },
@@ -271,7 +273,7 @@ const getTenantDashboard = async (userId) => {
   }
 
   return {
-    profile: tenant,
+    profile,
     rentDue,
     paymentHistory,
     stats: { complaints, visitors, documents },
@@ -285,6 +287,7 @@ const getStaffDashboard = async (userId) => {
   if (!staff) throw Object.assign(new Error('Staff profile not found'), { statusCode: 404 });
 
   const hostel = await Hostel.findByPk(staff.hostel_id, { attributes: ['id', 'name'] });
+  const { models: db } = await getModelsForHostel(staff.hostel_id);
   const assigned = { assigned_to: { [Op.in]: ids }, hostel_id: staff.hostel_id };
   const openComplaint = {
     ...assigned,
@@ -299,32 +302,32 @@ const getStaffDashboard = async (userId) => {
   };
 
   const [complaints, maintenance, notices, complaintCount, maintenanceCount] = await Promise.all([
-    Complaint.findAll({
+    db.Complaint.findAll({
       where: openComplaint,
       include: [
-        { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
-        { model: Room, as: 'room', attributes: ['id', 'room_number'] },
+        { model: db.Hostel, as: 'hostel', attributes: ['id', 'name'] },
+        { model: db.Room, as: 'room', attributes: ['id', 'room_number'] },
       ],
       order: [['created_at', 'DESC']],
       limit: 10,
     }),
-    Maintenance.findAll({
+    db.Maintenance.findAll({
       where: todayMaint,
       include: [
-        { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
-        { model: Room, as: 'room', attributes: ['id', 'room_number'] },
+        { model: db.Hostel, as: 'hostel', attributes: ['id', 'name'] },
+        { model: db.Room, as: 'room', attributes: ['id', 'room_number'] },
       ],
       order: [['scheduled_date', 'ASC'], ['created_at', 'DESC']],
       limit: 10,
     }),
-    Notice.findAll({
+    db.Notice.findAll({
       where: noticeWhere,
-      include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
+      include: [{ model: db.Hostel, as: 'hostel', attributes: ['id', 'name'] }],
       order: [['is_pinned', 'DESC'], ['created_at', 'DESC']],
       limit: 5,
     }),
-    Complaint.count({ where: openComplaint }),
-    Maintenance.count({ where: todayMaint }),
+    db.Complaint.count({ where: openComplaint }),
+    db.Maintenance.count({ where: todayMaint }),
   ]);
 
   const user = await User.findByPk(userId, {

@@ -3,7 +3,15 @@ const dayjs = require('dayjs');
 /** Same window as the rent late fee: the due date itself, then 3 more days. */
 const GATE_GRACE_DAYS = 3;
 const OPEN_TZ = '0000000100000000';
-const HOLD_TZ = '0000000000000000';
+/**
+ * TZ is four 4-digit parts. The first says whose schedule applies: 0000 follows the group's, which is
+ * open all day, and 0001 uses the person's own. A hold therefore needs 0001 and a schedule that is shut.
+ */
+const CLOSED_ZONE_ID = 9;
+const HOLD_TZ = `0001${String(CLOSED_ZONE_ID).padStart(4, '0')}00000000`;
+/** The end is before the start on every day, which readers treat as closed all day. */
+const closedZoneCommand = () => `DATA UPDATE AccTimeZone UID=${CLOSED_ZONE_ID}\t${
+  ['Sun', 'Mon', 'Tues', 'Wed', 'Thurs', 'Fri', 'Sat'].map((day) => `${day}Start=2359\t${day}End=0000`).join('\t')}`;
 
 const owingOf = (row) => {
   const owing = Math.round(((Number(row.total_amount) || 0) - (Number(row.paid_amount) || 0)) * 100) / 100;
@@ -105,6 +113,7 @@ module.exports = {
   GATE_GRACE_DAYS,
   OPEN_TZ,
   HOLD_TZ,
+  closedZoneCommand,
   rentStanding,
   deviceName,
   normalizePin,

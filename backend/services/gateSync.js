@@ -1,7 +1,9 @@
 const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 const logger = require('../config/logger');
-const { rentStanding, userCommand, userCommands, deviceName, normalizePin } = require('./gateRules');
+const {
+  rentStanding, userCommand, userCommands, deviceName, normalizePin, closedZoneCommand,
+} = require('./gateRules');
 const { getHostelConnection } = require('./hostelDatabase');
 
 const master = () => require('../models');
@@ -92,6 +94,44 @@ const commandSlot = (body) => {
   return text.slice(0, 32);
 };
 
+/**
+ * Attendance readers have no userauthorize table and answer every door command with an error.
+ * Those readers follow USERINFO alone. Without this the pass never confirms, and the refused
+ * commands are queued again on every sync, which delays the real ones.
+ */
+const readersWithoutDoorTable = new Set();
+const isDoorCommand = (body) => commandSlot(body) === 'userauthorize';
+
+const noteDoorCommandRefused = async (deviceId) => {
+  if (readersWithoutDoorTable.has(deviceId)) return;
+  readersWithoutDoorTable.add(deviceId);
+  const { GateCommand } = master();
+  await GateCommand.update(
+    { state: 'failed' },
+    { where: { device_id: deviceId, state: 'pending', body: { [Op.like]: 'DATA % userauthorize %' } } },
+  );
+  logger.warn(`Reader ${deviceId} refuses door commands. Access is sent with the user record only.`);
+};
+
+const commandsForReader = (deviceId, bodies) => (readersWithoutDoorTable.has(deviceId)
+  ? bodies.filter((body) => !isDoorCommand(body))
+  : bodies);
+
+const ZONE_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** The shut schedule must be on the reader before anyone is held. A refusal is tried again after a day. */
+const ensureClosedZone = async (hostelId, deviceId) => {
+  if (!deviceId) return;
+  const { GateCommand } = master();
+  const body = closedZoneCommand();
+  const last = await GateCommand.findOne({ where: { device_id: deviceId, body }, order: [['id', 'DESC']] });
+  if (last && last.state !== 'failed') return;
+  if (last && Date.now() - new Date(last.updatedAt || last.updated_at).getTime() < ZONE_RETRY_MS) return;
+  await GateCommand.create({
+    hostel_id: hostelId, device_id: deviceId, pass_id: null, kind: 'zone', body, state: 'pending',
+  });
+};
+
 const cancelOppositePendingCommands = async (pass, access) => {
   const { GateCommand } = master();
   await GateCommand.update(
@@ -142,32 +182,52 @@ const isManualHoldReason = (reason) => {
   if (!text) return false;
   if (/manually restricted/i.test(text)) return true;
   if (/^Rent due .* unpaid after the 3-day grace/i.test(text)) return false;
+  // Written by the December rent import. It is a rent hold, so paying must lift it.
+  if (/^Rent unpaid after grace period/i.test(text)) return false;
   if (/vita eye 5-face enrollment required/i.test(text)) return false;
   if (/^Deleted on the reader/i.test(text)) return false;
   if (/^Removed from the gate/i.test(text)) return false;
   return true;
 };
 
+/** The server may run on UTC. An extension starts and ends on the PG's own calendar day. */
+const indiaDate = (at = new Date()) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** Open through the end of the extension date. */
 const hasActiveExemption = (pass, today = new Date()) => {
   if (!pass?.exemption_until) return false;
-  const now = dayjs(today).startOf('day');
-  const until = dayjs(pass.exemption_until).startOf('day');
-  return until.isValid() && !now.isAfter(until);
+  const until = dayjs(pass.exemption_until);
+  return until.isValid() && indiaDate(today) <= until.format('YYYY-MM-DD');
+};
+
+/** Everyone may give extra time once per unpaid due. Only the owner may give it again. */
+const canExtendAgain = (role) => ['super_admin', 'owner'].includes(role);
+
+/** Extra time only helps when unpaid rent is the one thing keeping the gate shut. */
+const canExtend = (pass, role) => {
+  if (!pass || pass.person_type === 'staff' || pass.access !== 'hold') return false;
+  if (pass.exemption_used && !canExtendAgain(role)) return false;
+  const flags = require('./vitaEyeGate').flagsOf(pass);
+  return flags.rent && !flags.manual && !flags.vita_eye;
 };
 
 const syncPass = async (pass, decision) => {
   const eyeGate = require('./vitaEyeGate');
   let access = decision.access;
   let reason = access === 'hold' ? decision.reason : null;
-  let clearExemption = false;
+  let exemptionExpired = false;
   const previousFlags = eyeGate.flagsOf(pass);
   let holdFlags = decision.hold_flags || eyeGate.emptyFlags();
 
-  if (access !== 'removed' && pass.exemption_until) {
+  // Once the overdue rent is paid the extension is finished: it must not carry over to a later
+  // month's rent, and that later month may be given its own.
+  const exemptionSettled = decision.standing?.state !== 'hold'
+    && Boolean(pass.exemption_until || pass.exemption_used);
+  if (access !== 'removed' && !exemptionSettled && pass.exemption_until) {
     if (hasActiveExemption(pass)) {
       holdFlags = { ...holdFlags, rent: false };
     } else {
-      clearExemption = true;
+      exemptionExpired = true;
     }
   }
 
@@ -190,9 +250,6 @@ const syncPass = async (pass, decision) => {
     } else if (holdFlags.vita_eye) {
       access = 'hold';
       reason = eyeGate.VITA_EYE_HOLD_REASON;
-    } else if (hasActiveExemption(pass) && decision.standing?.state === 'hold' && !holdFlags.vita_eye && !holdFlags.manual) {
-      access = 'open';
-      reason = null;
     } else {
       access = 'open';
       reason = null;
@@ -205,7 +262,8 @@ const syncPass = async (pass, decision) => {
   if (pass.hold_reason !== reason) updates.hold_reason = reason;
   const nextFlagsJson = JSON.stringify(holdFlags);
   if (JSON.stringify(previousFlags) !== nextFlagsJson) updates.hold_flags = holdFlags;
-  if (clearExemption) updates.exemption_until = null;
+  if (exemptionExpired || exemptionSettled) updates.exemption_until = null;
+  if (exemptionSettled) updates.exemption_used = false;
   if (access === 'removed' && pass.vita_eye_override) updates.vita_eye_override = false;
   if (Object.keys(updates).length) {
     updates.sync_state = 'pending';
@@ -214,7 +272,7 @@ const syncPass = async (pass, decision) => {
     if (previousAccess !== pass.access) {
       outbox.emitGateEvent(pass, 'gate.access_changed', { previousAccess }).catch(() => {});
     }
-    if (clearExemption) {
+    if (exemptionExpired) {
       outbox.emitGateEvent(pass, 'gate.exemption_expired').catch(() => {});
     }
     await eyeGate.auditHoldChange({
@@ -230,8 +288,9 @@ const syncPass = async (pass, decision) => {
     }
   }
   await cancelOppositePendingCommands(pass, access);
+  if (access === 'hold') await ensureClosedZone(pass.hostel_id, pass.device_id);
   let allAcked = true;
-  for (const body of userCommands(pass.pin, decision.name, access)) {
+  for (const body of commandsForReader(pass.device_id, userCommands(pass.pin, decision.name, access))) {
     const result = await queueCommand(pass, access, body);
     if (result !== 'acked') allAcked = false;
   }
@@ -442,6 +501,10 @@ const scannedAt = (value) => {
 };
 
 module.exports = {
+  hasActiveExemption,
+  canExtend,
+  canExtendAgain,
+  indiaDate,
   opsFor,
   standingFor,
   standingForPass,
@@ -455,6 +518,10 @@ module.exports = {
   allowRepeatScans,
   cancelOppositePendingCommands,
   queueCommand,
+  commandsForReader,
+  ensureClosedZone,
+  noteDoorCommandRefused,
+  isDoorCommand,
   commandSlot,
   isManualHoldReason,
   scannedAt,

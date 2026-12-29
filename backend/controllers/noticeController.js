@@ -2,7 +2,9 @@ const { Op } = require('sequelize');
 const { Notice, Hostel, Room } = require('../models');
 const { getSort, buildSearchWhere } = require('../utils/pagination');
 const { paginated, success, error, created } = require('../utils/response');
-const { getTenantProfile } = require('../helpers/tenantScope');
+const { locateTenant } = require('../helpers/deskRecord');
+
+const getTenantProfile = async (userId) => (await locateTenant(userId))?.tenant || null;
 const { applyStaffHostelScope } = require('../helpers/staffScope');
 
 const noticeAudience = (tenant, room) => {
@@ -16,6 +18,10 @@ const noticeAudience = (tenant, room) => {
 };
 
 const findNotice = async (req) => {
+  if (req.user.role === 'tenant') {
+    const located = await locateTenant(req.user.id);
+    if (located?.ctx.isolated) return located.ctx.models.Notice.findOne({ where: { id: req.params.id, hostel_id: located.tenant.hostel_id } });
+  }
   const { findOne } = require('../helpers/deskDb');
   const found = await findOne(req, 'Notice', req.params.id, req.query.hostelId || req.body?.hostel_id);
   if (found) return found.row;
@@ -27,7 +33,7 @@ const findNotice = async (req) => {
 exports.getAll = async (req, res, next) => {
   try {
     const { liveHostelsFor, listPlain } = require('../services/liveScope');
-    const scope = await liveHostelsFor(req);
+    const scope = req.user.role === 'tenant' ? null : await liveHostelsFor(req);
     if (scope) {
       const listed = await listPlain(scope, req.query, 'notices', ['title', 'content']);
       return paginated(res, listed.rows, listed);
@@ -37,8 +43,21 @@ exports.getAll = async (req, res, next) => {
     let tenant = null;
     let room = null;
     if (req.user.role === 'tenant') {
-      tenant = await getTenantProfile(req.user.id);
-      if (!tenant) return error(res, 'Tenant profile not found', 404);
+      const located = await locateTenant(req.user.id);
+      if (!located) return error(res, 'Tenant profile not found', 404);
+      tenant = located.tenant;
+      if (located.ctx.isolated) {
+        const where = { hostel_id: tenant.hostel_id };
+        if (req.query.type) where.type = req.query.type;
+        if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['title', 'content']));
+        const own = tenant.room_id ? await located.ctx.models.Room.findByPk(tenant.room_id) : null;
+        where[Op.and] = [{ [Op.or]: noticeAudience(tenant, own) }];
+        const found = await located.ctx.models.Notice.findAll({ where, order: getSort(req.query, ['created_at']) });
+        const page = pageRows(found.map((row) => ({
+          ...row.get({ plain: true }), hostel: { id: located.ctx.hostel.id, name: located.ctx.hostel.name },
+        })), req.query);
+        return paginated(res, page.rows, page);
+      }
       room = tenant.room_id ? await Room.findByPk(tenant.room_id) : null;
     }
 

@@ -21,11 +21,8 @@ const telHref = (phone) => {
 };
 
 const resolveTenantContext = async (userId) => {
-  const { Tenant, Hostel, User } = require('../models');
-  const tenant = await Tenant.findOne({
-    where: { user_id: userId },
-    order: [['id', 'DESC']],
-  });
+  const { Hostel, User } = require('../models');
+  const tenant = (await require('../helpers/deskRecord').locateTenant(userId))?.tenant;
   if (!tenant) httpError(404, 'No resident profile found for this account');
   const hostel = await Hostel.findByPk(tenant.hostel_id);
   if (!hostel) httpError(404, 'Hostel not found');

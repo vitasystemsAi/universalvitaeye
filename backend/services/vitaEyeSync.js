@@ -2,7 +2,6 @@ const { getModelsForHostel } = require('../helpers/hostelContext');
 const { tenantStanding, standingsByMobile, mobileDigits } = require('./eyeStanding');
 const { rentStanding } = require('./gateRules');
 const { encryptEmbedding } = require('./faceCrypto');
-const dayjs = require('dayjs');
 
 const pullEyeEnrollments = async (hostel) => {
   const client = require('./vitaEyeClient');
@@ -95,16 +94,11 @@ const pushStandings = async (hostel) => {
     list.push(pass);
     passesOf.set(pass.person_id, list);
   });
-  const today = dayjs().startOf('day');
   const rows = tenants.map((tenant) => {
     const user = byUser.get(tenant.user_id);
     const standing = tenantStanding(tenant.status, passesOf.get(tenant.id) || []);
     const rent = rentStanding(invoicesOf.get(tenant.id) || []);
-    const exempt = (passesOf.get(tenant.id) || []).some((pass) => {
-      if (!pass.exemption_until) return false;
-      const until = dayjs(pass.exemption_until).startOf('day');
-      return until.isValid() && !today.isAfter(until);
-    });
+    const exempt = (passesOf.get(tenant.id) || []).some((pass) => require('./gateSync').hasActiveExemption(pass));
     const restricted = standing.status === 'ACTIVE' && rent.state === 'hold' && !exempt
       ? { status: 'SUSPENDED', reason: `Rent due ${rent.due} is unpaid after the 3-day grace` }
       : standing;

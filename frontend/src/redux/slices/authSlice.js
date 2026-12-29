@@ -2,11 +2,17 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import authService from '../../services/authService';
 import authStorage from '../../utils/authStorage';
 import { clearDemoSession } from '../../utils/demoSession';
+import { endIdleSession, isIdleExpired, isStaffSession } from '../../utils/staffSession';
 import api from '../../services/api';
 
 const loadStoredAuth = () => {
   const token = authStorage.getAccessToken();
   const user = authStorage.getUser();
+  // The browser was closed or refreshed after the login had already gone unused for too long.
+  if (token && isStaffSession(user) && isIdleExpired()) {
+    endIdleSession();
+    return { token: null, user: null, isAuthenticated: false };
+  }
   return {
     token,
     user,

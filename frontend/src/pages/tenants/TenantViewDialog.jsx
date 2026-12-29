@@ -1,3 +1,4 @@
+import { invoiceName } from '../rent/oldDues';
 import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import {
@@ -288,7 +289,7 @@ const TenantViewDialog = ({ tenant, onClose, onEdit, onCheckedIn }) => {
                   </TableHead>
                   <TableBody>
                     {history.payments.map((p) => {
-                      const balance = Math.max(0, Number(p.total_amount) - Number(p.paid_amount));
+                      const balance = p.status === 'cancelled' ? 0 : Math.max(0, Number(p.total_amount) - Number(p.paid_amount));
                       return (
                         <TableRow key={p.id} hover>
                           <TableCell>
@@ -297,7 +298,7 @@ const TenantViewDialog = ({ tenant, onClose, onEdit, onCheckedIn }) => {
                               {p.is_registration ? 'Registration bill' : `Due ${fmtDate(p.due_date)}`}
                             </Typography>
                           </TableCell>
-                          <TableCell>{p.month_year ? dayjs(`${p.month_year}-01`).format('MMM YYYY') : '—'}</TableCell>
+                          <TableCell>{p.month_year ? invoiceName(p) : '—'}</TableCell>
                           <TableCell align="right">{formatCurrency(p.total_amount)}</TableCell>
                           <TableCell align="right" sx={{ color: 'success.main' }}>{formatCurrency(p.paid_amount)}</TableCell>
                           <TableCell align="right" sx={{ color: balance > 0 ? 'error.main' : undefined }}>{formatCurrency(balance)}</TableCell>

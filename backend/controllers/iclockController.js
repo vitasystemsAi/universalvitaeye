@@ -154,13 +154,13 @@ exports.cdata = async (req, res) => {
       } else if (pass?.access === 'hold') {
         result = 'held';
         const vitaEyeHold = /vita eye 5-face enrollment required/i.test(String(pass.hold_reason || ''));
-        note = vitaEyeHold
-          ? (pass.sync_state === 'acked'
-            ? 'Vita Eye 5-face enrollment is required. The gate stays shut.'
-            : 'Vita Eye 5-face enrollment is required. The reader has not confirmed the hold yet.')
-          : (pass.sync_state === 'acked'
-            ? 'Rent is unpaid after the 3-day grace. The gate stays shut.'
-            : 'Rent is unpaid after the 3-day grace. The reader has not confirmed the hold yet.');
+        const why = vitaEyeHold
+          ? 'Vita Eye 5-face enrollment is required.'
+          : 'Rent is unpaid after the 3-day grace.';
+        // The reader reports faces it accepted, so never claim here that the door stayed shut.
+        note = pass.sync_state === 'acked'
+          ? `${why} The reader still accepted this face. Check the gate, the door may have opened.`
+          : `${why} The reader has not confirmed the hold yet.`;
       } else if (pass?.access === 'removed') {
         result = 'blocked';
         note = 'This face ID is removed from the PG.';
@@ -177,7 +177,8 @@ exports.cdata = async (req, res) => {
         result,
         note,
       });
-      if (pass && pass.sync_state !== 'acked' && pass.access !== 'removed') {
+      // A scan proves the face works, so it can confirm open access but never a hold.
+      if (pass && pass.sync_state !== 'acked' && pass.access === 'open') {
         await pass.update({ sync_state: 'acked' });
       }
     }
@@ -205,7 +206,7 @@ exports.cdata = async (req, res) => {
         });
         const pass = await linkPin(device, pin);
         const enrolled = Boolean(pass) && (pass.person_type === 'staff' || (tenant && tenant.status !== 'moved_out'));
-        if (enrolled && pass.sync_state !== 'acked' && pass.access !== 'removed') {
+        if (enrolled && pass.sync_state !== 'acked' && pass.access === 'open') {
           await pass.update({ sync_state: 'acked' });
         }
       }
@@ -246,9 +247,19 @@ exports.devicecmd = async (req, res) => {
     const ok = !returnMatch || Number(returnMatch[1]) === 0;
     if (command) {
       await command.update({ state: ok ? 'acked' : 'failed' });
+      const gateSync = require('../services/gateSync');
+      // -1004: the reader is not set up for this table.
+      if (Number(returnMatch?.[1]) === -1004 && gateSync.isDoorCommand(command.body)) {
+        await gateSync.noteDoorCommandRefused(device.id);
+      }
+      if (!ok && command.kind === 'zone') {
+        logger.warn(`Reader ${device.serial} refused the closed schedule (${returnMatch?.[1]}). Holds may not keep its door shut.`);
+      }
       if (ok && command.pass_id) {
         const pass = await GatePass.findByPk(command.pass_id);
-        if (pass && pass.access === command.kind) await pass.update({ sync_state: 'acked' });
+        // Confirmed only when nothing else for this person is still waiting.
+        const waiting = await GateCommand.count({ where: { pass_id: command.pass_id, state: 'pending' } });
+        if (pass && pass.access === command.kind && !waiting) await pass.update({ sync_state: 'acked' });
       }
     }
   }

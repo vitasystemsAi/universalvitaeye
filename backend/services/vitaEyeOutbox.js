@@ -118,10 +118,33 @@ async function emitGateEvent(pass, eventType, extra = {}) {
   }
 }
 
+/** A retried event may be hours old. Send the gate state as it is now, so a paid person is not suspended again. */
+async function currentPayload(row) {
+  const { payload } = row;
+  const tenantId = Number(payload?.tenant?.stayTenantId);
+  if (!payload?.gate || !tenantId) return payload;
+  const pass = await master().GatePass.findOne({
+    where: { hostel_id: row.hostel_id, person_type: 'resident', person_id: tenantId },
+    order: [['updatedAt', 'DESC']],
+  });
+  if (!pass) return payload;
+  return {
+    ...payload,
+    gate: {
+      ...payload.gate,
+      access: pass.access,
+      holdReason: pass.hold_reason || null,
+      exemptionUntil: pass.exemption_until || null,
+    },
+  };
+}
+
+let warnedNoUrl = false;
+
 async function deliver(row) {
   const client = require('./vitaEyeClient');
   const secret = String(process.env.VITA_LINK_SECRET || '').trim();
-  const rawBody = JSON.stringify(row.payload);
+  const rawBody = JSON.stringify(await currentPayload(row));
   const timestamp = String(Date.now());
   const signature = signPayload(secret, timestamp, rawBody);
   await client.request('/api/v1/link/events', {
@@ -144,6 +167,11 @@ async function drainOutbox(hostelId) {
   try {
     const { VitaEyeOutbox } = master();
     if (!VitaEyeOutbox) return 0;
+    if (process.env.NODE_ENV !== 'test' && !require('./vitaEyeClient').configStatus().urlConfigured) {
+      if (!warnedNoUrl) logger.warn('VITA_EYE_URL is not set. Vita Eye updates wait here; Vita Eye still collects them every 2 minutes.');
+      warnedNoUrl = true;
+      return 0;
+    }
     const where = {
       status: 'pending',
       next_attempt_at: { [Op.lte]: new Date() },

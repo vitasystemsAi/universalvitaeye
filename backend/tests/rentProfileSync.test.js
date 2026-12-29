@@ -246,7 +246,7 @@ describe('Rent profile sync and split collect', () => {
   test('imported previous balances move to their own invoice, once', async () => {
     const { splitOldDues } = require('../services/oldDues');
     const mixed = await invoiceFor(today, { total_amount: 7000, status: 'overdue', notes: 'previous_balance=1000 | dec_balance=6000' });
-    const partPaid = await invoiceFor(today.add(1, 'month'), { total_amount: 6500, paid_amount: 100, status: 'partial', notes: 'previous_balance=500' });
+    const partPaid = await invoiceFor(today.add(1, 'month'), { total_amount: 6500, paid_amount: 100, status: 'partial', notes: 'dec_balance=400' });
     const mine = (r) => [r.split, r.review].map((rows) => rows.filter((x) => x.tenant_id === tenant.id).length);
 
     expect(mine(await splitOldDues(db))).toEqual([1, 1]);
@@ -266,6 +266,42 @@ describe('Rent profile sync and split collect', () => {
     await Promise.all([old.reload(), mixed.reload()]);
     expect(Number(old.total_amount)).toBe(1000);
     expect(Number(mixed.total_amount)).toBe(7000);
+  });
+
+  test('a part-paid rent with an old due splits, counting the money towards the rent first', async () => {
+    const { splitOldDues } = require('../services/oldDues');
+    const split = async (offset, paid_amount) => {
+      const mixed = await invoiceFor(today.add(offset, 'month'), {
+        amount: 9400, total_amount: 10900, paid_amount, status: 'partial', notes: 'previous_balance=1500 | dec_balance=9400',
+      });
+      const result = await splitOldDues(db, { apply: true });
+      await mixed.reload();
+      const old = await db.RentPayment.findByPk(result.split.find((row) => row.invoice_id === mixed.id).old_invoice_id);
+      return [mixed.total_amount, mixed.status, old.total_amount, old.paid_amount, old.status]
+        .map((v) => (Number.isNaN(Number(v)) ? v : Number(v)));
+    };
+    expect(await split(0, 5000)).toEqual([9400, 'partial', 1500, 0, 'pending']);
+    expect(await split(3, 9400)).toEqual([9400, 'paid', 1500, 0, 'pending']);
+    expect(await split(6, 9900)).toEqual([9900, 'paid', 1000, 0, 'pending']);
+  });
+
+  test('an unpaid old due stays listed this month as its own entry until it is paid', async () => {
+    const rent = await invoiceFor(today, { amount: 9400, total_amount: 9400 });
+    const old = await invoiceFor(today.subtract(1, 'month'), {
+      amount: 1500, total_amount: 1500, status: 'overdue', notes: 'Old due carried from before',
+    });
+    const thisMonth = async () => {
+      const res = await request(app).get('/api/rent').set(auth(token)).query({
+        hostelId: fx().hostel.id, tenantId: tenant.id, limit: 50, dateField: 'due_date',
+        from: today.startOf('month').format('YYYY-MM-DD'), to: today.endOf('month').format('YYYY-MM-DD'),
+      });
+      return res.body.data.map((row) => [row.id, Number(row.total_amount)]).sort((a, b) => a[0] - b[0]);
+    };
+    expect(await thisMonth()).toEqual([[rent.id, 9400], [old.id, 1500]]);
+
+    const { applyCollection } = require('../services/rentCollect');
+    await db.sequelize.transaction((transaction) => applyCollection({ paymentId: old.id, paidAmount: 1500, method: 'cash', transaction }));
+    expect(await thisMonth()).toEqual([[rent.id, 9400]]);
   });
 
   test('branch database: due follows the profile and a later late fee keeps the new rent', async () => {

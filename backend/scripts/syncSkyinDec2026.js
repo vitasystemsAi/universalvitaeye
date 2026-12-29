@@ -176,12 +176,16 @@ function paymentTotals(row) {
     return { amount: monthly, total, paid, status: 'paid' };
   }
   if (row.status === 'partial') {
+    // The sheet states nothing is left, so a lower agreed rent is not a due.
+    if (paid > 0 && String(row.dec_balance ?? '').trim() !== '' && decBalance === 0 && !(previous > 0)) {
+      return { amount: monthly, total: paid, paid, status: 'paid' };
+    }
     let remain = decBalance > 0 ? decBalance : Math.max(monthly - paid, 0);
     if (remain <= 0) remain = Math.max(monthly + previous - paid, 0.01);
     return { amount: monthly, total: Math.round((paid + remain) * 100) / 100, paid, status: 'partial' };
   }
-  const total = monthly + previous;
-  return { amount: monthly, total: total || monthly, paid: 0, status: row.status === 'overdue' ? 'overdue' : 'pending' };
+  // The old due is never added to the rent; it gets its own invoice.
+  return { amount: monthly, total: monthly, oldDue: previous, paid: 0, status: row.status === 'overdue' ? 'overdue' : 'pending' };
 }
 
 function accessFor({ tenantStatus, moveIn, dueDate, paidStatus, graceDays, today }) {
@@ -661,6 +665,7 @@ async function applyPlan(conn, plan) {
   );
 
   let insertedPay = 0;
+  let insertedOldDues = 0;
   let insertedPaid = 0;
   let seq = 1;
   for (const row of plan.paymentRows) {
@@ -706,6 +711,19 @@ async function applyPlan(conn, plan) {
          VALUES (?, 'rent', 'Room rent', ?, 0, ?, ?)`,
         [payInsert.insertId, totals.amount, now, now],
       );
+    }
+    if (totals.oldDue > 0) {
+      await conn.query(
+        `INSERT INTO \`${BRANCH}\`.rent_payments
+          (tenant_id, hostel_id, room_id, amount, total_amount, paid_amount, due_date,
+           status, invoice_number, month_year, late_fee_waived, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, '2026-11', 1, 'Old due carried from before Dec 2026', ?, ?)`,
+        [
+          tenant.id, HOSTEL_ID, tenant.roomId, totals.oldDue, totals.oldDue, due,
+          totals.status, `${invoice}-OLD`, now, now,
+        ],
+      );
+      insertedOldDues += 1;
     }
     insertedPay += 1;
     insertedPaid += totals.paid;
@@ -788,8 +806,8 @@ async function applyPlan(conn, plan) {
      GROUP BY bio_id HAVING n > 1`,
     [HOSTEL_ID],
   );
-  if (Number(payCheck[0].n) !== plan.paymentRows.length) {
-    throw new Error(`Payment count ${payCheck[0].n} != ${plan.paymentRows.length}`);
+  if (Number(payCheck[0].n) !== plan.paymentRows.length + insertedOldDues) {
+    throw new Error(`Payment count ${payCheck[0].n} != ${plan.paymentRows.length + insertedOldDues}`);
   }
   if (Math.abs(Number(payCheck[0].paid) - plan.paySum) > 0.01) {
     throw new Error(`Paid sum ${payCheck[0].paid} != ${plan.paySum}`);

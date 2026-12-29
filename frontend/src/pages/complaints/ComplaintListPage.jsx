@@ -1,360 +1,135 @@
-import { useEffect, useState, useCallback } from 'react';
-import { usePersistentState } from '../../hooks/usePersistentState';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions,
-  Button, Grid, CircularProgress, Stack, Chip, Tooltip, IconButton, Typography,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
-import TaskAltIcon from '@mui/icons-material/TaskAlt';
-import { useForm, Controller } from 'react-hook-form';
-import { useSnackbar } from 'notistack';
 import dayjs from 'dayjs';
+import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
-import DataTable from '../../components/common/DataTable';
-import StatusChip from '../../components/common/StatusChip';
-import useAuth from '../../hooks/useAuth';
+import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { DEFAULT_PAGE_SIZE, PRIORITY, PRIORITY_LABELS, COMPLAINT_CATEGORIES, COMPLAINT_STATUS_LABELS } from '../../utils/constants';
-import { brand } from '../../styles/theme';
-import { alpha } from '@mui/material/styles';
-import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import { COMPLAINT_CATEGORIES, COMPLAINT_STATUS_LABELS, getMediaUrl } from '../../utils/constants';
 
+const COLORS = { open: 'error', assigned: 'info', in_progress: 'warning', resolved: 'secondary', closed: 'success', rejected: 'default' };
+const MAX_PHOTOS = 5;
+
+/** A tenant's own room issues. The PG works them on its Maintenance page. */
 const ComplaintListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
-  const { isTenant, isOwner, isSupervisor, isStaff } = useAuth();
-  const canManage = isOwner || isSupervisor;
-
   const [rows, setRows] = useState([]);
-  const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = usePersistentState('page', 0);
-  const [rowsPerPage, setRowsPerPage] = usePersistentState('rowsPerPage', DEFAULT_PAGE_SIZE);
-  const [totalCount, setTotalCount] = useState(0);
-  const [statusFilter, setStatusFilter] = usePersistentState('statusFilter', '');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [actionTarget, setActionTarget] = useState(null); // { row, type: 'accept'|'reject' }
-  const [actionLoading, setActionLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [notFixed, setNotFixed] = useState(null);
+  const [text, setText] = useState('');
+  const [category, setCategory] = useState('room');
+  const [photos, setPhotos] = useState([]);
+  const [busy, setBusy] = useState(false);
 
-  const { register, handleSubmit, control, reset, formState: { errors } } = useForm({
-    defaultValues: { hostel_id: '', title: '', description: '', category: 'other', priority: 'medium' },
-  });
-
-  const { register: registerAction, handleSubmit: handleActionSubmit, reset: resetAction } = useForm({
-    defaultValues: { notes: '' },
-  });
-
-  useEffect(() => {
-    if (!isTenant && !isStaff) {
-      api.get('/hostels', { params: { limit: 100 } })
-        .then(({ data }) => setHostels(extractPaginated(data).data))
-        .catch(() => {});
-    }
-  }, [isTenant, isStaff]);
-
-  const fetchComplaints = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
     try {
-      const { data } = await api.get('/complaints', {
-        params: { page: page + 1, limit: rowsPerPage, status: statusFilter || undefined },
-      });
-      const { data: list, pagination } = extractPaginated(data);
-      setRows(list);
-      setTotalCount(pagination.total);
+      const { data } = await api.get('/complaints', { params: { limit: 200 } });
+      setRows(extractPaginated(data).data);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [page, rowsPerPage, statusFilter, enqueueSnackbar]);
+  }, [enqueueSnackbar]);
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => { fetchComplaints(); }, [fetchComplaints]);
-
-  const onSubmit = async (formData) => {
-    setSubmitting(true);
+  const run = async (work, message) => {
+    setBusy(true);
     try {
-      const categoryLabel = COMPLAINT_CATEGORIES.find((c) => c.value === formData.category)?.label || formData.category;
-      const payload = isTenant
-        ? { description: formData.description, category: formData.category, title: categoryLabel, priority: 'medium' }
-        : { ...formData, hostel_id: Number(formData.hostel_id) };
-      await api.post('/complaints', payload);
-      enqueueSnackbar('Complaint submitted successfully', { variant: 'success' });
-      setDialogOpen(false);
-      fetchComplaints();
+      await work();
+      enqueueSnackbar(message, { variant: 'success' });
+      setAdding(false);
+      setNotFixed(null);
+      await load();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
-      setSubmitting(false);
+      setBusy(false);
     }
   };
+  const start = (open) => { setText(''); setPhotos([]); open(); };
 
-  const onAction = async (formData) => {
-    if (!actionTarget) return;
-    setActionLoading(true);
-    try {
-      const statusMap = { accept: 'in_progress', reject: 'rejected', complete: 'resolved' };
-      const messageMap = {
-        accept: 'Complaint accepted',
-        reject: 'Complaint rejected',
-        complete: 'Complaint marked as completed',
-      };
-      const defaultNotes = {
-        accept: 'Complaint accepted',
-        reject: 'Complaint rejected',
-        complete: 'Problem rectified and complaint completed',
-      };
-      const status = statusMap[actionTarget.type];
-      await api.post(`/complaints/${actionTarget.row.id}/status`, {
-        status,
-        notes: formData.notes || defaultNotes[actionTarget.type],
-      });
-      enqueueSnackbar(messageMap[actionTarget.type], {
-        variant: actionTarget.type === 'reject' ? 'warning' : 'success',
-      });
-      setActionTarget(null);
-      resetAction();
-      fetchComplaints();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setActionLoading(false);
-    }
-  };
+  const send = () => run(() => {
+    const form = new FormData();
+    form.append('title', COMPLAINT_CATEGORIES.find((row) => row.value === category)?.label || 'Room issue');
+    form.append('category', category);
+    form.append('description', text.trim());
+    photos.forEach((file) => form.append('images', file));
+    return api.post('/complaints', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  }, 'Sent to the PG');
+  const answer = (row, status, notes) => run(
+    () => api.post(`/complaints/${row.id}/status`, { status, notes }),
+    status === 'closed' ? 'Thank you. The issue is closed.' : 'The PG has been told it is not fixed',
+  );
 
-  const columns = [
-    { field: 'title', headerName: 'Title' },
-    { field: 'category', headerName: 'Category', renderCell: ({ value }) => value?.replace(/_/g, ' ') },
-    ...(!isTenant
-      ? [{ field: 'priority', headerName: 'Priority', renderCell: ({ value }) => <StatusChip status={value} label={PRIORITY_LABELS[value]} /> }]
-      : []),
-    { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
-    {
-      field: 'status',
-      headerName: 'Status',
-      renderCell: ({ row, value }) => (
-        <Stack direction="row" spacing={0.5} alignItems="center">
-          <StatusChip status={value} label={COMPLAINT_STATUS_LABELS[value] || value} />
-          {row.overdue && <Chip size="small" color="error" label="Overdue" />}
-        </Stack>
-      ),
-    },
-    {
-      field: 'due_by',
-      headerName: 'Due',
-      renderCell: ({ row, value }) => (value ? dayjs(value).format('DD/MM/YYYY HH:mm') : '—'),
-    },
-    { field: 'created_at', headerName: 'Date', renderCell: ({ value }) => dayjs(value).format('DD/MM/YYYY') },
-    ...(canManage
-      ? [{
-          field: 'actions',
-          headerName: 'Actions',
-          renderCell: ({ row }) => {
-            const isOpen = row.status === 'open';
-            const isInProgress = row.status === 'in_progress';
-            return (
-              <Stack direction="row" spacing={0.5}>
-                <Tooltip title="Accept">
-                  <span>
-                    <IconButton
-                      size="small"
-                      disabled={!isOpen}
-                      onClick={() => { resetAction(); setActionTarget({ row, type: 'accept' }); }}
-                      sx={{
-                        color: isOpen ? brand.teal : 'text.disabled',
-                        '&:hover': { bgcolor: alpha(brand.teal, 0.12) },
-                      }}
-                    >
-                      <CheckCircleOutlineIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title="Reject">
-                  <span>
-                    <IconButton
-                      size="small"
-                      disabled={!isOpen}
-                      onClick={() => { resetAction(); setActionTarget({ row, type: 'reject' }); }}
-                      sx={{
-                        color: isOpen ? 'error.main' : 'text.disabled',
-                        '&:hover': { bgcolor: alpha('#f44336', 0.1) },
-                      }}
-                    >
-                      <CancelOutlinedIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-                <Tooltip title="Mark Completed">
-                  <span>
-                    <IconButton
-                      size="small"
-                      disabled={!isInProgress}
-                      onClick={() => { resetAction(); setActionTarget({ row, type: 'complete' }); }}
-                      sx={{
-                        color: isInProgress ? 'success.main' : 'text.disabled',
-                        '&:hover': { bgcolor: alpha('#2e7d32', 0.1) },
-                      }}
-                    >
-                      <TaskAltIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Stack>
-            );
-          },
-        }]
-      : []),
-  ];
+  if (loading) return <LoadingSkeleton variant="dashboard" />;
 
   return (
-    <Box>
-      <PageHeader
-        title="Complaints"
-        subtitle={isStaff ? 'Jobs assigned to you.' : 'Requests from residents, and who is handling them.'}
-        {...(isTenant ? { actionLabel: 'New Complaint', onAction: () => { reset(); setDialogOpen(true); } } : {})}
-      />
-
-      <Box sx={{ mb: 2 }}>
-        <TextField
-          select size="small" label="Status" value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
-          sx={{ minWidth: 140, ...atmosphereFilterSx }}
-          SelectProps={{ MenuProps: atmosphereSelectMenuProps }}
-        >
-          <MenuItem value="">All</MenuItem>
-          <MenuItem value="open">Open</MenuItem>
-          <MenuItem value="in_progress">In Progress</MenuItem>
-          <MenuItem value="resolved">Completed</MenuItem>
-          <MenuItem value="rejected">Rejected</MenuItem>
-          <MenuItem value="closed">Closed</MenuItem>
-        </TextField>
-      </Box>
-
-      <DataTable
-        columns={columns}
-        rows={rows}
-        loading={loading}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={totalCount}
-        onPageChange={setPage}
-        onRowsPerPageChange={(v) => { setRowsPerPage(v); setPage(0); }}
-        showActions={false}
-      />
-
-      {/* Submit Complaint dialog (tenant only) */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle>Submit Complaint</DialogTitle>
-        <Box component="form" onSubmit={handleSubmit(onSubmit)}>
-          <DialogContent>
-            <Grid container spacing={2}>
-              {!isTenant && (
-                <>
-                  <Grid item xs={12}>
-                    <Controller name="hostel_id" control={control} rules={{ required: !isTenant }} render={({ field }) => (
-                      <TextField select fullWidth label="Hostel" {...field}>
-                        {hostels.map((h) => <MenuItem key={h.id} value={h.id}>{h.name}</MenuItem>)}
-                      </TextField>
-                    )} />
-                  </Grid>
-                  <Grid item xs={12}>
-                    <TextField fullWidth label="Title" {...register('title', { required: !isTenant })} error={!!errors.title} />
-                  </Grid>
-                </>
+    <Box sx={{ maxWidth: 820 }}>
+      <PageHeader title="Room issues" subtitle="Tell the PG what needs repair, and see when it is done." actionLabel="Report an issue" onAction={() => start(() => setAdding(true))} />
+      {!rows.length && <Alert severity="info">You have not reported any issue.</Alert>}
+      <Stack spacing={1.5}>
+        {rows.map((row) => (
+          <Card key={row.id} variant="outlined" sx={{ borderRadius: 3 }}>
+            <CardContent>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                <Typography fontWeight={700}>{row.title}</Typography>
+                <Chip size="small" color={COLORS[row.status]} label={COMPLAINT_STATUS_LABELS[row.status] || row.status} />
+              </Stack>
+              <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: 'pre-wrap' }}>{row.description}</Typography>
+              <Typography variant="caption" color="text.secondary">Sent {dayjs(row.created_at).format('DD/MM/YYYY HH:mm')}</Typography>
+              {row.images?.length > 0 && (
+                <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+                  {row.images.map((path) => <Box key={path} component="img" src={getMediaUrl(path)} alt="Your photo" sx={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 1.5 }} />)}
+                </Stack>
               )}
-              <Grid item xs={12}>
-                <TextField fullWidth label="Description" multiline rows={4} {...register('description', { required: true })} error={!!errors.description} />
-              </Grid>
-              <Grid item xs={12}>
-                <Controller name="category" control={control} rules={{ required: true }} render={({ field }) => (
-                  <TextField select fullWidth label="Category" {...field} error={!!errors.category}>
-                    {COMPLAINT_CATEGORIES.map((c) => (
-                      <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>
-                    ))}
-                  </TextField>
-                )} />
-              </Grid>
-              {!isTenant && (
-                <Grid item xs={12}>
-                  <Controller name="priority" control={control} render={({ field }) => (
-                    <TextField select fullWidth label="Priority" {...field}>
-                      {Object.values(PRIORITY).map((p) => <MenuItem key={p} value={p}>{PRIORITY_LABELS[p]}</MenuItem>)}
-                    </TextField>
-                  )} />
-                </Grid>
+              {row.resolution && ['resolved', 'closed', 'rejected'].includes(row.status) && <Typography variant="body2" sx={{ mt: 1 }}>PG: {row.resolution}</Typography>}
+              {row.status === 'resolved' && (
+                <Alert severity="info" sx={{ mt: 1.5 }}>
+                  The PG says this is done. Is it fixed?
+                  <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                    <Button size="small" variant="contained" color="success" disabled={busy} onClick={() => answer(row, 'closed')}>Yes, fixed</Button>
+                    <Button size="small" variant="outlined" color="warning" disabled={busy} onClick={() => start(() => setNotFixed(row))}>Not fixed</Button>
+                  </Stack>
+                </Alert>
               )}
-            </Grid>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={submitting}>
-              {submitting ? <CircularProgress size={20} /> : 'Submit'}
+            </CardContent>
+          </Card>
+        ))}
+      </Stack>
+
+      <Dialog open={adding} onClose={busy ? undefined : () => setAdding(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>Report an issue</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField select label="Type" value={category} onChange={(event) => setCategory(event.target.value)}>
+              {COMPLAINT_CATEGORIES.map((row) => <MenuItem key={row.value} value={row.value}>{row.label}</MenuItem>)}
+            </TextField>
+            <TextField required multiline minRows={3} label="What is wrong" value={text} onChange={(event) => setText(event.target.value)} />
+            <Button component="label" variant="outlined">
+              {photos.length ? `${photos.length} photo(s) added` : 'Add photos (optional)'}
+              <input hidden multiple type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhotos([...event.target.files].slice(0, MAX_PHOTOS))} />
             </Button>
-          </DialogActions>
-        </Box>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button disabled={busy} onClick={() => setAdding(false)}>Cancel</Button>
+          <Button variant="contained" disabled={busy || !text.trim()} onClick={send}>{busy ? 'Sending…' : 'Send'}</Button>
+        </DialogActions>
       </Dialog>
 
-      {/* Accept / Reject / Complete confirmation dialog */}
-      <Dialog
-        open={Boolean(actionTarget)}
-        onClose={() => setActionTarget(null)}
-        maxWidth="xs"
-        fullWidth
-        PaperProps={{ sx: { borderRadius: 3 } }}
-      >
-        <DialogTitle
-          sx={{
-            color:
-              actionTarget?.type === 'reject'
-                ? 'error.main'
-                : actionTarget?.type === 'complete'
-                  ? 'success.main'
-                  : brand.teal,
-          }}
-        >
-          {actionTarget?.type === 'accept' && 'Accept Complaint'}
-          {actionTarget?.type === 'reject' && 'Reject Complaint'}
-          {actionTarget?.type === 'complete' && 'Mark as Completed'}
-        </DialogTitle>
-        <Box component="form" onSubmit={handleActionSubmit(onAction)}>
-          <DialogContent>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              {actionTarget?.type === 'accept' && 'Accepting will mark the complaint as In Progress.'}
-              {actionTarget?.type === 'reject' && 'Rejecting will close this complaint without further action.'}
-              {actionTarget?.type === 'complete' && 'Confirm that the problem has been rectified. Status will change to Completed on both owner and tenant pages.'}
-            </Typography>
-            <TextField
-              fullWidth
-              label="Notes (optional)"
-              multiline
-              rows={2}
-              {...registerAction('notes')}
-            />
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setActionTarget(null)}>Cancel</Button>
-            <Button
-              type="submit"
-              variant="contained"
-              color={
-                actionTarget?.type === 'reject'
-                  ? 'error'
-                  : actionTarget?.type === 'complete'
-                    ? 'success'
-                    : 'primary'
-              }
-              disabled={actionLoading}
-            >
-              {actionLoading
-                ? <CircularProgress size={20} />
-                : actionTarget?.type === 'accept'
-                  ? 'Accept'
-                  : actionTarget?.type === 'reject'
-                    ? 'Reject'
-                    : 'Complete'}
-            </Button>
-          </DialogActions>
-        </Box>
+      <Dialog open={Boolean(notFixed)} onClose={busy ? undefined : () => setNotFixed(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle>Not fixed?</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth multiline minRows={2} sx={{ mt: 1 }} label="What is still wrong" value={text} onChange={(event) => setText(event.target.value)} />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button disabled={busy} onClick={() => setNotFixed(null)}>Back</Button>
+          <Button variant="contained" color="warning" disabled={busy} onClick={() => answer(notFixed, 'in_progress', text.trim())}>Tell the PG</Button>
+        </DialogActions>
       </Dialog>
     </Box>
   );

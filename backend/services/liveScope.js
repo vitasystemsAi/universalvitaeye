@@ -133,7 +133,7 @@ const tenantDues = async (scope, hostelId, tenantId) => {
   if (!tenant) return null;
 
   const payments = await scope.remote.sequelize.query(
-    `SELECT id, invoice_number, month_year, due_date, status, total_amount, paid_amount
+    `SELECT id, invoice_number, month_year, due_date, status, total_amount, paid_amount, notes
      FROM \`${db}\`.rent_payments
      WHERE tenant_id = :tenantKey AND deleted_at IS NULL
        AND status IN ('pending', 'partial', 'overdue')`,
@@ -146,6 +146,7 @@ const tenantDues = async (scope, hostelId, tenantId) => {
       id: payment.id,
       invoice_number: payment.invoice_number,
       month_year: payment.month_year,
+      notes: payment.notes,
       due_date: payment.due_date,
       status: payment.status,
       total_amount: total,
@@ -450,7 +451,7 @@ const listRent = async (scope, query) => {
     scope,
     hostels,
     (db) => `SELECT p.id, p.tenant_id, p.room_id, p.amount, p.total_amount, p.paid_amount, p.status,
-      p.due_date, p.paid_date, p.month_year, p.invoice_number, p.receipt_number,
+      p.due_date, p.paid_date, p.month_year, p.invoice_number, p.receipt_number, p.notes,
       t.full_name, t.status AS tenant_status, r.room_number
       FROM \`${db}\`.rent_payments p
       LEFT JOIN \`${db}\`.tenants t ON t.id = p.tenant_id

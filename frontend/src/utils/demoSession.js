@@ -68,6 +68,7 @@ export const enterDemoRole = async (role, { dispatch, navigate }) => {
     refreshToken: session.refreshToken,
     user: session.user,
     rememberMe: true,
+    demo: true,
   });
   dispatch(setCredentials({ accessToken: session.accessToken, user: session.user }));
   if (session.hostel) localStorage.setItem(DEMO_HOSTEL_KEY, JSON.stringify(session.hostel));

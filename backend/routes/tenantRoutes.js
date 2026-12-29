@@ -33,6 +33,7 @@ router.put('/:id', authorize('owner', 'supervisor'), tenantUpload, tenantControl
 router.post('/:id/check-in', authorize('owner', 'supervisor', 'super_admin'), tenantController.checkIn);
 router.post('/:id/move-out', authorize('owner', 'supervisor'), tenantController.moveOut);
 router.post('/:id/deactivate', authorize('owner', 'supervisor'), tenantController.deactivate);
+router.get('/:id/rejoin', authorize('owner', 'supervisor'), tenantController.getRejoinOptions);
 router.post('/:id/rejoin', authorize('owner', 'supervisor'), tenantController.rejoin);
 router.post('/:id/extend-stay', authorize('owner', 'supervisor'), tenantController.extendStay);
 router.delete('/:id', authorize('owner', 'supervisor'), tenantController.remove);

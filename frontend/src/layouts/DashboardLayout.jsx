@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Outlet, useNavigate, useLocation, Link as RouterLink, NavLink, Navigate } from 'react-router-dom';
+import { useNavigate, useLocation, Link as RouterLink, NavLink, Navigate } from 'react-router-dom';
+import PageOutlet from '../components/layout/PageOutlet';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   Box, Drawer, AppBar, Toolbar, ListItemButton, ListItemIcon, ListItemText,
@@ -178,7 +179,6 @@ const DashboardLayout = () => {
       tenant: {
         '/dashboard': 'My stay',
         '/rent': 'Pay rent',
-        '/complaints': 'Requests',
         '/visitors': 'Guests',
         '/notices': 'Notices',
         '/vacate-notices': 'Vacate Intimations',
@@ -187,20 +187,17 @@ const DashboardLayout = () => {
         '/dashboard': 'Today',
         '/hostels': 'PGs',
         '/tenants': 'Tenants',
-        '/complaints': 'Requests',
         '/visitors': 'Guests',
-        '/booking-requests': 'Booking requests',
       },
       supervisor: {
         '/dashboard': 'Today',
         '/hostels': 'PGs',
         '/tenants': 'Tenants',
-        '/complaints': 'Requests',
         '/visitors': 'Guests',
       },
       staff: {
         '/dashboard': 'Today',
-        '/complaints': 'Requests',
+        '/visitors': 'Guests',
       },
     };
     return labels[user?.role]?.[item.path] || item.label;
@@ -214,7 +211,7 @@ const DashboardLayout = () => {
       '/expenses': 'expenses',
       '/vacate-notices': 'vacate_intimations',
       '/visitors': 'guests',
-      '/complaints': 'requests',
+      '/booking-requests': 'requests',
       '/maintenance': 'maintenance',
       '/notices': 'notices',
       '/staff': 'staff',
@@ -590,7 +587,7 @@ const DashboardLayout = () => {
         }}
         className="page-container"
       >
-        <Outlet />
+        <PageOutlet />
         {['super_admin', 'owner', 'supervisor', 'staff'].includes(user?.role) && <ReaderActivityBanner />}
       </Box>
       {isMobile && (

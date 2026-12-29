@@ -13,6 +13,7 @@ import SearchBar from '../../components/common/SearchBar';
 import { formatCurrency } from '../../utils/constants';
 import { brand } from '../../styles/theme';
 import { dueIndicator, plural, PENDING_GRACE_DAYS } from './rentUtils';
+import { invoiceName, isCarriedDue, isOldDue } from './oldDues';
 
 const BUCKETS = {
   reminder: {
@@ -36,7 +37,6 @@ const BUCKETS = {
 };
 
 const fmtDate = (d) => (d ? dayjs(d).format('DD/MM/YYYY') : '—');
-const fmtMonth = (m) => (m ? dayjs(`${m}-01`).format('MMM YYYY') : '');
 
 const whatsappLink = (row, hostelName, grouped) => {
   const digits = String(row.tenant_phone || '').replace(/\D/g, '').slice(-10);
@@ -44,13 +44,16 @@ const whatsappLink = (row, hostelName, grouped) => {
   const hostel = row.hostel_name || hostelName || 'your hostel';
   let body;
   if (grouped && row.months > 1) {
-    body = `Your rent for ${plural(row.months, 'month')} (${row.month_list}) is pending, totalling ${formatCurrency(row.total_due)}. `
+    body = `You have ${plural(row.months, 'pending due')}: ${row.month_list}. Total ${formatCurrency(row.total_due)}. `
       + `The oldest was due on ${fmtDate(row.oldest_due)}.`;
   } else {
     const status = row.days_past_due > 0
       ? `was due on ${fmtDate(row.due_date)} (${plural(row.days_past_due, 'day')} ago)`
       : `is due on ${fmtDate(row.due_date)}`;
-    body = `Your rent of ${formatCurrency(grouped ? row.total_due : row.balance)} for ${fmtMonth(row.month_year) || 'this month'} ${status}.`;
+    const amount = formatCurrency(grouped ? row.total_due : row.balance);
+    body = isCarriedDue(row)
+      ? `Your old due of ${amount} is still pending.`
+      : `Your rent of ${amount} for ${invoiceName(row)} ${status}.`;
   }
   const text = `Hello ${row.tenant_name}, this is a reminder from ${hostel}. ${body} Please make the payment at the earliest. Thank you.`;
   return `https://wa.me/91${digits}?text=${encodeURIComponent(text)}`;
@@ -79,7 +82,8 @@ const groupByTenant = (items) => {
       ...g,
       invoices: sorted,
       months: sorted.length,
-      month_list: sorted.map((i) => fmtMonth(i.month_year)).join(', '),
+      month_list: sorted.map((i) => `${invoiceName(i)} ${formatCurrency(i.balance)}`).join(', '),
+      notes: oldest.notes,
       oldest_invoice_id: oldest.id,
       oldest_due: oldest.due_date,
       due_date: oldest.due_date,
@@ -96,7 +100,7 @@ const groupByTenant = (items) => {
 const MonthsChip = ({ months, color }) => (
   <Chip
     size="small"
-    label={plural(months, 'month')}
+    label={plural(months, 'due')}
     sx={{
       fontWeight: 700,
       bgcolor: months > 1 ? color : alpha(color, 0.12),
@@ -150,7 +154,8 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
       renderCell: ({ row }) => (
         <Box>
           <Typography variant="body2">{row.invoice_number || `#${row.id}`}</Typography>
-          <Typography variant="caption" color="text.secondary">{fmtMonth(row.month_year)}</Typography>
+          <Typography variant="caption" color="text.secondary" display="block">{invoiceName(row)}</Typography>
+          {isOldDue(row) && !isCarriedDue(row) && <Chip size="small" color="warning" variant="outlined" label="Old due" sx={{ mt: 0.25, height: 20 }} />}
         </Box>
       ),
     },
@@ -175,11 +180,11 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
     },
     {
       field: 'tenant_months_due',
-      headerName: bucket === 'reminder' ? 'Earlier Dues' : 'Months Due',
+      headerName: bucket === 'reminder' ? 'Earlier Dues' : 'All Dues',
       renderCell: ({ row }) => {
         if (!row.tenant_months_due) return <Typography variant="caption" color="text.secondary">None</Typography>;
         return (
-          <Tooltip title={`${row.tenant_name} owes ${formatCurrency(row.tenant_total_due)} across ${plural(row.tenant_months_due, 'unpaid month')} (oldest due ${fmtDate(row.tenant_oldest_due)})`}>
+          <Tooltip title={`${row.tenant_name} owes ${formatCurrency(row.tenant_total_due)} across ${plural(row.tenant_months_due, 'separate due')} (oldest due ${fmtDate(row.tenant_oldest_due)})`}>
             <Box>
               <MonthsChip months={row.tenant_months_due} color={cfg.color} />
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.25 }}>
@@ -216,7 +221,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
     { field: 'room_number', headerName: 'Room' },
     {
       field: 'months',
-      headerName: bucket === 'overdue' ? 'Months Overdue' : 'Months Pending',
+      headerName: bucket === 'overdue' ? 'Overdue Items' : 'Pending Items',
       renderCell: ({ row }) => (
         <Box>
           <MonthsChip months={row.months} color={cfg.color} />
@@ -237,7 +242,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
           <Typography variant="body2" fontWeight={800} sx={{ color: cfg.color }}>{formatCurrency(row.total_due)}</Typography>
           {row.all_months_due > row.months && (
             <Typography variant="caption" color="text.secondary" display="block">
-              {formatCurrency(row.all_total_due)} across {plural(row.all_months_due, 'month')} in total
+              {formatCurrency(row.all_total_due)} across {plural(row.all_months_due, 'due')} in total
             </Typography>
           )}
         </Box>
@@ -250,7 +255,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
     const summary = [
       ['Tenants', String(tenantCount)],
       ['Invoices', String(filtered.length)],
-      ['Tenants with more than one month due', String(multiMonth)],
+      ['Tenants with more than one due', String(multiMonth)],
       ['Total balance due', formatCurrency(totalBalance)],
     ];
     if (grouped) {
@@ -263,8 +268,8 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
           { header: 'Phone', key: 'tenant_phone', width: 14 },
           { header: 'Hostel', key: 'hostel_name', width: 22 },
           { header: 'Room', key: 'room_number', width: 8 },
-          { header: 'Months Due', key: 'months', type: 'number', width: 11 },
-          { header: 'Months', key: 'month_list', width: 30 },
+          { header: 'Dues', key: 'months', type: 'number', width: 11 },
+          { header: 'Details', key: 'month_list', width: 44 },
           { header: 'Oldest Due', key: 'oldest_fmt', width: 13 },
           { header: 'Days Late', key: 'days_late', type: 'number', width: 10 },
           { header: 'Total Due', key: 'total_due', type: 'currency', width: 14 },
@@ -286,12 +291,12 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
         { header: 'Hostel', key: 'hostel_name', width: 22 },
         { header: 'Room', key: 'room_number', width: 8 },
         { header: 'Invoice', key: 'invoice_number', width: 20 },
-        { header: 'Month', key: 'month_fmt', width: 10 },
+        { header: 'For', key: 'month_fmt', width: 26 },
         { header: 'Due Date', key: 'due_date_fmt', width: 13 },
         { header: 'Original Due', key: 'original_fmt', width: 13 },
         { header: bucket === 'reminder' ? 'Due In' : 'Due By', key: 'indicator', width: 30 },
         { header: 'Days Late', key: 'days_late', type: 'number', width: 10 },
-        { header: 'Months Due (tenant)', key: 'tenant_months_due', type: 'number', width: 12 },
+        { header: 'Dues (tenant)', key: 'tenant_months_due', type: 'number', width: 12 },
         { header: 'Invoice Amount', key: 'total_amount', type: 'currency', width: 15 },
         { header: 'Paid', key: 'paid_amount', type: 'currency', width: 13 },
         { header: 'Balance Due', key: 'balance', type: 'currency', width: 14 },
@@ -299,7 +304,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
       ],
       rows: filtered.map((i) => ({
         ...i,
-        month_fmt: fmtMonth(i.month_year),
+        month_fmt: invoiceName(i),
         due_date_fmt: fmtDate(i.due_date),
         original_fmt: i.original_due_date ? fmtDate(i.original_due_date) : '',
         indicator: dueIndicator(i.days_past_due, i.months_past_due).label,
@@ -337,6 +342,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
                 tenant_name: invoiceRow.tenant_name,
                 invoice_number: invoiceRow.invoice_number,
                 month_year: invoiceRow.month_year,
+                notes: invoiceRow.notes,
               })}
               sx={{ color: 'warning.main', '&:hover': { bgcolor: (t) => alpha(t.palette.warning.main, 0.12) } }}
             >
@@ -399,7 +405,7 @@ const RentDueTab = ({ bucket, items = [], loading, hostelName, onChangeDueDate, 
         </Paper>
         {canGroup && (
           <Paper sx={{ p: 1.5, flex: 1, borderLeft: `4px solid ${cfg.color}` }}>
-            <Typography variant="caption" color="text.secondary">Owing 2+ months</Typography>
+            <Typography variant="caption" color="text.secondary">Owing 2+ dues</Typography>
             <Typography variant="h6" fontWeight={800} sx={{ color: multiMonth ? cfg.color : 'text.primary' }}>{multiMonth}</Typography>
             <Typography variant="caption" color="text.secondary">tenant(s)</Typography>
           </Paper>

@@ -89,11 +89,11 @@ const createCycleInvoice = async (db, tenant, dueDate, day) => {
  * Raise every rent invoice that has come due (up to GENERATE_AHEAD_DAYS ahead) for active tenants
  * in one database. Safe to run repeatedly: a tenant never gets two invoices for the same month.
  */
-const generateForDatabase = async (db, today = dayjs()) => {
+const generateForDatabase = async (db, today = dayjs(), only = {}) => {
   const horizon = dayjs(today).startOf('day').add(GENERATE_AHEAD_DAYS, 'day');
   const backfillLimit = dayjs(today).startOf('day').subtract(MAX_BACKFILL_MONTHS, 'month');
   const tenants = await db.Tenant.findAll({
-    where: { status: 'active', monthly_rent: { [Op.gt]: 0 }, move_in_date: { [Op.ne]: null } },
+    where: { ...only, status: 'active', monthly_rent: { [Op.gt]: 0 }, move_in_date: { [Op.ne]: null } },
   });
 
   let created = 0;

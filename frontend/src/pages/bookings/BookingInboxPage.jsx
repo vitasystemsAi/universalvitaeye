@@ -28,6 +28,10 @@ const STATUS_OPTIONS = [
   { value: 'expired', label: 'Expired' },
 ];
 
+/** Where a request came from. Every way of joining is listed here, so a new one only needs its name. */
+const SOURCES = { online: 'Online booking' };
+const sourceLabel = (row) => SOURCES[row.source] || SOURCES.online;
+
 const BookingInboxPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [rows, setRows] = useState([]);
@@ -95,8 +99,8 @@ const BookingInboxPage = () => {
   return (
     <Box>
       <PageHeader
-        title="Booking requests"
-        subtitle="Confirm holds the bed. The guest stays pending until you check them in."
+        title="Requests"
+        subtitle="People who want to join your PG. Confirm holds the bed. The person stays pending until you check them in."
       />
       <TextField
         select
@@ -115,8 +119,8 @@ const BookingInboxPage = () => {
       ) : rows.length === 0 && (
         <Alert severity="info">
           {statusFilter === 'open'
-            ? 'No open requests. Guests who Request to book on a listing appear here.'
-            : 'No bookings match this filter.'}
+            ? 'No new requests. People who book online appear here.'
+            : 'No requests match this filter.'}
         </Alert>
       )}
       <Box sx={{ display: 'grid', gap: 1.25 }}>
@@ -132,6 +136,7 @@ const BookingInboxPage = () => {
           >
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 0.5 }}>
               <Typography fontWeight={700} sx={{ color: brand.navy }}>{row.code}</Typography>
+              <Chip size="small" color="info" variant="outlined" label={sourceLabel(row)} />
               <Chip size="small" label={String(row.status || '').replace(/_/g, ' ')} sx={{ textTransform: 'capitalize' }} />
               {row.booking_badge && (
                 <Chip size="small" variant="outlined" label={row.booking_badge} />

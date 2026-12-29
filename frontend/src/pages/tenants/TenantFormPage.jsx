@@ -499,7 +499,18 @@ const TenantFormPage = () => {
         setCreatedTenant(extractData(data));
       }
     } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+      const archived = err.response?.data?.errors?.archived_tenant;
+      enqueueSnackbar(getErrorMessage(err), {
+        variant: 'error',
+        ...(archived ? {
+          autoHideDuration: 15000,
+          action: (
+            <Button color="inherit" size="small" onClick={() => navigate(withDemo(`/tenants/${archived.id}?hostelId=${archived.hostel_id}${archived.source ? `&source=${archived.source}` : ''}`))}>
+              Open profile
+            </Button>
+          ),
+        } : {}),
+      });
       if (!isEdit && err.response?.status === 409 && String(getErrorMessage(err)).includes('Bed')) {
         clearBedSelection();
         loadRooms(formData.hostel_id);

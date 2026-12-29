@@ -333,12 +333,7 @@ exports.standings = async (req, res, next) => {
       const invoicesFor = invoicesOf.get(tenant.id) || [];
       const standing = tenantStanding(tenant.status, passesFor);
       const rent = rentStanding(invoicesFor);
-      const today = dayjs().startOf('day');
-      const exempt = passesFor.some((pass) => {
-        if (!pass.exemption_until) return false;
-        const until = dayjs(pass.exemption_until).startOf('day');
-        return until.isValid() && !today.isAfter(until);
-      });
+      const exempt = passesFor.some((pass) => require('../services/gateSync').hasActiveExemption(pass));
       const restricted = standing.status === 'ACTIVE' && rent.state === 'hold' && !exempt
         ? { status: 'SUSPENDED', reason: `Rent due ${rent.due} is unpaid after the 3-day grace` }
         : standing;
@@ -359,6 +354,8 @@ exports.standings = async (req, res, next) => {
         updatedAt: isoOf(Math.max(updatedAt, enroll ? stampOf(enroll.updatedAt) : 0)),
         vitaEyeRequired,
         vitaEyeEnrolled,
+        faceInStay: Boolean(enroll),
+        faceCountInStay: Number(enroll?.vita_eye_face_count) || 0,
         ...restricted,
       };
     });
@@ -444,6 +441,13 @@ exports.recordEnrollment = async (req, res, next) => {
       require('../config/logger').warn(`Vita Eye outbox requeue skipped: ${requeueErr.message}`);
     }
     require('../services/gateSync').syncPerson(hostel.id, 'resident', tenant.id).catch(() => {});
+    // Vita Eye starts everyone as active, so tell it now if this resident is already restricted.
+    const heldPass = await GatePass.findOne({
+      where: { hostel_id: hostel.id, person_type: 'resident', person_id: tenant.id, access: 'hold' },
+    });
+    if (heldPass) {
+      require('../services/vitaEyeOutbox').emitGateEvent(heldPass, 'gate.access_changed').catch(() => {});
+    }
     return success(res, {
       recorded: true,
       enrollmentId: row.id,

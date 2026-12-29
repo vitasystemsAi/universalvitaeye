@@ -8,6 +8,7 @@ router.use(authenticate);
 
 router.post('/meal-skip', authorize('tenant'), ops.skipMeal);
 router.post('/notice', authorize('tenant'), ops.requestNotice);
+router.get('/notice/mine', authorize('tenant'), ops.myNotice);
 router.get('/scan/:token', authorize('owner', 'supervisor', 'tenant', 'staff'), ops.scanRoom);
 
 router.use(authorize('owner', 'supervisor'));
@@ -25,6 +26,8 @@ router.post('/laundry', ops.giveLaundry);
 router.post('/laundry/:id/return', ops.returnLaundry);
 router.get('/rooms/:id/qr', ops.roomQr);
 router.post('/inspections', ops.saveInspection);
+router.get('/notices', ops.listNotices);
 router.post('/notice/:id/approve', ops.approveNotice);
+router.post('/notice/:id/reject', ops.rejectNotice);
 
 module.exports = router;

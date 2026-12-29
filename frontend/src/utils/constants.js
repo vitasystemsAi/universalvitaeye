@@ -117,11 +117,12 @@ export const COMPLAINT_STATUS = {
 };
 
 export const COMPLAINT_STATUS_LABELS = {
-  open: 'Open',
-  in_progress: 'In Progress',
-  resolved: 'Completed',
-  rejected: 'Rejected',
-  closed: 'Closed',
+  open: 'Sent',
+  assigned: 'Given to staff',
+  in_progress: 'Work started',
+  resolved: 'Done, please check',
+  rejected: 'Not accepted',
+  closed: 'Fixed',
 };
 
 export const MAINTENANCE_STATUS = {
@@ -196,6 +197,10 @@ export const STORAGE_KEYS = {
   REMEMBER_ME: 'vitastay_remember_me',
   SAVED_EMAIL: 'vitastay_saved_email',
   THEME: 'vitastay_theme',
+  LAST_ACTIVITY: 'vitastay_last_activity',
+  SESSION_ENDED: 'vitastay_session_ended',
+  STAFF_DEVICE: 'vitastay_staff_device',
+  DEMO_LOGIN: 'vitastay_demo_login',
 };
 
 export const ROUTE_ACCESS = {
@@ -227,7 +232,7 @@ export const ROUTE_ACCESS = {
     '/profile', '/notifications',
   ],
   staff: [
-    '/dashboard', '/complaints', '/maintenance', '/notices', '/profile', '/notifications',
+    '/dashboard', '/booking-requests', '/visitors', '/complaints', '/maintenance', '/vacate-notices', '/notices', '/profile', '/notifications',
     '/gate',
   ],
   seeker: ['/account'],
@@ -236,7 +241,7 @@ export const ROUTE_ACCESS = {
 export const NAV_ITEMS = [
   { label: 'Dashboard', path: '/dashboard', icon: 'Dashboard', roles: ['super_admin', 'owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Hostels', path: '/hostels', icon: 'Business', roles: ['super_admin', 'owner', 'supervisor'] },
-  { label: 'Bookings', path: '/booking-requests', icon: 'EventNote', roles: ['super_admin', 'owner', 'supervisor'], entitlement: 'online_booking' },
+  { label: 'Requests', path: '/booking-requests', icon: 'EventNote', roles: ['super_admin', 'owner', 'supervisor'] },
   { label: 'Listing stats', path: '/listing-analytics', icon: 'Insights', roles: ['super_admin', 'owner'], entitlement: 'listing_analytics' },
   { label: 'Register Hostel', path: '/super-admin/register-hostel', icon: 'Business', roles: ['super_admin'] },
   { label: 'Users', path: '/super-admin/users', icon: 'People', roles: ['super_admin'] },
@@ -252,7 +257,7 @@ export const NAV_ITEMS = [
   { label: 'Expenses', path: '/expenses', icon: 'Receipt', roles: ['owner', 'supervisor'] },
   { label: 'Vacate Intimations', path: '/vacate-notices', icon: 'EventBusy', roles: ['owner', 'supervisor'] },
   { label: 'Visitors', path: '/visitors', icon: 'Badge', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
-  { label: 'Complaints', path: '/complaints', icon: 'ReportProblem', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
+  { label: 'Room issues', path: '/complaints', icon: 'ReportProblem', roles: ['tenant'] },
   { label: 'Maintenance', path: '/maintenance', icon: 'Build', roles: ['owner', 'supervisor', 'staff'] },
   { label: 'Notices', path: '/notices', icon: 'Campaign', roles: ['owner', 'supervisor', 'tenant', 'staff'] },
   { label: 'Staff', path: '/staff', icon: 'Groups', roles: ['owner', 'supervisor'] },

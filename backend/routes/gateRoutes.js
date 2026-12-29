@@ -16,6 +16,7 @@ router.get('/reader-activity', gate.readerActivity);
 router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);
 router.post('/devices/:id/passes', authorize('super_admin', 'owner', 'supervisor'), gate.issue);
 router.post('/passes/:id/extend', authorize('super_admin', 'owner', 'supervisor'), gate.extend);
+router.delete('/passes/:id/extend', authorize('super_admin', 'owner', 'supervisor'), gate.endExtension);
 router.post('/passes/:id/access', authorize('super_admin', 'owner', 'supervisor'), gate.setAccess);
 router.delete('/passes/:id', authorize('super_admin', 'owner', 'supervisor'), gate.remove);
 

@@ -40,6 +40,11 @@ const ExtendAccessDialog = ({ open, passId, tenantName, bioId, onClose, onDone }
     }
     const payload = {};
     if (untilDate) {
+      const ahead = dayjs(untilDate).startOf('day').diff(dayjs().startOf('day'), 'day');
+      if (ahead < 0 || ahead > 90) {
+        enqueueSnackbar('Choose a date from today up to 90 days ahead', { variant: 'warning' });
+        return;
+      }
       payload.until_date = untilDate;
     } else if (parsedDays !== null) {
       if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 90) {
@@ -55,7 +60,8 @@ const ExtendAccessDialog = ({ open, passId, tenantName, bioId, onClose, onDone }
     setSaving(true);
     try {
       const { data } = await api.post(`/gate/passes/${passId}/extend`, payload);
-      enqueueSnackbar(data?.message || 'Access extended and sent to gate reader', { variant: 'success' });
+      const stillHeld = (data?.data || data)?.pass?.access === 'hold';
+      enqueueSnackbar(data?.message || 'Access extended', { variant: stillHeld ? 'warning' : 'success' });
       onDone?.(data?.data || data);
       onClose();
     } catch (err) {
@@ -75,7 +81,7 @@ const ExtendAccessDialog = ({ open, passId, tenantName, bioId, onClose, onDone }
       </DialogTitle>
       <DialogContent dividers sx={{ display: 'grid', gap: 2 }}>
         <Typography variant="body2" color="text.secondary">
-          Enter either the <strong>number of days</strong> or pick an <strong>exact date</strong> (one-time extension). This immediately queues an open command to the gate reader.
+          Enter either the <strong>number of days</strong> or pick an <strong>exact date</strong> for this tenant to use the gate while the due is pending. Supervisors can give extra time once for each unpaid due. The owner can give it again. The due stays payable.
         </Typography>
         <Grid container spacing={1.5}>
           <Grid item xs={12}>
@@ -114,7 +120,7 @@ const ExtendAccessDialog = ({ open, passId, tenantName, bioId, onClose, onDone }
         {effectiveDate && effectiveDate.isValid() && (
           <Alert severity="info" sx={{ py: 0.5 }}>
             <Box>
-              Access will stay open through <strong>{effectiveDate.format('DD/MM/YYYY')}</strong> ({Math.max(0, effectiveDate.startOf('day').diff(dayjs().startOf('day'), 'day'))} day(s) from today).
+              Access will stay open through <strong>{effectiveDate.format('DD/MM/YYYY')}</strong> ({Math.max(0, effectiveDate.startOf('day').diff(dayjs().startOf('day'), 'day'))} day(s) from today). If the due is still unpaid after that, the gate is restricted again automatically.
             </Box>
           </Alert>
         )}

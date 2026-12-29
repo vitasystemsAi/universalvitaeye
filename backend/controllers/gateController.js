@@ -5,7 +5,9 @@ const { success, error } = require('../utils/response');
 const {
   Hostel, SupervisorHostel, Staff, User, GateDevice, GatePass, GateScan, GateCommand,
 } = require('../models');
-const { opsFor, issuePass, removePass, standingFor } = require('../services/gateSync');
+const {
+  opsFor, issuePass, removePass, standingFor, syncPerson, hasActiveExemption, canExtend, canExtendAgain, indiaDate,
+} = require('../services/gateSync');
 const { rentStanding } = require('../services/gateRules');
 const { readerOffline, commandStuck } = require('../services/gateDesk');
 const { snapshot: jobSnapshot } = require('../services/jobHealth');
@@ -394,51 +396,77 @@ exports.faceLogs = async (req, res, next) => {
   }
 };
 
+const MAX_EXTENSION_DAYS = 90;
+
+/** Reads "days" or "until_date" from the request. Returns { until, days } or { message }. */
+const extensionPeriod = (body) => {
+  const dayjs = require('dayjs');
+  const today = dayjs(indiaDate());
+  const rawDays = body?.days;
+  const rawUntil = String(body?.until_date || '').trim();
+  if (rawUntil) {
+    const parsed = dayjs(rawUntil);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawUntil) || parsed.format('YYYY-MM-DD') !== rawUntil) {
+      return { message: 'Enter a valid date (YYYY-MM-DD)' };
+    }
+    const days = parsed.diff(today, 'day');
+    if (days < 0) return { message: 'Extension date cannot be in the past' };
+    if (days > MAX_EXTENSION_DAYS) return { message: `Choose a date within ${MAX_EXTENSION_DAYS} days` };
+    return { until: rawUntil, days };
+  }
+  if (rawDays === undefined || rawDays === null || String(rawDays).trim() === '') {
+    return { message: 'Enter either number of days or an extension date' };
+  }
+  const days = Number(rawDays);
+  if (!Number.isInteger(days) || days < 1 || days > MAX_EXTENSION_DAYS) {
+    return { message: `Enter a valid number of days (1 to ${MAX_EXTENSION_DAYS})` };
+  }
+  return { until: today.add(days, 'day').format('YYYY-MM-DD'), days };
+};
+
+/** A PG can have more than one reader. Extra time belongs to the person, so it covers every pass. */
+const passesOfPerson = (pass) => GatePass.findAll({
+  where: { hostel_id: pass.hostel_id, person_type: pass.person_type, person_id: pass.person_id },
+});
+
 exports.extend = async (req, res, next) => {
   try {
     const dayjs = require('dayjs');
     const pass = await GatePass.findByPk(req.params.id);
     if (!pass) return error(res, 'Gate pass not found', 404);
-    if (pass.exemption_used) {
-      return error(res, 'One-time exemption has already been used for this tenant', 422);
-    }
+    if (!(await assertHostel(req, res, pass.hostel_id))) return undefined;
+    const period = extensionPeriod(req.body);
+    if (period.message) return error(res, period.message, 422);
+    const { until, days } = period;
 
-    const rawDays = req.body?.days;
-    const rawUntil = String(req.body?.until_date || '').trim();
-    const today = dayjs().startOf('day');
-    let until = '';
-    let days = null;
-
-    if (rawUntil) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawUntil) || !dayjs(rawUntil).isValid()) {
-        return error(res, 'Enter a valid date (YYYY-MM-DD)', 422);
-      }
-      const parsed = dayjs(rawUntil).startOf('day');
-      if (parsed.isBefore(today)) {
-        return error(res, 'Extension date cannot be in the past', 422);
-      }
-      until = parsed.format('YYYY-MM-DD');
-      days = parsed.diff(today, 'day');
-    } else if (rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== '') {
-      const parsedDays = Number(rawDays);
-      if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 90) {
-        return error(res, 'Enter a valid number of days (1 to 90)', 422);
-      }
-      days = parsedDays;
-      until = today.add(parsedDays, 'day').format('YYYY-MM-DD');
-    } else {
-      return error(res, 'Enter either number of days or an extension date', 422);
+    // Settle payments and expiry first, so the checks below see today's position.
+    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
+    await pass.reload();
+    if (hasActiveExemption(pass)) {
+      return error(res, `Access is already extended until ${dayjs(pass.exemption_until).format('DD/MM/YYYY')}`, 422);
     }
+    const flags = require('../services/vitaEyeGate').flagsOf(pass);
+    if (pass.access !== 'hold') {
+      return error(res, 'This person is not restricted for unpaid rent, so there is nothing to extend', 422);
+    }
+    if (flags.manual) {
+      return error(res, 'This tenant was restricted by staff. Press Allow Access first, then extend if rent is still due', 422);
+    }
+    if (flags.vita_eye) {
+      return error(res, 'Vita Eye face enrollment is not complete. Extra time for rent will not open the gate', 422);
+    }
+    const again = Boolean(pass.exemption_used);
+    if (again && !canExtendAgain(req.user.role)) {
+      return error(res, 'Extra time was already given for this due. Only the owner can give it again', 422);
+    }
+    if (!canExtend(pass, req.user.role)) return error(res, 'Access cannot be extended for this person', 422);
 
     const before = { access: pass.access, exemption_until: pass.exemption_until, hold_reason: pass.hold_reason };
-    await pass.update({
-      exemption_until: until,
-      exemption_used: true,
-      sync_state: 'pending',
-    });
-
-    const { syncPerson } = require('../services/gateSync');
+    for (const row of await passesOfPerson(pass)) {
+      await row.update({ exemption_until: until, exemption_used: true, sync_state: 'pending' });
+    }
     await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
+    const freshPass = await pass.reload();
 
     await createAuditLog({
       userId: req.user.id,
@@ -446,16 +474,44 @@ exports.extend = async (req, res, next) => {
       entityType: 'gate_pass',
       entityId: pass.id,
       oldValues: before,
-      newValues: { access: 'open', exemption_until: until, days, pin: pass.pin, reason: 'One-time rent exemption' },
+      newValues: { access: freshPass.access, exemption_until: until, days, pin: pass.pin, reason: again ? 'Repeat rent exemption by owner' : 'One-time rent exemption' },
       req,
     });
-    const freshPass = await pass.reload();
-    const outbox = require('../services/vitaEyeOutbox');
-    if (before.access !== freshPass.access) {
-      outbox.emitGateEvent(freshPass, 'gate.access_changed', { previousAccess: before.access }).catch(() => {});
+    if (freshPass.access !== 'open') {
+      return success(res, { pass: freshPass, days, until_date: until }, `Still restricted: ${freshPass.hold_reason}`);
     }
-    outbox.emitGateEvent(freshPass, 'gate.exemption_granted').catch(() => {});
-    return success(res, { pass: await pass.reload(), days, until_date: until }, `Access extended until ${dayjs(until).format('DD/MM/YYYY')} and sent to reader`);
+    require('../services/vitaEyeOutbox').emitGateEvent(freshPass, 'gate.exemption_granted').catch(() => {});
+    return success(res, { pass: freshPass, days, until_date: until }, `Access extended until ${dayjs(until).format('DD/MM/YYYY')}. The reader will update shortly`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/** Ends extra time early. Unlike a manual restriction, paying the due still opens the gate by itself. */
+exports.endExtension = async (req, res, next) => {
+  try {
+    const pass = await GatePass.findByPk(req.params.id);
+    if (!pass) return error(res, 'Gate pass not found', 404);
+    if (!(await assertHostel(req, res, pass.hostel_id))) return undefined;
+    if (!hasActiveExemption(pass)) return error(res, 'There is no extension to end', 422);
+    const before = { access: pass.access, exemption_until: pass.exemption_until };
+    for (const row of await passesOfPerson(pass)) {
+      await row.update({ exemption_until: null, sync_state: 'pending' });
+    }
+    await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
+    const freshPass = await pass.reload();
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'GATE_EXTEND_END',
+      entityType: 'gate_pass',
+      entityId: pass.id,
+      oldValues: before,
+      newValues: { access: freshPass.access, exemption_until: null, pin: pass.pin },
+      req,
+    });
+    return success(res, { pass: freshPass }, freshPass.access === 'hold'
+      ? 'Extension ended. The gate is restricted until the due is paid'
+      : 'Extension ended. No rent is overdue, so access stays open');
   } catch (err) {
     return next(err);
   }
@@ -465,6 +521,7 @@ exports.setAccess = async (req, res, next) => {
   try {
     const pass = await GatePass.findByPk(req.params.id);
     if (!pass) return error(res, 'Gate pass not found', 404);
+    if (!(await assertHostel(req, res, pass.hostel_id))) return undefined;
     const access = String(req.body?.access || '').trim().toLowerCase();
     if (!['open', 'hold'].includes(access)) {
       return error(res, 'access must be open or hold', 422);
@@ -496,8 +553,7 @@ exports.setAccess = async (req, res, next) => {
         : {}),
       sync_state: 'pending',
     });
-    const { opsFor, standingFor, cancelOppositePendingCommands, queueCommand } = require('../services/gateSync');
-    const { Hostel } = require('../models');
+    const { opsFor, standingFor, cancelOppositePendingCommands, queueCommand, commandsForReader, ensureClosedZone } = require('../services/gateSync');
     const { userCommands } = require('../services/gateRules');
     const hostel = await Hostel.findByPk(pass.hostel_id);
     let displayName = 'Resident';
@@ -507,10 +563,10 @@ exports.setAccess = async (req, res, next) => {
       if (decision?.name) displayName = decision.name;
     }
     await cancelOppositePendingCommands(pass, access);
-    for (const body of userCommands(pass.pin, displayName, access)) {
+    if (access === 'hold') await ensureClosedZone(pass.hostel_id, pass.device_id);
+    for (const body of commandsForReader(pass.device_id, userCommands(pass.pin, displayName, access))) {
       await queueCommand(pass, access, body);
     }
-    const { syncPerson } = require('../services/gateSync');
     await syncPerson(pass.hostel_id, pass.person_type, pass.person_id);
     await createAuditLog({
       userId: req.user.id,
@@ -526,6 +582,9 @@ exports.setAccess = async (req, res, next) => {
       require('../services/vitaEyeOutbox').emitGateEvent(freshPass, 'gate.access_changed', {
         previousAccess: before.access,
       }).catch(() => {});
+    }
+    if (access === 'open' && freshPass.access === 'hold') {
+      return success(res, { pass: freshPass }, `Still restricted: ${freshPass.hold_reason}. ${canExtend(freshPass, req.user.role) ? 'Collect the due or press Extend.' : 'Collect the due to open the gate.'}`);
     }
     return success(res, { pass: freshPass }, access === 'open' ? 'Access allowed' : 'Access restricted');
   } catch (err) {

@@ -9,6 +9,16 @@ const { UNPAID_STATUSES, round2 } = require('./rentCollect');
 
 const OLD_DUE_NOTE = 'Old due';
 
+/** A due from before the current month: a carried balance, or an earlier month's unpaid rent. */
+const isOldDue = (invoice, today = dayjs()) => /^\s*old due/i.test(String(invoice?.notes || ''))
+  || String(invoice?.month_year || '9999') < dayjs(today).format('YYYY-MM');
+
+/** What the invoice is for, in words a tenant understands. */
+const dueName = (invoice) => {
+  if (/^\s*old due/i.test(String(invoice?.notes || ''))) return 'Old due';
+  return invoice?.month_year ? dayjs(`${invoice.month_year}-01`).format('MMM YYYY') : 'this month';
+};
+
 /** { oldDue } when the split is certain, { review } when a person must decide, null when nothing is carried. */
 const planSplit = (invoice) => {
   const carried = round2(/previous_balance=([\d.]+)/i.exec(String(invoice.notes || ''))?.[1]);
@@ -16,9 +26,13 @@ const planSplit = (invoice) => {
     .reduce((sum, key) => sum + (Number(invoice[key]) || 0), 0) - (Number(invoice.discount_amount) || 0);
   const extra = round2(Number(invoice.total_amount) - Number(invoice.amount) - other);
   if (extra <= 0) return null;
-  if (Number(invoice.paid_amount) > 0) return { review: 'already part paid', extra };
+  if (!(carried > 0)) return { review: 'not marked as a previous balance (may be an unpaid advance)', extra };
   if (Math.abs(carried - extra) > 0.009) return { review: 'extra amount does not match previous_balance', extra };
-  return { oldDue: extra };
+  // Money already received counts towards the rent first; anything above the rent reduced the old due.
+  const rentTotal = Math.max(round2(Number(invoice.total_amount) - extra), round2(invoice.paid_amount));
+  const oldDue = round2(Number(invoice.total_amount) - rentTotal);
+  if (!(oldDue > 0)) return null;
+  return { oldDue, rentTotal };
 };
 
 const splitOldDues = async (db, { hostelId, apply = false } = {}) => {
@@ -57,14 +71,15 @@ const splitOldDues = async (db, { hostelId, apply = false } = {}) => {
           // Same due date, so gate access and the grace period stay exactly as they were.
           due_date: invoice.due_date,
           month_year: oldMonth,
-          status: invoice.status,
+          status: invoice.status === 'partial' ? 'pending' : invoice.status,
           late_fee_waived: true,
           invoice_number: generateInvoiceNumber(),
           receipt_number: generateReceiptNumber(),
           notes: `${OLD_DUE_NOTE} carried from before ${dayjs(`${invoice.month_year}-01`).format('MMM YYYY')} (moved from ${invoice.invoice_number || `invoice ${invoice.id}`})`,
         }, { transaction });
         await invoice.update({
-          total_amount: round2(Number(invoice.total_amount) - plan.oldDue),
+          total_amount: plan.rentTotal,
+          ...(Number(invoice.paid_amount) + 0.009 >= plan.rentTotal ? { status: 'paid' } : {}),
           notes: `${invoice.notes}\nPrevious balance ₹${plan.oldDue.toFixed(2)} moved to ${old.invoice_number}`,
         }, { transaction });
         row.old_invoice_id = old.id;
@@ -75,4 +90,4 @@ const splitOldDues = async (db, { hostelId, apply = false } = {}) => {
   return result;
 };
 
-module.exports = { planSplit, splitOldDues, OLD_DUE_NOTE };
+module.exports = { planSplit, splitOldDues, isOldDue, dueName, OLD_DUE_NOTE };

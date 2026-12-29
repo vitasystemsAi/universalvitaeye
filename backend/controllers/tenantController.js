@@ -124,7 +124,7 @@ const listWhere = async (base, query, models = require('../models')) => {
     where[Op.and] = [...(where[Op.and] || []), search];
   }
   if (query.access === 'active' || query.access === 'restricted') {
-    const { GatePass } = models;
+    const { GatePass } = require('../models');
     const passWhere = { person_type: 'resident', access: 'open' };
     if (query.hostelId) passWhere.hostel_id = Number(query.hostelId);
     const open = await GatePass.findAll({ where: passWhere, attributes: ['person_id', 'hostel_id'] });
@@ -134,7 +134,7 @@ const listWhere = async (base, query, models = require('../models')) => {
       : { [Op.notIn]: ids.length ? ids : [0] };
     where[Op.and] = [...(where[Op.and] || []), { id: clause }];
   } else if (query.access === 'not_created') {
-    const { FaceEnrollment } = models;
+    const { FaceEnrollment } = require('../models');
     const faceWhere = { person_type: 'resident' };
     if (query.hostelId) faceWhere.hostel_id = Number(query.hostelId);
     const enrolled = await FaceEnrollment.findAll({ where: faceWhere, attributes: ['person_id'] });
@@ -177,15 +177,15 @@ const roomIncludeFor = (RoomModel, query) => {
   };
 };
 
-const stampGateAccess = async (rows, GatePassModel = null) => {
+const stampGateAccess = async (rows, role) => {
   const ids = rows.map((row) => row.id).filter(Boolean);
   if (!ids.length) return rows;
   const held = new Set();
   const open = new Set();
   const acked = new Set();
   const readerPin = new Map();
-  let hasFace = null;
   const passMeta = new Map();
+  const { canExtend } = require('../services/gateSync');
   const notePass = (key, pass) => {
     if (pass.pin) readerPin.set(key, String(pass.pin));
     if (pass.id) {
@@ -193,65 +193,57 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
         id: pass.id,
         exemption_used: Boolean(pass.exemption_used),
         exemption_until: pass.exemption_until || null,
+        can_extend: canExtend(pass, role),
       });
     }
     if (pass.sync_state === 'acked') acked.add(key);
-    if (pass.access === 'open' && pass.sync_state === 'acked') open.add(key);
+    if (pass.access === 'open') open.add(key);
     else if (pass.access && pass.access !== 'open') held.add(key);
   };
-  if (GatePassModel) {
-    const passes = await GatePassModel.findAll({
-      where: { person_type: 'resident', person_id: { [Op.in]: ids } },
-      attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used', 'exemption_until'],
+  const byHostel = new Map();
+  rows.forEach((row) => {
+    const hid = row.hostel_id || row.hostel?.id;
+    if (!hid || !row.id) return;
+    if (!byHostel.has(hid)) byHostel.set(hid, []);
+    byHostel.get(hid).push(row.id);
+  });
+  const hasFace = new Set();
+  await Promise.all([...byHostel.entries()].map(async ([hid, hIds]) => {
+    const master = require('../models');
+    const devices = await master.GateDevice.findAll({
+      where: { hostel_id: hid },
+      attributes: ['id'],
     });
+    const deviceIds = devices.map((device) => device.id);
+    const [passes, faces] = await Promise.all([
+      deviceIds.length
+        ? master.GatePass.findAll({
+          where: {
+            person_type: 'resident',
+            person_id: { [Op.in]: hIds },
+            device_id: { [Op.in]: deviceIds },
+          },
+          attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used', 'exemption_until', 'hold_flags'],
+          raw: true,
+        })
+        : [],
+      // Faces live in the main database; branch databases have no face table.
+      master.FaceEnrollment.findAll({
+        where: { hostel_id: hid, person_type: 'resident', person_id: { [Op.in]: hIds } },
+        attributes: ['person_id'],
+        raw: true,
+      }),
+    ]);
     passes.forEach((pass) => {
-      notePass(`${pass.hostel_id}:${pass.person_id}`, pass);
+      notePass(`${hid}:${pass.person_id}`, pass);
     });
-  } else {
-    const byHostel = new Map();
-    rows.forEach((row) => {
-      const hid = row.hostel_id || row.hostel?.id;
-      if (!hid || !row.id) return;
-      if (!byHostel.has(hid)) byHostel.set(hid, []);
-      byHostel.get(hid).push(row.id);
-    });
-    hasFace = new Set();
-    await Promise.all([...byHostel.entries()].map(async ([hid, hIds]) => {
-      const master = require('../models');
-      const ctx = await getModelsForHostel(hid);
-      const devices = await master.GateDevice.findAll({
-        where: { hostel_id: hid },
-        attributes: ['id'],
-      });
-      const deviceIds = devices.map((device) => device.id);
-      const [passes, faces] = await Promise.all([
-        deviceIds.length
-          ? master.GatePass.findAll({
-            where: {
-              person_type: 'resident',
-              person_id: { [Op.in]: hIds },
-              device_id: { [Op.in]: deviceIds },
-            },
-            attributes: ['id', 'person_id', 'hostel_id', 'access', 'pin', 'sync_state', 'device_id', 'exemption_used', 'exemption_until'],
-            raw: true,
-          })
-          : [],
-        ctx.models?.FaceEnrollment
-          ? ctx.models.FaceEnrollment.findAll({
-            where: { person_type: 'resident', person_id: { [Op.in]: hIds } },
-            attributes: ['person_id', 'hostel_id'],
-            raw: true,
-          })
-          : [],
-      ]);
-      passes.forEach((pass) => {
-        notePass(`${hid}:${pass.person_id}`, pass);
-      });
-      faces.forEach((face) => hasFace.add(`${hid}:${face.person_id}`));
-    }));
-  }
-    const balanceDue = new Set();
+    faces.forEach((face) => hasFace.add(`${hid}:${face.person_id}`));
+  }));
     const earliestDueByKey = new Map();
+    const owingByKey = new Map();
+    const oldOwingByKey = new Map();
+    const { isOldDue } = require('../services/oldDues');
+    const todayStr = dayjs().format('YYYY-MM-DD');
     const rentByHostel = new Map();
     rows.forEach((row) => {
       const hid = row.hostel_id || row.hostel?.id;
@@ -267,14 +259,17 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
           tenant_id: { [Op.in]: hIds },
           status: { [Op.in]: ['pending', 'partial', 'overdue'] },
         },
-        attributes: ['tenant_id', 'hostel_id', 'due_date', 'total_amount', 'paid_amount'],
+        attributes: ['tenant_id', 'hostel_id', 'due_date', 'month_year', 'notes', 'total_amount', 'paid_amount'],
         raw: true,
       });
       payments.forEach((payment) => {
         const owing = Number(payment.total_amount || 0) - Number(payment.paid_amount || 0);
         if (owing > 0.009) {
           const key = `${hid}:${payment.tenant_id}`;
-          balanceDue.add(key);
+          if (payment.due_date && String(payment.due_date) <= todayStr) {
+            const bucket = isOldDue(payment) ? oldOwingByKey : owingByKey;
+            bucket.set(key, Math.round(((bucket.get(key) || 0) + owing) * 100) / 100);
+          }
           if (payment.due_date) {
             const prev = earliestDueByKey.get(key);
             if (!prev || String(payment.due_date) < String(prev)) {
@@ -289,9 +284,12 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
     const pin = readerPin.get(key);
     const onReader = row.bio_id != null && pin != null && String(pin) === String(row.bio_id) && acked.has(key);
     row.reader_face = onReader;
+    row.vita_eye_face = hasFace.has(key);
+    row.rent_owing = owingByKey.get(key) || 0;
+    row.old_due_owing = oldOwingByKey.get(key) || 0;
     if (open.has(key)) {
       row.gate_access = 'active';
-    } else if (held.has(key) || balanceDue.has(key)) {
+    } else if (held.has(key)) {
       row.gate_access = 'restricted';
     } else {
       row.gate_access = 'not_created';
@@ -302,6 +300,7 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
       row.gate_pass_id = meta.id;
       row.exemption_used = meta.exemption_used;
       row.exemption_until = meta.exemption_until || null;
+      row.can_extend = meta.can_extend;
     }
     const graceDueDate = earliestDueByKey.get(key) || row.next_rent_due_date;
     if (row.gate_access === 'active' && graceDueDate) {
@@ -316,10 +315,13 @@ const stampGateAccess = async (rows, GatePassModel = null) => {
   });
 };
 
-const INACTIVE_STATUSES = ['inactive', 'moved_out'];
+const stay = require('../services/tenantStay');
+const { createAuditLog } = require('../helpers/audit');
+
+const { INACTIVE_STATUSES } = stay;
 const DUE_STATUSES = ['pending', 'partial', 'overdue'];
 
-const locateTenantForRequest = async (req, tenantId) => {
+const locateTenantForRequest = async (req, tenantId, { strict = false } = {}) => {
   const master = require('../models');
   const { getModelsForHostel } = require('../helpers/hostelContext');
   const { hostelIdsFor } = require('../helpers/hostelAccess');
@@ -340,7 +342,8 @@ const locateTenantForRequest = async (req, tenantId) => {
 
   if (requested) {
     const hit = await fromHostel(requested);
-    if (hit) return hit;
+    // The same id can exist in another of the owner's PGs. A named PG must never fall through to it.
+    if (hit || strict) return hit;
   }
 
   const hostelIds = owned || (await master.Hostel.findAll({
@@ -361,6 +364,9 @@ const locateTenantForRequest = async (req, tenantId) => {
   }
   return null;
 };
+
+/** The one tenant this request may act on, or null. Owners and supervisors reach only their own PGs. */
+const deskTenant = (req) => locateTenantForRequest(req, req.params.id, { strict: true });
 
 /** Rows listed from a branch database carry source=branch; everything else lives in the master DB. */
 const resolveTenantDb = async (req) => {
@@ -388,6 +394,7 @@ const getPendingDues = async (db, tenantId, transaction) => {
         id: p.id,
         invoice_number: p.invoice_number,
         month_year: p.month_year,
+        notes: p.notes,
         due_date: p.due_date,
         status: p.status,
         total_amount: total,
@@ -422,6 +429,25 @@ const validateMobileFields = (body) => {
 };
 
 const placeholderEmail = () => `tenant.${crypto.randomUUID()}@${NO_LOGIN_EMAIL_DOMAIN}`;
+
+/** Every stay a login has had, in any PG. `deleted` means one was removed from an archive. */
+const pastStays = async (userId) => {
+  const hostels = await Hostel.findAll({ attributes: ['id', 'name', 'database_name'] });
+  const live = [];
+  let deleted = false;
+  for (const hostel of hostels) {
+    const ctx = await getModelsForHostel(hostel);
+    const rows = await ctx.models.Tenant.findAll({
+      where: { user_id: userId, ...(ctx.isolated ? {} : { hostel_id: hostel.id }) },
+      paranoid: false,
+    });
+    rows.forEach((tenant) => {
+      if (tenant.deletedAt) deleted = true;
+      else live.push({ tenant, hostel, source: ctx.isolated ? 'branch' : undefined });
+    });
+  }
+  return { live, deleted };
+};
 
 const parsePaymentSplits = (value) => parseMaybeJson(value, [])
   .map((row) => ({
@@ -465,7 +491,7 @@ const splitFullName = (fullName = '', firstName = '', lastName = '') => {
   };
 };
 
-const pickTenantFields = (body) => {
+const pickTenantFields = (body, { partial = false } = {}) => {
   const data = {};
   Object.keys(body || {}).forEach((key) => {
     if (SKIP_FIELDS.has(key)) return;
@@ -473,8 +499,9 @@ const pickTenantFields = (body) => {
     data[key] = body[key];
   });
 
-  data.same_as_permanent = toBool(body.same_as_permanent, true);
-  data.is_student = toBool(body.is_student, false);
+  // An edit that does not mention these (a vacate date, a bed change) must leave them as they are.
+  if (!partial || body.same_as_permanent !== undefined) data.same_as_permanent = toBool(body.same_as_permanent, true);
+  if (!partial || body.is_student !== undefined) data.is_student = toBool(body.is_student, false);
 
   if (data.same_as_permanent && data.permanent_address) {
     data.current_address = data.permanent_address;
@@ -659,7 +686,7 @@ exports.getAll = async (req, res, next) => {
         });
       }
       const accessFilter = String(req.query.access || '').trim().toLowerCase();
-      let stamped = await stampGateAccess(merged);
+      let stamped = await stampGateAccess(merged, req.user.role);
       if (accessFilter) {
         stamped = stamped.filter((row) => {
           const g = String(row.gate_access || '').toLowerCase();
@@ -721,7 +748,7 @@ exports.getAll = async (req, res, next) => {
         return json;
       });
 
-      return paginated(res, await stampGateAccess(mapped, ctx.models.GatePass), { page, limit, total: count });
+      return paginated(res, await stampGateAccess(mapped, req.user.role), { page, limit, total: count });
     }
 
     const where = await listWhere({}, req.query);
@@ -741,7 +768,7 @@ exports.getAll = async (req, res, next) => {
       offset,
     });
 
-    return paginated(res, await stampGateAccess(rows.map((row) => stampMoveInKyc(row.toJSON()))), { page, limit, total: count });
+    return paginated(res, await stampGateAccess(rows.map((row) => stampMoveInKyc(row.toJSON())), req.user.role), { page, limit, total: count });
   } catch (err) {
     next(err);
   }
@@ -776,7 +803,9 @@ exports.getById = async (req, res, next) => {
         ],
       });
       if (tenant && !(await foreignHostel(req, tenant.hostel_id))) {
-        return success(res, sanitizeTenantPayload(tenant));
+        const payload = sanitizeTenantPayload(tenant);
+        if (req.user.role !== 'tenant') payload.stay_events = await stay.stayEvents(tenant.hostel_id, tenant.id);
+        return success(res, payload);
       }
       const located = await locateTenantForRequest(req, req.params.id);
       if (!located?.ctx.isolated) return error(res, 'Tenant not found', 404);
@@ -798,6 +827,7 @@ exports.getById = async (req, res, next) => {
     json.user = await master.User.findByPk(tenant.user_id, { attributes: SAFE_USER_ATTRIBUTES });
     json.hostel = await master.Hostel.findByPk(tenant.hostel_id, { attributes: HOSTEL_BILL_ATTRIBUTES });
     json.source = 'branch';
+    if (req.user.role !== 'tenant') json.stay_events = await stay.stayEvents(tenant.hostel_id, tenant.id);
     return success(res, json);
   } catch (err) {
     next(err);
@@ -831,9 +861,9 @@ exports.getPayments = async (req, res, next) => {
       return success(res, payload);
     }
     const master = require('../models');
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { tenant, ctx: { models: db } } = located;
 
     const payments = await db.RentPayment.findAll({
       where: { tenant_id: tenant.id },
@@ -956,12 +986,25 @@ exports.create = async (req, res, next) => {
       return error(res, 'Invalid payment method', 400);
     }
 
-    let existingUser = null;
-    if (email) {
-      existingUser = await User.findOne({ where: { email }, transaction: t });
-    }
-    if (!existingUser && phone) {
-      existingUser = await User.findOne({ where: { phone }, transaction: t });
+    const findLogin = async () => (email ? await User.findOne({ where: { email }, transaction: t }) : null)
+      || (phone ? User.findOne({ where: { phone }, transaction: t }) : null);
+    let existingUser = await findLogin();
+    // At most two old logins can match: one by email, one by phone.
+    for (let i = 0; i < 2 && existingUser?.role === 'tenant'; i += 1) {
+      const past = await pastStays(existingUser.id);
+      const archived = past.live.length === 1 && INACTIVE_STATUSES.includes(past.live[0].tenant.status)
+        && (!ownedIds || ownedIds.includes(Number(past.live[0].hostel.id))) ? past.live[0] : null;
+      if (archived) {
+        await t.rollback();
+        const name = archived.tenant.full_name || 'This person';
+        return error(res, `${name} is already in the Archive of ${archived.hostel.name}. Open their profile and use Rejoin instead of adding them again.`, 409, {
+          archived_tenant: { id: archived.tenant.id, hostel_id: archived.hostel.id, source: archived.source },
+        });
+      }
+      if (past.live.length || !past.deleted) break;
+      // Deleted from the archive: the old record keeps its history but gives up the phone and email.
+      await existingUser.update({ phone: null, email: placeholderEmail(), is_active: false }, { transaction: t });
+      existingUser = await findLogin();
     }
 
     let user;
@@ -1233,6 +1276,11 @@ exports.update = async (req, res, next) => {
       await rollback();
       return error(res, 'Use "Mark Inactive" from the tenant list so dues are verified and the bed is released', 400);
     }
+    if (INACTIVE_STATUSES.includes(tenant.status)
+      && (Number(body.bed_id) || (body.status && !INACTIVE_STATUSES.includes(body.status)))) {
+      await rollback();
+      return error(res, 'This tenant is in the archive. Use Rejoin to bring them back and give them a bed.', 400);
+    }
     const fullName = cleanTenantName(String(body.full_name || '').trim() || tenant.full_name) || tenant.full_name;
     const names = splitFullName(fullName, body.first_name, body.last_name);
     const identities = parseMaybeJson(body.identities, []).filter((row) => String(row?.id_number || '').trim());
@@ -1250,7 +1298,7 @@ exports.update = async (req, res, next) => {
       email: body.email || user.email,
     }, { transaction: t });
 
-    const tenantData = pickTenantFields(body);
+    const tenantData = pickTenantFields(body, { partial: true });
     if (fullName) tenantData.full_name = fullName;
     if (req.files?.photo?.[0]) {
       tenantData.photo = `/uploads/tenants/${req.files.photo[0].filename}`;
@@ -1371,7 +1419,6 @@ exports.checkIn = async (req, res, next) => {
   try {
     const master = require('../models');
     const { getModelsForHostel } = require('../helpers/hostelContext');
-    const { createAuditLog } = require('../helpers/audit');
     const hostelId = Number(req.body.hostel_id || req.body.hostelId || req.query.hostelId || req.query.hostel_id) || null;
 
     let tenant = null;
@@ -1457,8 +1504,10 @@ exports.getDues = async (req, res, next) => {
       if (!dues) return error(res, 'Tenant not found', 404);
       return success(res, dues);
     }
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id, {
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const db = located.ctx.models;
+    const tenant = await db.Tenant.findByPk(located.tenant.id, {
       include: [
         { model: db.Room, as: 'room', attributes: ['id', 'room_number', 'floor'], required: false },
         { model: db.Bed, as: 'bed', attributes: ['id', 'bed_number'], required: false },
@@ -1473,6 +1522,9 @@ exports.getDues = async (req, res, next) => {
       room: tenant.room,
       bed: tenant.bed,
       deposit_amount: Number(tenant.deposit_amount) || 0,
+      deposit_held: stay.depositHeld(tenant, await stay.openInvoices(db, tenant.id)),
+      move_in_date: tenant.move_in_date,
+      uses_face_gate: await stay.usesFaceGate(tenant.hostel_id),
       pending_amount: dues.total,
       pending_items: dues.items,
     });
@@ -1500,129 +1552,94 @@ exports.deactivate = async (req, res, next) => {
       }
       return error(res, 'This stay is on the live database and cannot be removed from this desk.', 403);
     }
-    const db = await resolveTenantDb(req);
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const db = located.ctx.models;
+    const body = req.body || {};
     t = await db.sequelize.transaction();
+    const refuse = async (message, status, details) => {
+      await t.rollback();
+      t = null;
+      return error(res, message, status, details);
+    };
 
-    const tenant = await db.Tenant.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
-    if (!tenant) {
-      await t.rollback();
-      return error(res, 'Tenant not found', 404);
+    const tenant = await db.Tenant.findByPk(located.tenant.id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (INACTIVE_STATUSES.includes(tenant.status)) return refuse('Tenant is already inactive', 400);
+
+    const today = dayjs().format('YYYY-MM-DD');
+    const moveOutDate = body.move_out_date ? stay.isoDate(body.move_out_date) : today;
+    if (!moveOutDate) return refuse('Enter a valid move-out date', 422);
+    if (moveOutDate > today) {
+      return refuse('Vacate moves the tenant out today, so the date cannot be in the future. For a later date, add a Vacate Intimation.', 422);
     }
-    if (INACTIVE_STATUSES.includes(tenant.status)) {
-      await t.rollback();
-      return error(res, 'Tenant is already inactive', 400);
+    if (tenant.move_in_date && tenant.move_in_date <= today && moveOutDate < tenant.move_in_date) {
+      return refuse(`The move-out date cannot be before the joining date (${stay.showDate(tenant.move_in_date)})`, 422);
     }
 
     const dues = await getPendingDues(db, tenant.id, t);
-    const waiveDues = Boolean(req.body?.waive_dues);
-    const waiveReason = String(req.body?.waive_reason || '').trim();
-    const waiveNote = String(req.body?.waive_note || '').trim();
+    const open = await stay.openInvoices(db, tenant.id, t);
+    const waiveDues = toBool(body.waive_dues) && dues.total > 0;
     if (dues.total > 0 && !waiveDues) {
-      await t.rollback();
-      t = null;
-      return error(
-        res,
+      return refuse(
         `Tenant has pending dues of ₹${dues.total}. Collect the pending amount before marking inactive.`,
         409,
         { pending_amount: dues.total, pending_items: dues.items },
       );
     }
-    if (dues.total > 0 && waiveDues && waiveReason === 'others' && !waiveNote) {
-      await t.rollback();
-      t = null;
-      return error(res, 'Please enter a reason for waiving pending dues', 400);
+    const waiveNote = String(body.waive_note || '').trim().slice(0, 300);
+    if (waiveDues && body.waive_reason === 'others' && !waiveNote) {
+      return refuse('Please enter a reason for waiving pending dues', 400);
     }
+    const waiveReason = waiveDues ? (waiveNote || stay.WAIVE_REASONS[body.waive_reason] || 'No reason given') : null;
 
-    const depositReturned = Boolean(req.body?.deposit_returned);
-    const returnedAmt = depositReturned ? Math.max(0, Number(req.body?.deposit_returned_amount) || 0) : 0;
-    const currentDeposit = Number(tenant.deposit_amount) || 0;
-    const newDeposit = depositReturned ? Math.max(0, currentDeposit - returnedAmt) : currentDeposit;
-    const moveOutDate = req.body.move_out_date || dayjs().format('YYYY-MM-DD');
+    const returned = toBool(body.deposit_returned) ? Math.round((Number(body.deposit_returned_amount) || 0) * 100) / 100 : 0;
+    const held = stay.depositHeld(tenant, open);
+    if (toBool(body.deposit_returned) && !(returned > 0)) return refuse('Enter the deposit amount returned', 422);
+    if (returned > held) return refuse(`Only ₹${held} of deposit is held, so ₹${returned} cannot be returned`, 422);
 
-    const bedId = tenant.bed_id;
-    const roomId = tenant.room_id;
-    let vacatedBed = null;
+    const place = await stay.placeOf(db, tenant, t);
+    const before = { status: tenant.status, move_in_date: tenant.move_in_date, bed_id: tenant.bed_id, room_id: tenant.room_id };
+    const waived = waiveDues ? await stay.waiveInvoices(open, { reason: waiveReason, transaction: t }) : 0;
+    const bed = await stay.endStay(db, tenant, {
+      moveOutDate, patch: returned > 0 ? stay.refundPatch(tenant, returned) : {}, transaction: t,
+    });
 
-    if (bedId) {
-      const bed = await db.Bed.findByPk(bedId, { transaction: t });
-      if (bed) {
-        await bed.update({ status: 'vacant' }, { transaction: t });
-        vacatedBed = { id: bed.id, bed_number: bed.bed_number };
-      }
-    }
-    await db.BedAssignment.update(
-      { status: 'vacated', vacated_at: new Date() },
-      { where: { tenant_id: tenant.id, status: 'active' }, transaction: t },
-    );
-
-    await tenant.update({
-      status: 'inactive',
-      move_out_date: moveOutDate,
-      deposit_amount: newDeposit,
-      bed_id: null,
-      room_id: null,
-    }, { transaction: t });
-
-    if (waiveDues && dues.total > 0) {
-      await db.RentPayment.destroy({
-        where: {
-          tenant_id: tenant.id,
-          status: { [Op.in]: ['pending', 'partial', 'overdue'] },
-        },
-        transaction: t,
-      });
-    }
-
-    if (depositReturned && returnedAmt > 0 && db.FinanceTransaction) {
+    if (returned > 0) {
+      const name = tenant.full_name || `Tenant #${tenant.id}`;
       await db.FinanceTransaction.create({
         hostel_id: tenant.hostel_id,
         type: 'expense',
         category: 'deposit_refund',
-        amount: returnedAmt,
+        amount: returned,
         reference_id: tenant.id,
         reference_type: 'tenant',
         transaction_date: moveOutDate,
-        description: `Security deposit returned - ${tenant.full_name || `Tenant #${tenant.id}`}`,
+        description: `Security deposit returned - ${name}`,
         created_by: req.user?.id || null,
       }, { transaction: t });
-    }
-
-    if (roomId) {
-      const totalBeds = await db.Bed.count({ where: { room_id: roomId }, transaction: t });
-      const vacantBeds = await db.Bed.count({ where: { room_id: roomId, status: 'vacant' }, transaction: t });
-      if (totalBeds > 0 && vacantBeds === totalBeds) {
-        await db.Room.update({ status: 'vacant' }, { where: { id: roomId }, transaction: t });
-      }
     }
 
     await t.commit();
     t = null;
 
-    if (tenant.user_id) {
-      const otherActive = await db.Tenant.count({
-        where: { user_id: tenant.user_id, status: 'active' },
-      });
-      if (otherActive === 0) {
-        await User.update({ is_active: false }, { where: { id: tenant.user_id, role: 'tenant' } });
-      }
-    }
+    await stay.closeAccess(db, tenant, 'inactive');
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'TENANT_VACATE',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      oldValues: before,
+      newValues: {
+        hostel_id: tenant.hostel_id, status: tenant.status, date: moveOutDate, place, waived, waive_reason: waiveReason, deposit_returned: returned,
+      },
+      req,
+    });
 
-    require('../services/vitaEyePrivacy').revokeStayForPerson({
-      hostelId: tenant.hostel_id,
-      personType: 'resident',
-      personId: tenant.id,
-      reason: 'inactive',
-    }).catch(() => {});
-    require('../services/gateSync').syncPerson(tenant.hostel_id, 'resident', tenant.id).catch(() => {});
-    require('../services/vitaEyeOutbox').emitTenantEvent(
-      tenant.hostel_id,
-      tenant.id,
-      tenant.status === 'moved_out' ? 'tenant.moved_out' : 'tenant.inactive',
-    ).catch(() => {});
-
-    return success(res, { id: tenant.id, status: tenant.status, vacated_bed: vacatedBed }, vacatedBed
-      ? `Tenant marked inactive and bed ${vacatedBed.bed_number} is now available`
-      : 'Tenant marked inactive');
+    const vacatedBed = bed ? { id: bed.id, bed_number: bed.bed_number } : null;
+    return success(res, { id: tenant.id, status: tenant.status, vacated_bed: vacatedBed, waived }, [
+      vacatedBed ? `Tenant marked inactive and bed ${vacatedBed.bed_number} is now available` : 'Tenant marked inactive',
+      waived > 0 ? `₹${waived} waived` : '',
+    ].filter(Boolean).join('. '));
   } catch (err) {
     if (t) {
       try { await t.rollback(); } catch { /* ignore */ }
@@ -1631,59 +1648,68 @@ exports.deactivate = async (req, res, next) => {
   }
 };
 
-exports.rejoin = async (req, res, next) => {
+exports.getRejoinOptions = async (req, res, next) => {
   try {
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
-    if (tenant.status === 'active') return error(res, 'Tenant is already active', 400);
-
-    const maxBio = await db.Tenant.max('bio_id', { where: { hostel_id: tenant.hostel_id } });
-    const nextBioId = (Number(maxBio) || 0) + 1;
-    const lastAssignment = await db.BedAssignment.findOne({
-      where: { tenant_id: tenant.id, status: { [Op.in]: ['vacated', 'transferred'] } },
-      order: [['vacated_at', 'DESC'], ['id', 'DESC']],
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { tenant, ctx: { models: db } } = located;
+    if (!INACTIVE_STATUSES.includes(tenant.status)) return error(res, 'This tenant is not in the archive', 400);
+    const beds = await stay.bedChoices(db, tenant);
+    return success(res, {
+      vacant_beds: beds.vacant,
+      last_bed_id: beds.last_bed_id,
+      move_out_date: tenant.move_out_date,
+      monthly_rent: Number(tenant.monthly_rent) || 0,
+      billed_until: await stay.billedUntil(db, tenant),
+      deposit_held: stay.depositHeld(tenant, await stay.openInvoices(db, tenant.id)),
+      uses_face_gate: await stay.usesFaceGate(tenant.hostel_id),
     });
-    let restoredBed = null;
-    if (lastAssignment) {
-      const bed = await db.Bed.findByPk(lastAssignment.bed_id);
-      const taken = bed
-        ? await db.Tenant.findOne({
-          where: {
-            bed_id: bed.id,
-            id: { [Op.ne]: tenant.id },
-            status: { [Op.notIn]: INACTIVE_STATUSES },
-          },
-        })
-        : null;
-      if (bed && bed.status === 'vacant' && !taken) {
-        const { releaseStaleAssignments } = require('../services/occupancyService');
-        await releaseStaleAssignments(db, bed.id);
-        const stillHeld = await db.BedAssignment.findOne({
-          where: { bed_id: bed.id, status: 'active' },
-        });
-        if (!stillHeld) {
-          await bed.update({ status: 'occupied' });
-          if (bed.room_id) await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id } });
-          await db.BedAssignment.create({
-            bed_id: bed.id,
-            tenant_id: tenant.id,
-            status: 'active',
-            assigned_at: new Date(),
-          });
-          restoredBed = { id: bed.id, room_id: bed.room_id, bed_number: bed.bed_number };
-        }
-      }
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.rejoin = async (req, res, next) => {
+  let t = null;
+  try {
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { ctx } = located;
+    const db = ctx.models;
+    const body = req.body || {};
+    const today = dayjs().format('YYYY-MM-DD');
+    const asked = body.rejoin_date || body.move_in_date;
+    const date = asked ? stay.isoDate(asked) : today;
+    if (!date) return error(res, 'Enter a valid rejoin date', 422);
+    if (date > today) return error(res, 'The rejoin date cannot be in the future', 422);
+
+    const beds = await stay.bedChoices(db, located.tenant);
+    const bedId = Number(body.bed_id) || beds.last_bed_id;
+
+    t = await db.sequelize.transaction();
+    const refuse = async (message, status, details) => {
+      await t.rollback();
+      t = null;
+      return error(res, message, status, details);
+    };
+    const tenant = await db.Tenant.findByPk(located.tenant.id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (tenant.status === 'active') return refuse('Tenant is already active', 400);
+    if (!INACTIVE_STATUSES.includes(tenant.status)) return refuse('This tenant is waiting to check in. Use Check in.', 400);
+    if (tenant.move_out_date && tenant.move_out_date <= today && date < tenant.move_out_date) {
+      return refuse(`The rejoin date cannot be before they left (${stay.showDate(tenant.move_out_date)})`, 422);
+    }
+    if (!bedId) return refuse('The previous bed is not free. Choose another bed.', 409, { needs_bed: true });
+    if (!beds.vacant.some((bed) => Number(bed.id) === bedId)) {
+      return refuse('That bed is not free. Choose another bed.', 409, { needs_bed: true });
     }
 
-    await tenant.update({
-      status: 'active',
-      bio_id: tenant.bio_id || nextBioId,
-      move_out_date: null,
-      move_in_date: req.body?.move_in_date || tenant.move_in_date || dayjs().format('YYYY-MM-DD'),
-      bed_id: restoredBed ? restoredBed.id : null,
-      room_id: restoredBed ? restoredBed.room_id : null,
-    });
+    const before = {
+      status: tenant.status, move_in_date: tenant.move_in_date, move_out_date: tenant.move_out_date, next_rent_due_date: tenant.next_rent_due_date,
+    };
+    const { continues } = await stay.restartStay(ctx, tenant, { bedId, date, userId: req.user.id, transaction: t });
+    const place = await stay.placeOf(db, tenant, t);
+    await t.commit();
+    t = null;
 
     if (tenant.user_id) {
       await User.update(
@@ -1691,32 +1717,68 @@ exports.rejoin = async (req, res, next) => {
         { where: { id: tenant.user_id, role: { [Op.in]: ['tenant', 'seeker'] } } },
       );
     }
-
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'TENANT_REJOIN',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      oldValues: before,
+      newValues: { hostel_id: tenant.hostel_id, status: 'active', date, place, bed_id: bedId },
+      req,
+    });
+    // The hourly rent job would raise it anyway; doing it now lets the desk collect straight away.
+    await stay.raiseRent(db, tenant.id).catch(() => {});
+    await tenant.reload();
     require('../services/vitaEyeGate').syncResidentAfterEye(tenant.hostel_id, tenant.id).catch(() => {});
 
-    return success(res, { id: tenant.id, status: tenant.status, bed_id: restoredBed?.id || null }, restoredBed
-      ? `Tenant rejoined on bed ${restoredBed.bed_number}`
-      : 'Tenant rejoined. The previous bed is taken, so assign a bed.');
+    const faceNeeded = await stay.usesFaceGate(tenant.hostel_id);
+    return success(res, {
+      id: tenant.id,
+      status: tenant.status,
+      bed_id: bedId,
+      move_in_date: tenant.move_in_date,
+      next_rent_due_date: tenant.next_rent_due_date,
+      face_needed: faceNeeded,
+    }, [
+      `Tenant rejoined in ${place}`,
+      continues ? `Rent continues, next due ${stay.showDate(tenant.next_rent_due_date)}` : `Rent starts from ${stay.showDate(date)}`,
+      faceNeeded ? 'Register their face again for the gate' : '',
+    ].filter(Boolean).join('. '));
   } catch (err) {
+    if (t) {
+      try { await t.rollback(); } catch { /* ignore */ }
+    }
     next(err);
   }
 };
 
 exports.remove = async (req, res, next) => {
   try {
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
-    if (tenant.status === 'active') {
-      return error(res, 'Vacate the active tenant before deleting from archive', 400);
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { tenant, ctx: { models: db } } = located;
+    if (!INACTIVE_STATUSES.includes(tenant.status)) {
+      return error(res, 'Vacate the tenant before deleting from archive', 400);
     }
-    await db.RentPayment.destroy({
-      where: {
-        tenant_id: tenant.id,
-        status: { [Op.in]: ['pending', 'partial', 'overdue'] },
-      },
+    await db.sequelize.transaction(async (transaction) => {
+      await stay.waiveInvoices(await stay.openInvoices(db, tenant.id, transaction), {
+        reason: 'Tenant deleted from archive', transaction,
+      });
+      // Older edits could leave a bed on an archived tenant.
+      if (tenant.bed_id) {
+        await stay.endStay(db, tenant, { moveOutDate: tenant.move_out_date || dayjs().format('YYYY-MM-DD'), transaction });
+      }
+      await tenant.destroy({ transaction });
     });
-    await tenant.destroy();
+    await createAuditLog({
+      userId: req.user.id,
+      action: 'TENANT_ARCHIVE_DELETE',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      oldValues: { full_name: tenant.full_name, move_out_date: tenant.move_out_date },
+      newValues: { hostel_id: tenant.hostel_id },
+      req,
+    });
     return success(res, { id: req.params.id }, 'Archived tenant deleted');
   } catch (err) {
     next(err);
@@ -1726,9 +1788,9 @@ exports.remove = async (req, res, next) => {
 exports.extendStay = async (req, res, next) => {
   let t = null;
   try {
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { tenant, ctx: { models: db } } = located;
     if (tenant.status !== 'active') return error(res, 'Only active tenants can extend stay', 400);
 
     const baseDate = tenant.move_out_date ? dayjs(tenant.move_out_date) : dayjs();
@@ -1779,23 +1841,27 @@ exports.extendStay = async (req, res, next) => {
 
 exports.getAccessLog = async (req, res, next) => {
   try {
-    const db = await resolveTenantDb(req);
-    const tenant = await db.Tenant.findByPk(req.params.id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
+    const located = await deskTenant(req);
+    if (!located) return error(res, 'Tenant not found', 404);
+    const { tenant, ctx: { models: db } } = located;
     const { Hostel, GateDevice, GatePass, GateScan } = require('../models');
-    const { opsFor, standingFor } = require('../services/gateSync');
+    const { opsFor, standingFor, standingForPass, canExtend, hasActiveExemption } = require('../services/gateSync');
     const { groupScansByDay } = require('../services/gateDays');
     const hostel = await Hostel.findByPk(tenant.hostel_id);
     const ops = hostel ? await opsFor(hostel) : db;
-    const decision = await standingFor(ops, tenant.hostel_id, 'resident', tenant.id);
     const devices = await GateDevice.findAll({
       where: { hostel_id: tenant.hostel_id },
       order: [['name', 'ASC']],
     });
-    const pass = await (ops.GatePass || GatePass).findOne({
-      where: { person_type: 'resident', person_id: tenant.id },
+    // Resident ids repeat across branch databases, so the PG must be part of the lookup.
+    const pass = await GatePass.findOne({
+      where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
       order: [['id', 'DESC']],
     });
+    const decision = pass
+      ? await standingForPass(ops, tenant.hostel_id, pass)
+      : await standingFor(ops, tenant.hostel_id, 'resident', tenant.id);
+    const vitaEye = await require('../services/vitaEyeGate').enrollmentStatusOf(tenant.hostel_id, tenant.id);
     const scans = await GateScan.findAll({
       where: { hostel_id: tenant.hostel_id, person_type: 'resident', person_id: tenant.id },
       include: [{ model: GateDevice, as: 'device', attributes: ['name', 'serial'] }],
@@ -1809,6 +1875,9 @@ exports.getAccessLog = async (req, res, next) => {
       standing: decision.standing,
       access: decision.access,
       reason: decision.reason,
+      can_extend: canExtend(pass, req.user.role),
+      extension_active: hasActiveExemption(pass),
+      vita_eye: vitaEye,
       ...grouped,
     });
   } catch (err) {

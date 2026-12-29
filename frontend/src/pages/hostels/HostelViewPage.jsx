@@ -1,3 +1,4 @@
+import { depositOf } from '../../utils/deposit';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -1007,8 +1008,7 @@ const HostelViewPage = () => {
                     <Fact label="Nationality" value={occupant.nationality} />
                     <Fact label="Move in" value={occupant.move_in_date ? dayjs(occupant.move_in_date).format('DD/MM/YYYY') : ''} />
                     <Fact label="Monthly rent" value={formatCurrency(occupant.monthly_rent)} />
-                    <Fact label="Deposit" value={formatCurrency(occupant.deposit_amount)} />
-                    <Fact label="Advance" value={formatCurrency(occupant.advance_amount)} />
+                    <Fact label="Deposit (advance)" value={formatCurrency(depositOf(occupant))} />
                     <Fact label={occupant.is_student ? 'College' : 'Company'} value={occupant.is_student ? occupant.college : occupant.company} />
                     <Fact label="Employee / student ID" value={occupant.employee_id} />
                     <Fact label="Emergency contact" value={occupant.emergency_contact_name} />

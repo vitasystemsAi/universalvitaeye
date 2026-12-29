@@ -20,17 +20,4 @@ const decorate = (row) => {
   return json;
 };
 
-const notifyTenant = async (complaint, message) => {
-  const { Tenant, Notification } = require('../models');
-  const tenant = await Tenant.findByPk(complaint.tenant_id);
-  if (!tenant?.user_id) return;
-  await Notification.create({
-    user_id: tenant.user_id,
-    title: `Complaint · ${complaint.title}`,
-    message,
-    type: 'complaint',
-    data: { kind: 'complaint_sla', complaint_id: complaint.id, status: complaint.status },
-  }).catch(() => null);
-};
-
-module.exports = { HOURS, dueByFor, isOverdue, decorate, notifyTenant };
+module.exports = { HOURS, dueByFor, isOverdue, decorate };
