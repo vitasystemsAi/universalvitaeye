@@ -3,6 +3,7 @@
  */
 const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
+const { uniquePhone } = require('./helpers/uniquePhone');
 const { completeSeekerKyc } = require('./helpers/seekerKyc');
 const { projectHostelAvailability } = require('../services/occupancyService');
 const { refreshListingProjection } = require('../services/listingProjection');
@@ -43,7 +44,7 @@ describe('BIC-042 rent agreement e-sign', () => {
 
   test('confirm creates a signed mock agreement with hostel + rent facts', async () => {
     const email = `agr${Date.now()}@test.vitastay.local`;
-    const phone = `98765${String(Date.now()).slice(-5)}`;
+    const phone = uniquePhone();
     await request(app).post('/api/public/auth/otp').send({ email, phone });
     const reg = await request(app).post('/api/public/auth/register').send({
       accepted_terms: true,

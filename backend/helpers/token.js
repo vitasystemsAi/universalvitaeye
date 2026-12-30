@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 
@@ -21,18 +22,19 @@ const generateOtp = (length = 6) => {
   return Math.floor(Math.pow(10, length - 1) + Math.random() * 9 * Math.pow(10, length - 1)).toString();
 };
 
+// These numbers are unique columns. Four digits repeated within a day and refused real bookings.
+const randomDigits = () => crypto.randomInt(100_000_000).toString().padStart(8, '0');
+
 const generateReceiptNumber = (prefix = 'RCP') => {
   const date = new Date();
   const ymd = date.toISOString().slice(0, 10).replace(/-/g, '');
-  const rand = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-  return `${prefix}-${ymd}-${rand}`;
+  return `${prefix}-${ymd}-${randomDigits()}`;
 };
 
 const generateInvoiceNumber = (prefix = 'INV') => {
   const date = new Date();
   const ymd = date.toISOString().slice(0, 10).replace(/-/g, '');
-  const rand = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-  return `${prefix}-${ymd}-${rand}`;
+  return `${prefix}-${ymd}-${randomDigits()}`;
 };
 
 module.exports = {

@@ -4,6 +4,7 @@
  */
 const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
+const { uniquePhone } = require('./helpers/uniquePhone');
 
 const fx = () => global.__erp;
 
@@ -18,7 +19,7 @@ describe('BIC-080 to BIC-084 comms', () => {
     ownerToken = await login(fx().owner.email, PASSWORD);
     tenantToken = await login(fx().tenantUser.email, PASSWORD);
     const email = `chat${Date.now()}@test.vitastay.local`;
-    const phone = `98${String(Date.now()).slice(-8)}`;
+    const phone = uniquePhone();
     await request(app).post('/api/public/auth/otp').send({ email, phone });
     const { OtpVerification } = require('../models');
     const emailOtp = await OtpVerification.findOne({

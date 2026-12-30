@@ -3,6 +3,7 @@
  */
 const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
+const { uniquePhone } = require('./helpers/uniquePhone');
 const { refreshListingProjection } = require('../services/listingProjection');
 
 const fx = () => global.__erp;
@@ -30,7 +31,7 @@ describe('BIC-044 listing reports', () => {
     await refreshListingProjection(hostel.id);
 
     const email = `rep${Date.now()}@test.vitastay.local`;
-    const phone = `98765${String(Date.now()).slice(-5)}`;
+    const phone = uniquePhone();
     await request(app).post('/api/public/auth/otp').send({ email, phone });
     const { OtpVerification } = require('../models');
     const emailOtp = await OtpVerification.findOne({
