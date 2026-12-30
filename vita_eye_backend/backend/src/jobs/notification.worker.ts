@@ -1,7 +1,7 @@
 import { Worker, type Job } from 'bullmq';
 import { bullConnection } from '../config/redis';
 import { logger } from '../config/logger';
-import { Notification, User } from '../models';
+import { DetectionEvent, Notification, User } from '../models';
 import { NOTIFICATION_QUEUE } from './queues';
 import { escapeHtml, sendEmail } from '../services/email.service';
 import { sendPushToUser } from '../services/push.service';
@@ -35,11 +35,14 @@ async function deliver(job: DeliverJob) {
         }<p style="color:#64748b;font-size:12px">This alert is decision support only. Verify before taking any action.</p></div>`,
       );
     } else if (n.channel === 'PUSH') {
-      const delivered = await sendPushToUser(n.user.id, n.title, n.message.slice(0, 180), {
-        notificationId: n.id,
-        eventId: n.eventId ?? '',
-        link: n.eventId ? eventLink(n.eventId) : '',
-      });
+      const event = n.eventId ? await DetectionEvent.findByPk(n.eventId, { attributes: ['id', 'cameraId', 'eventType'] }) : null;
+      const delivered = await sendPushToUser(
+        n.user.id,
+        n.title,
+        n.message.slice(0, 180),
+        { notificationId: n.id, eventId: n.eventId ?? '', link: n.eventId ? eventLink(n.eventId) : '' },
+        event ? `${event.cameraId}:${event.eventType}` : undefined,
+      );
       if (delivered === 0) {
         await n.update({ deliveryStatus: 'SKIPPED', lastError: 'No valid push devices' });
         return;

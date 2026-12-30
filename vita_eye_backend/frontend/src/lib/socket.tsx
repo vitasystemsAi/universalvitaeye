@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { refreshSession, SESSION_EXPIRED_EVENT } from './api';
+import { refreshSessionOutcome, SESSION_EXPIRED_EVENT } from './api';
 
 type ConnState = 'connecting' | 'connected' | 'disconnected';
 
@@ -64,12 +64,17 @@ export function SocketProvider({ enabled, children }: { enabled: boolean; childr
       setState('connecting');
     }, 0);
 
+    let retryTimer: number | undefined;
     async function reauth() {
       if (refreshing.current) return;
       refreshing.current = true;
       try {
-        if (await refreshSession()) s.connect();
-        else window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        const outcome = await refreshSessionOutcome();
+        if (outcome === 'refreshed') s.connect();
+        else if (outcome === 'unavailable') {
+          window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => void reauth(), 5000);
+        } else window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
       } finally {
         refreshing.current = false;
       }
@@ -88,6 +93,7 @@ export function SocketProvider({ enabled, children }: { enabled: boolean; childr
 
     return () => {
       window.clearTimeout(connectTimer);
+      window.clearTimeout(retryTimer);
       s.removeAllListeners();
       s.disconnect();
       setSocket(null);

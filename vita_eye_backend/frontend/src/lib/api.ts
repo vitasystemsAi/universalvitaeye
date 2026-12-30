@@ -66,25 +66,67 @@ async function ensureCsrf(force = false): Promise<string> {
   return readCookie('vita_csrf') ?? '';
 }
 
-let refreshPromise: Promise<boolean> | null = null;
+/** `rejected`: the server ended the session. `unavailable`: no usable answer, the session may still be valid. */
+export type RefreshOutcome = 'refreshed' | 'rejected' | 'unavailable';
+
+const REFRESHED_AT_KEY = 'vita-eye.refreshed-at';
+
+function lastRefreshAt(): number {
+  try {
+    return Number(window.localStorage.getItem(REFRESHED_AT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function postRefresh(): Promise<RefreshOutcome> {
+  const send = async (force: boolean) =>
+    fetch(`${BASE}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': await ensureCsrf(force) },
+    });
+  let res = await send(false);
+  if (res.status === 403) res = await send(true); // stale CSRF cookie
+  if (res.ok) {
+    try {
+      window.localStorage.setItem(REFRESHED_AT_KEY, String(Date.now()));
+    } catch {
+      /* storage unavailable */
+    }
+    return 'refreshed';
+  }
+  return res.status === 401 ? 'rejected' : 'unavailable';
+}
+
+/**
+ * Tabs share one refresh token and it works only once, so two tabs refreshing together would look
+ * like token theft to the server and end every session. The lock lets one tab refresh while the
+ * others wait and then use its result.
+ */
+async function refreshAcrossTabs(): Promise<RefreshOutcome> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return postRefresh();
+  const startedAt = Date.now();
+  return navigator.locks.request('vita-eye.refresh', async () => (lastRefreshAt() >= startedAt ? 'refreshed' : postRefresh()));
+}
+
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 /** Single-flight refresh shared by all concurrent requests (refresh tokens rotate on every use). */
-export function refreshSession(): Promise<boolean> {
+export function refreshSessionOutcome(): Promise<RefreshOutcome> {
   refreshPromise ??= (async () => {
     try {
-      const token = await ensureCsrf();
-      const res = await fetch(`${BASE}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-CSRF-Token': token },
-      });
-      return res.ok;
+      return await refreshAcrossTabs();
     } catch {
-      return false;
+      return 'unavailable' as const;
     } finally {
       setTimeout(() => (refreshPromise = null), 0);
     }
   })();
   return refreshPromise;
+}
+
+export async function refreshSession(): Promise<boolean> {
+  return (await refreshSessionOutcome()) === 'refreshed';
 }
 
 export const SESSION_EXPIRED_EVENT = 'vita:session-expired';
@@ -137,7 +179,9 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
   if (res.status === 401 && path.startsWith('/platform/')) {
     if (!opts.noRefresh && typeof window !== 'undefined') window.dispatchEvent(new Event(PLATFORM_SESSION_EXPIRED_EVENT));
   } else if (res.status === 401 && !opts.noRefresh && attempt === 0 && (code === 'TOKEN_EXPIRED' || code === 'UNAUTHENTICATED')) {
-    if (await refreshSession()) return request<T>(method, path, opts, attempt + 1);
+    const outcome = await refreshSessionOutcome();
+    if (outcome === 'refreshed') return request<T>(method, path, opts, attempt + 1);
+    if (outcome === 'unavailable') throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the VITA EYE server. Check your connection.');
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
   if (res.status === 403 && code === 'CSRF_INVALID' && attempt === 0) {

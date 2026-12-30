@@ -45,12 +45,18 @@ export async function enablePush(): Promise<void> {
  *
  * Web push does not work inside the Android WebView, so the APK uses the native
  * @capacitor/push-notifications plugin. The plugin is installed in the Capacitor (Android) project;
- * this code reaches it through the bridge Capacitor injects (window.Capacitor), so the website needs
- * no extra npm dependency and browsers are unaffected.
+ * this code reaches it through @capacitor/core, loaded only inside the APK, so browsers are unaffected.
+ * Firebase shows the pop-up in every state: app open (presentationOptions in the APK's
+ * capacitor.config.json), in the background, and closed.
  * ---------------------------------------------------------------------------------------------- */
 
-/** Must match ANDROID_CHANNEL_ID in backend/src/services/push.service.ts. */
-export const ANDROID_CHANNEL_ID = 'vita-alerts';
+/**
+ * Must match ANDROID_CHANNEL_ID in backend/src/services/push.service.ts and the default channel in
+ * the APK's AndroidManifest. Android never changes the sound of an existing channel, so a sound
+ * change needs a new id: the first channel pointed at a sound file that is not in the APK.
+ */
+export const ANDROID_CHANNEL_ID = 'vita-alerts-v2';
+const OLD_ANDROID_CHANNEL_ID = 'vita-alerts';
 const NATIVE_TOKEN_KEY = 'vita-eye.native-push-token';
 
 type PushPermission = { receive: 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' };
@@ -60,6 +66,7 @@ type NativePushPlugin = {
   requestPermissions(): Promise<PushPermission>;
   register(): Promise<void>;
   createChannel(channel: Record<string, unknown>): Promise<void>;
+  deleteChannel(channel: { id: string }): Promise<void>;
   addListener(event: string, cb: (payload: any) => void): Promise<ListenerHandle>; // eslint-disable-line @typescript-eslint/no-explicit-any
 };
 type CapacitorGlobal = {
@@ -79,15 +86,17 @@ export function isNativeApp(): boolean {
 }
 
 /**
- * Loads the native plugin proxy. In Capacitor 3+ plugins are NOT exposed on window.Capacitor.Plugins
- * automatically; the web code must register them via @capacitor/core (done by this package).
- * Loaded lazily so browsers never download it.
+ * Loads the native plugin. Loaded lazily so browsers never download it.
+ *
+ * The plugin is returned inside an object on purpose. It is a Proxy that answers every property,
+ * including `then`, so returning it directly from an async function makes `await` call a native
+ * method called "then" that does not exist, and the await never finishes.
  */
-async function nativePushPlugin(): Promise<NativePushPlugin | null> {
+async function loadNativePush(): Promise<{ plugin: NativePushPlugin } | null> {
   if (!isNativeApp()) return null;
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');
-    return PushNotifications as unknown as NativePushPlugin;
+    return { plugin: PushNotifications as unknown as NativePushPlugin };
   } catch (err) {
     console.error('[push] could not load the native push plugin', err);
     return null;
@@ -97,8 +106,6 @@ async function nativePushPlugin(): Promise<NativePushPlugin | null> {
 export type NativePushHandlers = {
   /** User tapped a notification (also fires when the tap launched the app from closed). */
   onOpen: (eventId: string | null) => void;
-  /** A notification arrived while the app is open in the foreground. */
-  onForeground?: (title: string, body: string) => void;
 };
 
 let listenersReady = false;
@@ -128,82 +135,13 @@ async function ensureNativeListeners(plugin: NativePushPlugin) {
     const id = action?.notification?.data?.eventId;
     handlers?.onOpen(id ? String(id) : null);
   });
-  await plugin.addListener('pushNotificationReceived', (n: { title?: string; body?: string }) => {
-    handlers?.onForeground?.(n?.title || 'VITA EYE alert', n?.body || '');
-  });
 }
 
-/** Wires tap/foreground handlers. Call as early as possible in the signed-in app shell. */
+/** Wires the tap handler. Call as early as possible in the signed-in app shell. */
 export async function initNativePushHandlers(h: NativePushHandlers): Promise<void> {
   handlers = h;
-  const plugin = await nativePushPlugin();
-  if (plugin) await ensureNativeListeners(plugin);
-  await ensureLocalListeners();
-}
-
-/* ---------------- Live-alert pop-ups (app open) ----------------
- * While the app is on screen, every live detection alert is also shown as a native Android
- * notification (banner at the top + notification drawer), using the same "Security alerts" channel.
- * When the app is in the background or closed, the server's FCM push shows it instead.
- */
-type LocalNotificationsPlugin = {
-  schedule(opts: { notifications: Array<Record<string, unknown>> }): Promise<unknown>;
-  addListener(event: string, cb: (payload: any) => void): Promise<ListenerHandle>; // eslint-disable-line @typescript-eslint/no-explicit-any
-};
-
-async function localNotificationsPlugin(): Promise<LocalNotificationsPlugin | null> {
-  if (!isNativeApp()) return null;
-  try {
-    const { LocalNotifications } = await import('@capacitor/local-notifications');
-    return LocalNotifications as unknown as LocalNotificationsPlugin;
-  } catch (err) {
-    console.error('[push] could not load the local notifications plugin', err);
-    return null;
-  }
-}
-
-let localListenersReady = false;
-async function ensureLocalListeners() {
-  if (localListenersReady) return;
-  const plugin = await localNotificationsPlugin();
-  if (!plugin) return;
-  localListenersReady = true;
-  await plugin.addListener('localNotificationActionPerformed', (action: { notification?: { extra?: { eventId?: string } } }) => {
-    const id = action?.notification?.extra?.eventId;
-    handlers?.onOpen(id ? String(id) : null);
-  });
-}
-
-/** Stable 31-bit id per key so a new alert from the same camera replaces the previous pop-up. */
-function notificationId(key: string): number {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (Math.imul(31, h) + key.charCodeAt(i)) | 0;
-  return Math.abs(h) % 2147483647 || 1;
-}
-
-/** Shows a native pop-up for a live alert (APK only; no-op in browsers). Never throws. */
-export async function showNativeAlert(alert: { eventId: string; title: string; body: string; groupKey: string }): Promise<void> {
-  try {
-    const plugin = await localNotificationsPlugin();
-    if (!plugin) return;
-    await plugin.schedule({
-      notifications: [
-        {
-          id: notificationId(alert.groupKey),
-          title: alert.title,
-          body: alert.body,
-          largeBody: alert.body,
-          channelId: ANDROID_CHANNEL_ID,
-          smallIcon: 'ic_stat_vita_eye',
-          iconColor: '#DC2626',
-          autoCancel: true,
-          extra: { eventId: alert.eventId },
-        },
-      ],
-    });
-  } catch (err) {
-    console.warn('[push] live alert pop-up failed', err);
-  }
+  const native = await loadNativePush();
+  if (native) await ensureNativeListeners(native.plugin);
 }
 
 /**
@@ -212,16 +150,18 @@ export async function showNativeAlert(alert: { eventId: string; title: string; b
  * `interactive` = true throws on failure (button click); false fails silently (automatic on login).
  */
 export async function registerNativePush(interactive = false): Promise<void> {
-  const plugin = await nativePushPlugin();
+  const native = await loadNativePush();
   try {
-    if (!plugin) throw new Error('Push notifications plugin is missing from this app build.');
+    if (!native) throw new Error('Push notifications plugin is missing from this app build.');
+    const { plugin } = native;
     await ensureNativeListeners(plugin);
     let perm = await plugin.checkPermissions();
     if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') perm = await plugin.requestPermissions();
     if (perm.receive !== 'granted') throw new Error('Notification permission was not granted. Enable it in Android settings.');
     await plugin
-      .createChannel({ id: ANDROID_CHANNEL_ID, name: 'Security alerts', description: 'Unrecognized person alerts', importance: 5, visibility: 1, sound: 'default', vibration: true, lights: true })
+      .createChannel({ id: ANDROID_CHANNEL_ID, name: 'Security alerts', description: 'Unrecognized person alerts', importance: 5, visibility: 1, vibration: true, lights: true })
       .catch(() => undefined);
+    await plugin.deleteChannel({ id: OLD_ANDROID_CHANNEL_ID }).catch(() => undefined);
     await new Promise<void>((resolve, reject) => {
       registerWaiter = { resolve, reject };
       plugin.register().catch(reject);
