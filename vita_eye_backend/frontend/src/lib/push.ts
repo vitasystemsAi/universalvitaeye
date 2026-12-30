@@ -17,7 +17,7 @@ export function pushClientConfigured(): boolean {
 
 /** Why push cannot be enabled on this device, or null if it can. */
 export function pushUnsupportedReason(): string | null {
-  if (isNativeApp()) return nativePushPlugin() ? null : 'Push notifications plugin is missing from this app build.';
+  if (isNativeApp()) return null; // native push availability is checked when registering
   if (!pushClientConfigured()) return 'Web push is not configured for this deployment (NEXT_PUBLIC_FIREBASE_* variables).';
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('Notification' in window)) return 'This browser does not support web push.';
   if (!window.isSecureContext) return 'Web push requires HTTPS.';
@@ -78,8 +78,20 @@ export function isNativeApp(): boolean {
   return Boolean(capacitor()?.isNativePlatform?.());
 }
 
-function nativePushPlugin(): NativePushPlugin | null {
-  return (capacitor()?.Plugins?.PushNotifications as NativePushPlugin | undefined) ?? null;
+/**
+ * Loads the native plugin proxy. In Capacitor 3+ plugins are NOT exposed on window.Capacitor.Plugins
+ * automatically; the web code must register them via @capacitor/core (done by this package).
+ * Loaded lazily so browsers never download it.
+ */
+async function nativePushPlugin(): Promise<NativePushPlugin | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+    return PushNotifications as unknown as NativePushPlugin;
+  } catch (err) {
+    console.error('[push] could not load the native push plugin', err);
+    return null;
+  }
 }
 
 export type NativePushHandlers = {
@@ -124,7 +136,7 @@ async function ensureNativeListeners(plugin: NativePushPlugin) {
 /** Wires tap/foreground handlers. Call as early as possible in the signed-in app shell. */
 export async function initNativePushHandlers(h: NativePushHandlers): Promise<void> {
   handlers = h;
-  const plugin = isNativeApp() ? nativePushPlugin() : null;
+  const plugin = await nativePushPlugin();
   if (plugin) await ensureNativeListeners(plugin);
 }
 
@@ -134,7 +146,7 @@ export async function initNativePushHandlers(h: NativePushHandlers): Promise<voi
  * `interactive` = true throws on failure (button click); false fails silently (automatic on login).
  */
 export async function registerNativePush(interactive = false): Promise<void> {
-  const plugin = nativePushPlugin();
+  const plugin = await nativePushPlugin();
   try {
     if (!plugin) throw new Error('Push notifications plugin is missing from this app build.');
     await ensureNativeListeners(plugin);

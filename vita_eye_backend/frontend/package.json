@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/core": "8.4.0",
+    "@capacitor/push-notifications": "8.1.4",
     "@hookform/resolvers": "^5.9.1",
     "firebase": "^12.19.0",
     "lucide-react": "^1.52.0",
