@@ -81,6 +81,11 @@ const schema = z.object({
   VITA_STAY_API_URL: z.string().url().default('http://127.0.0.1:5001'),
   /** Same value as Vita Stay VITA_LINK_SECRET. Empty disables the link. */
   VITA_LINK_SECRET: z.string().default('').transform((value) => value.trim()),
+  /**
+   * Set false on a developer computer that opens the live database. Status updates from Vita Stay,
+   * camera health and retention are then left to the live server, so stale data cannot overwrite it.
+   */
+  BACKGROUND_SYNC_ENABLED: bool(true),
 });
 
 /** Dev is opened as either localhost or 127.0.0.1; both must be allowed or Socket.IO is blocked. */

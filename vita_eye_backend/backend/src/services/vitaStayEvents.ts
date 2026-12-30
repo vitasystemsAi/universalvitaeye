@@ -7,7 +7,9 @@ import { AppError } from '../utils/errors';
 import { timingSafeEqualStr } from '../utils/crypto';
 import { bumpGalleryVersion } from './gallery.service';
 import { syncPolicyToStreams } from './ingestion.service';
+import { rememberSuspension } from './suspensionReason';
 import { runInTenant } from './tenancy.service';
+import { stayPlace } from './vitaStayLinkCode';
 import { logger } from '../config/logger';
 
 const EVENT_TYPES = new Set([
@@ -15,6 +17,7 @@ const EVENT_TYPES = new Set([
   'tenant.updated',
   'tenant.inactive',
   'tenant.moved_out',
+  'staff.changed',
   'gate.access_changed',
   'gate.exemption_granted',
   'gate.exemption_expired',
@@ -34,6 +37,15 @@ type StayEvent = {
     mobile?: string | null;
     previousMobile?: string | null;
     status?: string;
+  };
+  staff?: {
+    stayStaffId?: number;
+    name?: string;
+    role?: string | null;
+    mobile?: string | null;
+    previousMobile?: string | null;
+    status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE';
+    reason?: string | null;
   };
   gate?: {
     access?: string;
@@ -85,10 +97,42 @@ async function galleryChanged(organizationId: string) {
   }
 }
 
+const STAFF_STATUSES = ['ACTIVE', 'SUSPENDED', 'INACTIVE'] as const;
+
+/** Vita Stay works out the standing of its staff, so it is applied as sent. */
+async function applyStaffChange(organizationId: string, staff: StayEvent['staff']) {
+  const mobile = digits(staff?.mobile);
+  const previousMobile = digits(staff?.previousMobile);
+  if (!staff || (!mobile && !previousMobile)) return { accepted: true, matched: false, reason: 'staff_mobile_missing' };
+  return runInTenant(organizationId, async () => {
+    const find = (referenceId: string | null) => (referenceId
+      ? RegisteredPerson.findOne({ where: { organizationId, referenceId } })
+      : Promise.resolve(null));
+    // The new mobile may already have its own record; only an unused one is moved onto the old record.
+    const person = (await find(mobile)) ?? (await find(previousMobile));
+    if (!person) return { accepted: true, matched: false, reason: 'person_not_enrolled' };
+    const patch: { personName?: string; department?: string; referenceId?: string; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {
+      department: stayPlace({ personType: 'staff', role: staff.role }),
+    };
+    if (staff.name) patch.personName = String(staff.name).slice(0, 160);
+    if (mobile && person.referenceId !== mobile) patch.referenceId = mobile;
+    const status = STAFF_STATUSES.find((value) => value === staff.status);
+    if (status && person.status !== status) {
+      patch.status = status;
+      patch.statusChangedAt = new Date();
+    }
+    await person.update(patch);
+    await rememberSuspension(person.id, status, staff.reason);
+    if (patch.status) await galleryChanged(organizationId);
+    return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
+  });
+}
+
 export async function applyStayEvent(event: StayEvent) {
   if (!event?.type || !EVENT_TYPES.has(event.type)) {
     throw AppError.validation([{ path: 'type', message: 'Unknown Vita Stay event type' }]);
   }
+  if (!env.BACKGROUND_SYNC_ENABLED) return { accepted: true, matched: false, reason: 'sync_disabled' };
   const org = await Organization.findOne({
     where: {
       [Op.or]: [
@@ -98,6 +142,8 @@ export async function applyStayEvent(event: StayEvent) {
     },
   });
   if (!org) return { accepted: true, matched: false, reason: 'hostel_not_linked' };
+
+  if (event.type === 'staff.changed') return applyStaffChange(org.id, event.staff);
 
   const mobile = digits(event.tenant?.mobile);
   const previousMobile = digits(event.tenant?.previousMobile);
@@ -120,6 +166,7 @@ export async function applyStayEvent(event: StayEvent) {
       patch.statusChangedAt = new Date();
     }
     if (Object.keys(patch).length) await person.update(patch);
+    await rememberSuspension(person.id, nextStatus, event.gate?.holdReason);
     if (patch.status) await galleryChanged(org.id);
     return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
   });

@@ -17,6 +17,14 @@ export function EventTypeBadge({ type }: { type: EventType }) {
   );
 }
 
+export function SuspensionBadge({ reason }: { reason: 'RENT_DUE' | 'OTHER' }) {
+  return (
+    <Badge tone="red" dot>
+      {reason === 'RENT_DUE' ? 'Suspended · Rent due' : 'Suspended'}
+    </Badge>
+  );
+}
+
 export function ReviewBadge({ status }: { status: ReviewStatus }) {
   const map: Record<ReviewStatus, ['neutral' | 'blue' | 'amber' | 'green' | 'red', string]> = {
     NEW: ['red', 'New'],

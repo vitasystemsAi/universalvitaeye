@@ -184,7 +184,7 @@ const isManualHoldReason = (reason) => {
   if (/^Rent due .* unpaid after the 3-day grace/i.test(text)) return false;
   // Written by the December rent import. It is a rent hold, so paying must lift it.
   if (/^Rent unpaid after grace period/i.test(text)) return false;
-  if (/vita eye 5-face enrollment required/i.test(text)) return false;
+  if (/vita eye (5-face |face )?enrollment required/i.test(text)) return false;
   if (/^Deleted on the reader/i.test(text)) return false;
   if (/^Removed from the gate/i.test(text)) return false;
   return true;

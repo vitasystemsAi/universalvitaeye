@@ -1,5 +1,5 @@
 /**
- * Vita Eye first, then eSSL. Residents need 5 accepted Vita Eye faces before
+ * Vita Eye first, then eSSL. Residents need 3 accepted Vita Eye faces before
  * gate open when the hostel rule is on. Staff stay exempt unless a later
  * setting says otherwise. Rent and manual holds stay independent.
  */
@@ -7,8 +7,9 @@ const { entitlementsOf } = require('./ownerPlan');
 const { createAuditLog } = require('../helpers/audit');
 const logger = require('../config/logger');
 
-const VITA_EYE_FACE_MIN = 5;
-const VITA_EYE_HOLD_REASON = 'Vita Eye 5-face enrollment required before gate access';
+/** Vita Eye guides five angles and saves once straight, left and right are good. Keep in step with REQUIRED_POSES in Vita Eye. */
+const VITA_EYE_FACE_MIN = 3;
+const VITA_EYE_HOLD_REASON = 'Vita Eye face enrollment required before gate access';
 const VITA_EYE_HOLD_CODE = 'vita_eye_pending';
 
 const master = () => require('../models');
@@ -17,7 +18,8 @@ const faceCountComplete = (count) => Number(count) >= VITA_EYE_FACE_MIN;
 
 const isVitaEyeHoldReason = (reason) => {
   const text = String(reason || '').trim();
-  return text === VITA_EYE_HOLD_REASON || /vita eye 5-face enrollment required/i.test(text);
+  // Passes held before the minimum changed still carry the older "5-face" wording.
+  return /vita eye (5-face |face )?enrollment required/i.test(text);
 };
 
 const ruleStoredOn = (hostel) => Boolean(hostel?.require_vita_eye_before_gate);
@@ -200,7 +202,7 @@ const notifyHold = async (hostel, tenant, userId) => {
       await Notification.create({
         user_id: hostel.owner_id,
         title: 'Vita Eye enrollment required',
-        message: `${name} cannot use the gate until 5-angle Vita Eye enrollment is complete.`,
+        message: `${name} cannot use the gate until Vita Eye face enrollment is complete (at least ${VITA_EYE_FACE_MIN} face angles).`,
         type: 'warning',
         channel: 'in_app',
         data: { kind: 'vita_eye_gate_hold', hostel_id: hostel.id, tenant_id: tenant?.id || null },
@@ -210,7 +212,7 @@ const notifyHold = async (hostel, tenant, userId) => {
       await Notification.create({
         user_id: userId,
         title: 'Complete Vita Eye enrollment',
-        message: 'Gate access stays closed until your 5-angle Vita Eye face enrollment is complete.',
+        message: `Gate access stays closed until your Vita Eye face enrollment is complete (at least ${VITA_EYE_FACE_MIN} face angles).`,
         type: 'warning',
         channel: 'in_app',
         data: { kind: 'vita_eye_gate_hold', hostel_id: hostel.id, tenant_id: tenant?.id || null },

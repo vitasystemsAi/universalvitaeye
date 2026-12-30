@@ -1,6 +1,6 @@
 import { env } from '../config/env';
 import { AppError } from '../utils/errors';
-import { LINK_CODE } from './vitaStayLinkCode';
+import { LINK_CODE, stayPersonReady } from './vitaStayLinkCode';
 
 export interface StayHostel {
   hostelId: number;
@@ -13,8 +13,12 @@ export interface StayHostel {
   status: string;
 }
 
+/** A tenant, or a staff member when personType is 'staff'. An older Vita Stay sends tenants with no personType. */
 export interface StayTenant {
-  stayTenantId: number;
+  personType?: 'resident' | 'staff';
+  stayTenantId: number | null;
+  stayStaffId?: number;
+  role?: string | null;
   name: string;
   roomNumber: string;
   mobile: string | null;
@@ -68,14 +72,19 @@ export async function lookupStayHostel(code: string): Promise<StayHostel> {
 }
 
 export async function fetchStayTenants(code: string, q: string): Promise<StayTenant[]> {
-  const query = new URLSearchParams({ q });
+  const query = new URLSearchParams({ q, include: 'staff' });
   return stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
 }
 
 export async function fetchStayTenantByMobile(code: string, mobile: string): Promise<StayTenant | null> {
-  const query = new URLSearchParams({ mobile });
+  const query = new URLSearchParams({ mobile, include: 'staff' });
   const rows = await stayGet<StayTenant[]>(`/api/integrations/vita-eye/${code}/tenants?${query}`);
-  return rows[0] ?? null;
+  // Someone who both lives and works here can enroll as staff while they have no room yet.
+  return rows.find((row) => stayPersonReady(row).ready) ?? rows[0] ?? null;
+}
+
+export async function fetchStayStaff(code: string, stayStaffId: number): Promise<StayTenant> {
+  return stayGet<StayTenant>(`/api/integrations/vita-eye/${code}/staff/${stayStaffId}`);
 }
 
 export async function fetchStayTenant(code: string, stayTenantId: number): Promise<StayTenant> {
@@ -83,7 +92,10 @@ export async function fetchStayTenant(code: string, stayTenantId: number): Promi
 }
 
 export interface StayStanding {
-  stayTenantId: number;
+  personType?: 'resident' | 'staff';
+  stayTenantId: number | null;
+  stayStaffId?: number;
+  role?: string | null;
   name: string;
   mobile: string | null;
   roomNumber: string;

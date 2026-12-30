@@ -13,6 +13,8 @@ import { countUnrecognizedToday, notifyForEvent } from './notifications.service'
 import { assertCameraInScope, cameraScopeWhere } from './scope';
 import { getSettings } from './settings.service';
 import { organizationStorageBytes } from './storageUsage.service';
+import { photoHidden, SUSPENDED_RESOLUTIONS, suspensionKind, suspensionResolution } from '../utils/suspension';
+import { suspensionReason } from './suspensionReason';
 import type { AuthContext } from '../types/auth';
 
 const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024;
@@ -25,14 +27,17 @@ function decodeJpeg(b64: string | null | undefined): Buffer | null {
 }
 
 export function presentEventSummary(e: DetectionEvent) {
-  // Registered-person events never expose a photo, including ones stored before this rule.
-  const all = e.eventType === 'KNOWN' || !Array.isArray(e.evidence) ? [] : e.evidence;
+  // Registered-person events never expose a photo, unless the person was suspended when seen.
+  const hidden = photoHidden(e);
+  const all = hidden || !Array.isArray(e.evidence) ? [] : e.evidence;
   const face = all.find((v) => v.evidenceType === 'FACE');
   const scene = all.find((v) => v.evidenceType === 'SNAPSHOT');
   const evidence = face ?? scene;
   return {
     id: e.id,
     eventType: e.eventType,
+    /** Set when a suspended person was recognised, with the reason at that moment. */
+    suspension: suspensionKind(e.resolution),
     confidenceScore: e.confidenceScore,
     qualityScore: e.qualityScore,
     eventTimestamp: e.eventTimestamp,
@@ -43,7 +48,7 @@ export function presentEventSummary(e: DetectionEvent) {
     person: e.person
       ? { id: e.person.id, name: e.person.personName, referenceId: e.person.referenceId, department: e.person.department, deleted: !!e.person.deletedAt }
       : null,
-    hasEvidence: e.eventType === 'KNOWN' ? false : Array.isArray(e.evidence) ? e.evidence.length > 0 : undefined,
+    hasEvidence: hidden ? false : Array.isArray(e.evidence) ? e.evidence.length > 0 : undefined,
     evidenceId: evidence?.id ?? null,
     faceEvidenceId: face?.id ?? null,
     sceneEvidenceId: scene?.id ?? null,
@@ -72,15 +77,19 @@ export async function recordEvents(organizationId: string, camera: Camera, event
   for (const ev of events) {
     let eventType: EventType = ev.eventType;
     let personId = ev.personId;
+    let suspendedAs: string | null = null;
 
     if (eventType === 'KNOWN') {
       const person = personId
-        ? await RegisteredPerson.findOne({ where: { id: personId, organizationId, status: 'ACTIVE' } })
+        ? await RegisteredPerson.findOne({ where: { id: personId, organizationId, status: { [Op.in]: ['ACTIVE', 'SUSPENDED'] } } })
         : null;
       if (!person) {
         // Gallery changed between recognition and persistence; do not attribute identity.
         eventType = 'UNCERTAIN';
         personId = null;
+      } else if (person.status === 'SUSPENDED') {
+        // Always recorded, with a photo, so the desk can act on it.
+        suspendedAs = suspensionResolution(await suspensionReason(person.id));
       } else if (!settings.events.recordKnownEvents) {
         continue;
       }
@@ -97,7 +106,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
 
     const files: Array<{ type: EvidenceType; file: Awaited<ReturnType<typeof writeEvidenceFile>> }> = [];
     try {
-      if (storageOpen && settings.events.captureEvidence && eventType !== 'KNOWN') {
+      if (storageOpen && settings.events.captureEvidence && (eventType !== 'KNOWN' || suspendedAs)) {
         const images: Array<[EvidenceType, Buffer | null]> = [
           ['FACE', decodeJpeg(ev.evidenceFaceJpegB64)],
           ['SNAPSHOT', decodeJpeg(ev.evidenceJpegB64)],
@@ -121,7 +130,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
             framesObserved: ev.framesObserved,
             eventTimestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
             reviewStatus: eventType === 'KNOWN' ? 'RESOLVED' : 'NEW',
-            resolution: eventType === 'KNOWN' ? 'AUTO_KNOWN' : null,
+            resolution: suspendedAs ?? (eventType === 'KNOWN' ? 'AUTO_KNOWN' : null),
           },
           { transaction },
         );
@@ -176,12 +185,16 @@ export interface EventFilters {
   from?: Date;
   to?: Date;
   search?: string;
+  /** true: only suspended people. false: everything else. */
+  suspended?: boolean;
 }
 
 function buildQuery(ctx: AuthContext, f: EventFilters) {
   const where: Record<string | symbol, unknown> = { organizationId: ctx.organizationId };
   if (f.type) where.eventType = { [Op.in]: f.type };
   if (f.reviewStatus) where.reviewStatus = { [Op.in]: f.reviewStatus };
+  if (f.suspended === true) where.resolution = { [Op.in]: SUSPENDED_RESOLUTIONS };
+  if (f.suspended === false) where.resolution = { [Op.or]: [{ [Op.is]: null }, { [Op.notIn]: SUSPENDED_RESOLUTIONS }] };
   if (f.cameraId) where.cameraId = f.cameraId;
   if (f.personId) where.registeredPersonId = f.personId;
   if (f.from || f.to) {
@@ -263,7 +276,7 @@ export async function getEvent(ctx: AuthContext, id: string) {
     resolvedBy: e.resolver ? { id: e.resolver.id, name: e.resolver.name } : null,
     resolvedAt: e.resolvedAt,
     resolution: e.resolution,
-    evidence: (e.eventType === 'KNOWN' ? [] : [...(e.evidence ?? [])]).sort((a, b) => EVIDENCE_ORDER[a.evidenceType] - EVIDENCE_ORDER[b.evidenceType]).map((v) => ({
+    evidence: (photoHidden(e) ? [] : [...(e.evidence ?? [])]).sort((a, b) => EVIDENCE_ORDER[a.evidenceType] - EVIDENCE_ORDER[b.evidenceType]).map((v) => ({
       id: v.id,
       evidenceType: v.evidenceType,
       contentHash: v.contentHash,

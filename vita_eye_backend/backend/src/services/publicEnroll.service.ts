@@ -1,8 +1,9 @@
 import { Organization, RegisteredPerson } from '../models';
 import type { AuthContext } from '../types/auth';
+import { MAX_ENROLL_FACES, REQUIRED_POSES } from '../utils/enrollPose';
 import { AppError } from '../utils/errors';
 import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
-import { LINK_CODE, mobileDigits, stayTenantReady } from './vitaStayLinkCode';
+import { LINK_CODE, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { createPerson, enroll, type EnrollFile } from './persons.service';
 import { runInTenant } from './tenancy.service';
 import { policyFrom, type RecognitionPolicy } from './ai.client';
@@ -18,7 +19,7 @@ function publicCtx(organizationId: string): AuthContext {
   return {
     userId: null as unknown as string,
     organizationId,
-    name: 'Tenant self-enrollment',
+    name: 'Self-enrollment',
     email: '',
     role: 'PREVIEW',
     permissions: new Set(),
@@ -72,8 +73,8 @@ async function stayTenantForMobile(code: string, mobileRaw: string) {
   if (!mobile) throw AppError.validation([{ path: 'mobile', message: 'Enter the 10-digit mobile registered at the hostel' }]);
   const tenant = await fetchStayTenantByMobile(code, mobile);
   if (!tenant) throw new AppError(404, 'TENANT_NOT_FOUND', 'This mobile is not registered at this hostel. Use the number given at SkyIn / the hostel.');
-  const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
-  if (!gate.ready) throw AppError.validation([{ path: 'mobile', message: gate.blockedReason || 'This tenant cannot enroll yet' }]);
+  const gate = stayPersonReady(tenant);
+  if (!gate.ready) throw AppError.validation([{ path: 'mobile', message: gate.blockedReason || 'This person cannot enroll yet' }]);
   return { mobile, tenant };
 }
 
@@ -89,6 +90,8 @@ export async function lookupPublicTenant(code: string, mobileRaw: string) {
     return {
       hostelName: org.hostelName,
       name: tenant.name,
+      personType: tenant.personType ?? 'resident',
+      role: tenant.role ?? null,
       roomNumber: tenant.roomNumber,
       mobile,
       alreadyEnrolled,
@@ -102,8 +105,8 @@ export async function submitPublicEnroll(
   files: EnrollFile[],
   ip: string | null,
 ) {
-  if (files.length !== 5) {
-    throw AppError.validation([{ path: 'images', message: 'Capture all five face angles before finishing' }]);
+  if (files.length < REQUIRED_POSES.length || files.length > MAX_ENROLL_FACES) {
+    throw AppError.validation([{ path: 'images', message: 'Capture the straight, left and right face angles before finishing' }]);
   }
   const org = await resolvePublicEnrollOrg(code);
   const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
@@ -116,7 +119,7 @@ export async function submitPublicEnroll(
       throw new AppError(409, 'ALREADY_ENROLLED', 'You are already enrolled. You do not need to register your face again.');
     }
     if (!person) {
-      const created = await createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip, { fromStay: true });
+      const created = await createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: stayPlace(tenant) }, ip, { fromStay: true });
       person = await RegisteredPerson.findByPk(created.id);
     }
     if (!person) throw AppError.notFound('Person');
@@ -125,7 +128,7 @@ export async function submitPublicEnroll(
       ctx,
       person.id,
       files,
-      { legalBasis: 'CONSENT', consentReference: `tenant-self-enroll:${mobile}`, replaceExisting: false, minAccepted: 5 },
+      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}`, replaceExisting: false, requireAngles: true },
       ip,
     );
     return {

@@ -103,7 +103,7 @@ const HostelVitaEyePage = () => {
   const people = personType === 'staff' ? staffRows : residents;
   const personLabel = (row) => {
     if (personType === 'staff') {
-      return [row.user?.first_name, row.user?.last_name].filter(Boolean).join(' ')
+      return [row.first_name || row.user?.first_name, row.last_name || row.user?.last_name].filter(Boolean).join(' ')
         || row.employee_id
         || `Staff ${row.id}`;
     }

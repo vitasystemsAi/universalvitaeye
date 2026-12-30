@@ -153,9 +153,9 @@ exports.cdata = async (req, res) => {
         note = null;
       } else if (pass?.access === 'hold') {
         result = 'held';
-        const vitaEyeHold = /vita eye 5-face enrollment required/i.test(String(pass.hold_reason || ''));
+        const vitaEyeHold = /vita eye (5-face |face )?enrollment required/i.test(String(pass.hold_reason || ''));
         const why = vitaEyeHold
-          ? 'Vita Eye 5-face enrollment is required.'
+          ? 'Vita Eye face enrollment is required.'
           : 'Rent is unpaid after the 3-day grace.';
         // The reader reports faces it accepted, so never claim here that the door stayed shut.
         note = pass.sync_state === 'acked'

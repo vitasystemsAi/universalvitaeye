@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { EventTypeBadge, ReviewBadge } from '@/components/badges';
+import { EventTypeBadge, ReviewBadge, SuspensionBadge } from '@/components/badges';
 import { EvidenceViewer } from '@/components/events/EvidenceImage';
 import { RESOLUTIONS, ReviewActions } from '@/components/events/ReviewActions';
 import { RequirePermission } from '@/components/RequirePermission';
@@ -48,16 +48,16 @@ function EventDetailView() {
     }
   }
 
-  const resolutionLabel = e.resolution === 'AUTO_KNOWN' ? 'Automatically resolved (registered person)' : RESOLUTIONS.find(([v]) => v === e.resolution)?.[1] ?? humanize(e.resolution);
+  const resolutionLabel = e.resolution === 'AUTO_KNOWN' ? 'Automatically resolved (registered person)' : e.suspension === 'RENT_DUE' ? 'Suspended in Vita Stay for unpaid rent' : e.suspension ? 'Suspended in Vita Stay' : RESOLUTIONS.find(([v]) => v === e.resolution)?.[1] ?? humanize(e.resolution);
 
   return (
     <>
       <PageHeader
-        title={e.eventType === 'UNKNOWN' ? 'Unrecognized person detection' : e.eventType === 'UNCERTAIN' ? 'Uncertain match' : 'Registered person detected'}
+        title={e.eventType === 'UNKNOWN' ? 'Unrecognized person detection' : e.eventType === 'UNCERTAIN' ? 'Uncertain match' : e.suspension ? 'Suspended person detected' : 'Registered person detected'}
         icon={<FileText className="h-5 w-5" />}
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
-            <EventTypeBadge type={e.eventType} />
+            {e.suspension ? <SuspensionBadge reason={e.suspension} /> : <EventTypeBadge type={e.eventType} />}
             <ReviewBadge status={e.reviewStatus} />
             <span className="font-mono text-xs text-ink-400">{e.id}</span>
           </span>
@@ -76,9 +76,9 @@ function EventDetailView() {
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
         <Card title="Evidence" className="xl:col-span-3" description={e.evidence[0] ? `Encrypted at rest · expires ${fmtDateTime(e.evidence[0].expiresAt)}` : undefined}>
           <div className="p-5">
-            {e.eventType === 'KNOWN' || e.evidence.length === 0 ? (
+            {e.evidence.length === 0 ? (
               <p className="text-sm text-ink-400">
-                {e.eventType === 'KNOWN' ? 'Evidence images are not stored for a registered person.' : 'No evidence image was captured for this event.'}
+                {e.eventType === 'KNOWN' && !e.suspension ? 'Evidence images are not stored for a registered person.' : 'No evidence image was captured for this event.'}
               </p>
             ) : can('evidence:view') ? (
               <EvidenceViewer evidence={e.evidence} />
@@ -102,7 +102,7 @@ function EventDetailView() {
                 ['Frames verified', e.framesObserved],
                 ['Model', e.modelVersion],
                 ['Acknowledged', e.acknowledgedBy ? `${e.acknowledgedBy.name} · ${fmtDateTime(e.acknowledgedAt)}` : '—'],
-                ['Resolved', e.resolvedBy ? `${e.resolvedBy.name} · ${fmtDateTime(e.resolvedAt)}` : e.resolution === 'AUTO_KNOWN' ? 'System' : '—'],
+                ['Resolved', e.resolvedBy ? `${e.resolvedBy.name} · ${fmtDateTime(e.resolvedAt)}` : e.resolution === 'AUTO_KNOWN' || e.suspension ? 'System' : '—'],
                 ['Resolution', e.resolution ? resolutionLabel : '—'],
               ]}
             />

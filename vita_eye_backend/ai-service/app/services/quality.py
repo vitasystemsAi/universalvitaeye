@@ -28,6 +28,12 @@ ENROLL_DARKEST = 30.0
 ENROLL_BRIGHTEST = 230.0
 ENROLL_MAX_YAW = 0.45
 
+# Live cameras. Below the floor there is too little detail to match. Between the floor and
+# LIVE_CLEAR_FACE a face is "far": it can be named, but only after several frames agree, and it is
+# never reported as unrecognized or uncertain.
+LIVE_FACE_FLOOR = 20
+LIVE_CLEAR_FACE = 32
+
 REASON_TEXT = {
     "NO_FACE": "Look into the guide",
     "MULTIPLE_FACES": "One person only",
@@ -72,7 +78,7 @@ class QualityReport:
         """
         if "LANDMARKS_UNRELIABLE" in self.issues:
             return False
-        if self.face_size < max(32, int(min_face_size * 0.5)):
+        if self.face_size < max(LIVE_FACE_FLOOR, int(min_face_size * 0.45)):
             return False
         # Never demand more detector confidence than the organization asked for, and never
         # let a strict enrollment-style cutoff throw away a clear but distant face.

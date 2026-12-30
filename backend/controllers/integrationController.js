@@ -7,6 +7,8 @@ const { ensureEyeLinkCode } = require('../services/eyeLinkCode');
 const dayjs = require('dayjs');
 const { tenantStanding, standingsByMobile, mobileDigits } = require('../services/eyeStanding');
 const { rentStanding } = require('../services/gateRules');
+const { faceCountComplete } = require('../services/vitaEyeGate');
+const staffEye = require('../services/staffEye');
 
 const ACTIVE_TENANT = { [Op.in]: ['active', 'pending'] };
 
@@ -99,6 +101,7 @@ async function loadTenants(hostel, where, limit) {
   return tenants.map((tenant) => {
     const user = byId.get(tenant.user_id);
     return {
+      personType: 'resident',
       stayTenantId: tenant.id,
       name: tenantName(tenant, user),
       roomNumber: tenant.room?.room_number || '',
@@ -121,6 +124,7 @@ async function standingsVersion(hostel, ctx, queryKey) {
   const userIds = [...new Set(tenantUsers.map((row) => row.user_id).filter(Boolean))];
   const userStamp = userIds.length ? await User.max('updatedAt', { where: { id: userIds } }) : null;
   const day = dayjs().format('YYYY-MM-DD');
+  const staff = await staffEye.staffRows(hostel);
   return etagOf([
     hostel.id,
     day,
@@ -131,6 +135,7 @@ async function standingsVersion(hostel, ctx, queryKey) {
     stampOf(enrollStamp),
     stampOf(updatedAtOf(hostel)),
     hostel.require_vita_eye_before_gate ? '1' : '0',
+    staff.map((row) => `${row.stayStaffId}:${row.updatedAt}:${row.status}:${row.faceCountInStay}`).join(','),
     queryKey,
   ]);
 }
@@ -163,8 +168,14 @@ exports.tenants = async (req, res, next) => {
     const hostel = await findHostel(req.params.code);
     if (!hostel) return unknownCode(res);
 
+    // Vita Eye asks for staff by name. An older Vita Eye does not, and still gets tenants only.
+    const withStaff = req.query.include === 'staff';
     const mobile = mobileDigits(req.query.mobile);
     if (mobile) {
+      const staff = withStaff ? await staffEye.staffByMobile(hostel, mobile) : null;
+      const staffHit = staff
+        ? [{ personType: 'staff', stayTenantId: null, stayStaffId: staff.stayStaffId, name: staff.name, roomNumber: '', role: staff.role, mobile: staff.mobile }]
+        : [];
       const phoneUsers = await User.findAll({
         where: { phone: { [Op.like]: `%${mobile}%` } },
         attributes: ['id', 'phone'],
@@ -173,9 +184,9 @@ exports.tenants = async (req, res, next) => {
       const userIds = phoneUsers
         .filter((user) => mobileDigits(user.phone) === mobile)
         .map((user) => user.id);
-      if (!userIds.length) return success(res, []);
+      if (!userIds.length) return success(res, staffHit);
       const rows = await loadTenants(hostel, { user_id: { [Op.in]: userIds } }, 5);
-      return success(res, rows.filter((row) => mobileDigits(row.mobile) === mobile));
+      return success(res, [...rows.filter((row) => mobileDigits(row.mobile) === mobile), ...staffHit]);
     }
 
     const q = String(req.query.q || '').trim();
@@ -194,7 +205,7 @@ exports.tenants = async (req, res, next) => {
         ...(userIds.length ? [{ user_id: { [Op.in]: userIds } }] : []),
       ],
     }, 20);
-    return success(res, rows);
+    return success(res, withStaff ? [...rows, ...await staffEye.listStaff(hostel, { q: safe })] : rows);
   } catch (err) {
     next(err);
   }
@@ -228,6 +239,7 @@ exports.standings = async (req, res, next) => {
     const since = parsed.since;
 
     let tenantIds = null;
+    const staffRows = await staffEye.staffRows(hostel);
     if (since) {
       const sinceWhere = { updatedAt: { [Op.gt]: since } };
       const [changedTenants, changedInvoices, changedPasses, scopedTenants] = await Promise.all([
@@ -257,7 +269,8 @@ exports.standings = async (req, res, next) => {
       const seedPhones = seedUsers.length
         ? await User.findAll({ where: { id: seedUsers }, attributes: ['id', 'phone'] })
         : [];
-      const mobiles = new Set(seedPhones.map((user) => mobileDigits(user.phone)).filter(Boolean));
+      const changedStaff = staffRows.filter((row) => stampOf(row.updatedAt) > since.getTime());
+      const mobiles = new Set([...seedPhones.map((user) => mobileDigits(user.phone)), ...changedStaff.map((row) => row.mobile)].filter(Boolean));
       if (mobiles.size) {
         const allUsers = hostelUserIds.length
           ? await User.findAll({ where: { id: hostelUserIds }, attributes: ['id', 'phone'] })
@@ -270,7 +283,7 @@ exports.standings = async (req, res, next) => {
         });
       }
       tenantIds = [...ids];
-      if (!tenantIds.length) {
+      if (!tenantIds.length && !changedStaff.length) {
         return success(res, {
           checkedAt: new Date().toISOString(),
           version: etag,
@@ -345,7 +358,7 @@ exports.standings = async (req, res, next) => {
         ...passesFor.map((pass) => updatedAtOf(pass)),
       );
       const enroll = enrollOf.get(tenant.id);
-      const vitaEyeEnrolled = Number(enroll?.vita_eye_face_count) >= 5;
+      const vitaEyeEnrolled = faceCountComplete(enroll?.vita_eye_face_count);
       return {
         stayTenantId: tenant.id,
         name: tenantName(tenant, user),
@@ -359,7 +372,7 @@ exports.standings = async (req, res, next) => {
         ...restricted,
       };
     });
-    let standings = standingsByMobile(rows);
+    let standings = staffEye.mergeStandings(standingsByMobile(rows), staffRows);
     if (since) {
       const sinceMs = since.getTime();
       standings = standings.filter((row) => !row.updatedAt || stampOf(row.updatedAt) > sinceMs);
@@ -405,12 +418,30 @@ exports.recordEnrollment = async (req, res, next) => {
         });
       }
     }
-    if (!tenant || (ctx.isolated ? false : Number(tenant.hostel_id) !== Number(hostel.id))) {
-      return linkError(res, 'Tenant not found', 404, 'tenant_not_found');
-    }
+    if (tenant && !ctx.isolated && Number(tenant.hostel_id) !== Number(hostel.id)) tenant = null;
+    const staff = mobile ? await staffEye.staffByMobile(hostel, mobile) : null;
+    if (!tenant && !staff) return linkError(res, 'Tenant not found', 404, 'tenant_not_found');
     const { encryptEmbedding } = require('../services/faceCrypto');
     const { FaceEnrollment } = require('../models');
     const cipher = encryptEmbedding(embedding);
+    if (staff) {
+      const count = Math.max(0, Number(req.body?.faceCount ?? req.body?.face_count) || 0);
+      const saved = await staffEye.saveStaffFace(hostel, staff.stayStaffId, {
+        cipher, faceCount: count, modelName: req.body?.modelName, modelVersion: req.body?.modelVersion,
+      });
+      if (!tenant) {
+        // Vita Eye starts everyone as active, so send the current standing in case the gate holds them.
+        require('../services/vitaEyeOutbox').emitStaffEvent(hostel.id, staff.stayStaffId).catch(() => {});
+        return success(res, {
+          recorded: true,
+          enrollmentId: saved.id,
+          personType: 'staff',
+          personId: staff.stayStaffId,
+          faceCount: count,
+          complete: faceCountComplete(count),
+        });
+      }
+    }
     const now = new Date();
     let row = await FaceEnrollment.findOne({
       where: { hostel_id: hostel.id, person_type: 'resident', person_id: tenant.id },
@@ -421,7 +452,7 @@ exports.recordEnrollment = async (req, res, next) => {
       model_version: req.body?.modelVersion || null,
       embed_provider: 'vita-eye',
       vita_eye_face_count: faceCount,
-      vita_eye_enrolled_at: faceCount >= 5 ? now : null,
+      vita_eye_enrolled_at: faceCountComplete(faceCount) ? now : null,
     };
     if (row) {
       await row.update({ embedding_cipher: cipher, consent_at: row.consent_at || now, ...engine });
@@ -453,7 +484,7 @@ exports.recordEnrollment = async (req, res, next) => {
       enrollmentId: row.id,
       personId: tenant.id,
       faceCount,
-      complete: faceCount >= 5,
+      complete: faceCountComplete(faceCount),
     });
   } catch (err) {
     next(err);
@@ -471,6 +502,19 @@ exports.tenant = async (req, res, next) => {
     const rows = await loadTenants(hostel, { id: stayTenantId }, 1);
     if (!rows.length) return linkError(res, 'That tenant is not in this hostel', 404, 'tenant_not_found');
     return success(res, rows[0]);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.staffMember = async (req, res, next) => {
+  try {
+    const hostel = await findHostel(req.params.code);
+    if (!hostel) return unknownCode(res);
+    const id = Number(req.params.staffId);
+    const [row] = Number.isInteger(id) && id > 0 ? await staffEye.listStaff(hostel, { id }) : [];
+    if (!row) return linkError(res, 'That staff member is not in this hostel', 404, 'staff_not_found');
+    return success(res, row);
   } catch (err) {
     next(err);
   }

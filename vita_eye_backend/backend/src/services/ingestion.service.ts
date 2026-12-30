@@ -179,8 +179,8 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
     let names = new Map<string, string>();
     const ids = [...new Set(result.faces.map((f) => f.personId).filter((x): x is string => !!x))];
     if (ids.length && ctx.permissions.has('persons:view')) {
-      const persons = await RegisteredPerson.findAll({ where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId }, attributes: ['id', 'personName'] });
-      names = new Map(persons.map((p) => [p.id, p.personName]));
+      const persons = await RegisteredPerson.findAll({ where: { id: { [Op.in]: ids }, organizationId: ctx.organizationId }, attributes: ['id', 'personName', 'status'] });
+      names = new Map(persons.map((p) => [p.id, p.status === 'SUSPENDED' ? `${p.personName} · Suspended` : p.personName]));
     }
     const faces = result.faces.map((f) => {
       const personId = f.label === 'KNOWN' ? f.personId : null;

@@ -26,8 +26,13 @@ async function main() {
   const server = http.createServer(app);
   const io = createSocketServer(server);
 
-  const workers = [startNotificationWorker(), startMaintenanceWorker()];
-  await scheduleMaintenance();
+  const workers = [startNotificationWorker()];
+  if (env.BACKGROUND_SYNC_ENABLED) {
+    workers.push(startMaintenanceWorker());
+    await scheduleMaintenance();
+  } else {
+    logger.warn('BACKGROUND_SYNC_ENABLED is false. Vita Stay status sync, camera health and retention are left to the live server.');
+  }
 
   server.listen(env.BACKEND_PORT, env.BACKEND_HOST, () => logger.info(`VITA EYE API listening on http://${env.BACKEND_HOST}:${env.BACKEND_PORT}`));
   startLocalLanPortDiscover();

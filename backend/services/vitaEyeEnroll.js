@@ -74,10 +74,7 @@ const loadPerson = async (hostel, personType, personId) => {
   if (!staff || Number(staff.hostel_id) !== Number(hostel.id)) {
     httpError(422, 'Person is not staff of this PG');
   }
-  const name = [staff.user?.first_name, staff.user?.last_name].filter(Boolean).join(' ')
-    || staff.employee_id
-    || `Staff ${staff.id}`;
-  return { id: staff.id, name, status: staff.status };
+  return { id: staff.id, name: require('./staffEye').staffName(staff), status: staff.status };
 };
 
 const toPublic = (row, personName) => ({

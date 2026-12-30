@@ -14,7 +14,8 @@ from app.models.schemas import Policy
 from app.pipelines.classifier import classify
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
 from app.services.face_engine import FaceEngine
-from app.services.gallery import GalleryStore
+from app.services.gallery import Gallery, GalleryStore
+from app.services.quality import LIVE_CLEAR_FACE
 
 
 SCENE_MAX_SIDE = 1920
@@ -104,7 +105,7 @@ class RecognitionPipeline:
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
-                    events.append(self._event(gone, decision, gone.last_seen, policy))
+                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery))
             tracks = tracker.assign(
                 [f.bbox for f, *_ in analysed],
                 now,
@@ -113,7 +114,8 @@ class RecognitionPipeline:
             )
             matched = []
             for (f, q, ok, emb), track in zip(analysed, tracks):
-                person_id, best, second = gallery.match(emb) if emb is not None else (None, None, None)
+                probe = track.fused_embedding(emb, q.score, now) if emb is not None else None
+                person_id, best, second = gallery.match(probe) if probe is not None else (None, None, None)
                 label = classify(ok, best, second, policy, gallery.person_count)
                 matched.append(
                     {
@@ -151,6 +153,8 @@ class RecognitionPipeline:
                 q = item["quality"]
                 label = item["label"]
                 track = item["track"]
+                if item["ok"] and min(f.bbox[2], f.bbox[3]) < LIVE_CLEAR_FACE:
+                    label = track.confirm_far(label, item["person_id"])
                 person_id = item["person_id"] if label == "KNOWN" else None
                 track.observations.append(
                     Observation(
@@ -162,7 +166,8 @@ class RecognitionPipeline:
                         embedding=item["embedding"],
                     )
                 )
-                if policy.capture_evidence and item["ok"] and label != "KNOWN" and q.score > track.best_quality:
+                wants_photo = label != "KNOWN" or gallery.is_suspended(person_id)
+                if policy.capture_evidence and item["ok"] and wants_photo and q.score > track.best_quality:
                     # Keep a reference only; JPEG encoding is deferred until an event is emitted.
                     track.best_quality = q.score
                     track.evidence_frame = img
@@ -170,7 +175,7 @@ class RecognitionPipeline:
 
                 decision = tracker.evaluate(track, policy, now)
                 if decision:
-                    events.append(self._event(track, decision, now, policy))
+                    events.append(self._event(track, decision, now, policy, gallery))
 
                 display, disp_person, disp_sim = track.display_label()
                 # The live box stays on "Verifying" only until this track is confirmed.
@@ -193,13 +198,16 @@ class RecognitionPipeline:
         h, w = img.shape[:2]
         return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}
 
-    def _event(self, track: Track, decision: Decision, at: float, policy: Policy) -> dict:
+    def _event(self, track: Track, decision: Decision, at: float, policy: Policy, gallery: Gallery) -> dict:
         scene = face = None
-        if policy.capture_evidence and decision.event_type != "KNOWN" and track.evidence_frame is not None and track.evidence_bbox is not None:
+        # Photos of registered people are never taken, except for someone suspended in Vita Stay.
+        wants_photo = decision.event_type != "KNOWN" or gallery.is_suspended(decision.person_id)
+        if policy.capture_evidence and wants_photo and track.evidence_frame is not None and track.evidence_bbox is not None:
             scene = base64.b64encode(_scene_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
             face = base64.b64encode(_closeup_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
         track.evidence_frame = None
         track.evidence_bbox = None
+        track.best_quality = -1.0
         return {
             "trackId": track.id,
             "eventType": decision.event_type,

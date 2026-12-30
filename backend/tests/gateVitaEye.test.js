@@ -2,6 +2,7 @@ const {
   decideResidentAccess,
   enableBlockReason,
   faceCountComplete,
+  isVitaEyeHoldReason,
   residentSyncOrder,
   ruleActive,
   VITA_EYE_HOLD_REASON,
@@ -13,11 +14,21 @@ const rentHold = { state: 'hold', due: '2026-11-05', owing: 8000, payBy: null };
 const rentClear = { state: 'clear', due: null, owing: 0, payBy: null };
 
 describe('Vita Eye before gate access', () => {
-  test('five accepted faces count as complete enrollment', () => {
-    expect(VITA_EYE_FACE_MIN).toBe(5);
-    expect(faceCountComplete(4)).toBe(false);
+  test('any three accepted faces count as complete enrollment', () => {
+    expect(VITA_EYE_FACE_MIN).toBe(3);
+    expect(faceCountComplete(2)).toBe(false);
+    expect(faceCountComplete(3)).toBe(true);
     expect(faceCountComplete(5)).toBe(true);
     expect(faceCountComplete(null)).toBe(false);
+  });
+
+  test('holds saved with the older 5-face wording are still Vita Eye holds, not manual ones', () => {
+    const old = 'Vita Eye 5-face enrollment required before gate access';
+    for (const reason of [old, VITA_EYE_HOLD_REASON]) {
+      expect(isVitaEyeHoldReason(reason)).toBe(true);
+      expect(isManualHoldReason(reason)).toBe(false);
+    }
+    expect(isVitaEyeHoldReason('Manually restricted by management')).toBe(false);
   });
 
   test('the stored rule is ignored when Vita Eye entitlement has lapsed', () => {
@@ -41,7 +52,7 @@ describe('Vita Eye before gate access', () => {
     expect(decision.hold_flags.vita_eye).toBe(true);
   });
 
-  test('a resident with 5-face Vita Eye enrollment stays open when rent is clear', () => {
+  test('a resident with a complete Vita Eye enrollment stays open when rent is clear', () => {
     const decision = decideResidentAccess({
       tenantStatus: 'active',
       rent: rentClear,

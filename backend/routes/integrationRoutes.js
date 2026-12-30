@@ -60,6 +60,7 @@ router.get('/:code', controller.hostel);
 router.get('/:code/tenants', controller.tenants);
 router.get('/:code/standings', controller.standings);
 router.get('/:code/tenants/:tenantId', controller.tenant);
+router.get('/:code/staff/:staffId', controller.staffMember);
 router.post('/:code/enrollments', controller.recordEnrollment);
 
 module.exports = router;

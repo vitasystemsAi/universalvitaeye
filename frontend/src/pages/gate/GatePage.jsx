@@ -360,7 +360,7 @@ const GatePage = () => {
             label="Require Vita Eye before Gate Access"
           />
           <Typography variant="body2" color="text.secondary">
-            Tenants must complete 5-angle Vita Eye enrollment before gate access is allowed on eSSL.
+            Tenants must complete Vita Eye enrollment (straight, left and right face angles) before gate access is allowed on eSSL.
           </Typography>
           {eyeGate?.warning && (
             <Alert severity="warning" sx={{ mt: 1 }}>{eyeGate.warning}</Alert>

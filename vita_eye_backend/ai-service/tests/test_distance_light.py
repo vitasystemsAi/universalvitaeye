@@ -121,3 +121,8 @@ def test_phone_and_plant_are_not_faces():
 def test_extreme_profile_is_not_matched():
     report = _report(face_size=120, detection_score=0.95, score=0.7, pose_yaw=0.72, issues=["POSE_NOT_FRONTAL"])
     assert report.identifiable(64, 0.85) is False
+
+
+def test_far_face_is_matched_and_floor_still_applies():
+    assert _report(face_size=24).identifiable(48, 0.7) is True
+    assert _report(face_size=19).identifiable(40, 0.7) is False

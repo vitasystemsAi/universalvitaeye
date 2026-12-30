@@ -217,3 +217,54 @@ def test_observations_outside_window_are_ignored():
     (track,) = tr.assign([BOX], 2.0, P)
     track.observations.append(Observation(20.0, "KNOWN", "p1", 0.6, 0.8, None))
     assert tr.evaluate(track, P, 20.0) is None
+
+
+QUICK = Policy(temporal_min_frames=1, temporal_window_sec=2, temporal_agreement=0.7)
+
+
+def step(tracker, label, t, person=None, sim=0.3, emb=None):
+    (track,) = tracker.assign([BOX], t, QUICK)
+    track.observations.append(Observation(t, label, person, sim, 0.8, emb))
+    return track, tracker.evaluate(track, QUICK, t)
+
+
+def test_one_blurred_frame_is_not_reported_as_uncertain():
+    tr = CameraTracker()
+    assert step(tr, "UNCERTAIN", 0.0)[1] is None
+    assert step(tr, "UNCERTAIN", 0.1)[1] is None
+    decision = step(tr, "UNCERTAIN", 0.2)[1]
+    assert decision is not None and decision.event_type == "UNCERTAIN" and decision.frames_observed == 3
+
+
+def test_clear_registered_match_is_still_immediate():
+    decision = step(CameraTracker(), "KNOWN", 0.0, "p1", sim=0.45)[1]
+    assert decision is not None and decision.person_id == "p1"
+
+
+def test_person_recognised_closer_up_is_reported_after_an_uncertain_event():
+    tr = CameraTracker()
+    for i in range(3):
+        step(tr, "UNCERTAIN", i / 10)
+    assert step(tr, "KNOWN", 0.3, "p1", sim=0.5)[1] is None
+    assert step(tr, "KNOWN", 0.4, "p1", sim=0.5)[1] is None
+    decision = step(tr, "KNOWN", 0.5, "p1", sim=0.5)[1]
+    assert decision is not None and decision.event_type == "KNOWN" and decision.person_id == "p1"
+    assert step(tr, "KNOWN", 0.6, "p1", sim=0.5)[1] is None
+
+
+def test_fused_frames_are_closer_to_the_person_than_one_noisy_frame():
+    rng = np.random.default_rng(5)
+    person = unit(11)
+    noisy = [person + 0.07 * rng.normal(size=128).astype(np.float32) for _ in range(5)]
+    noisy = [v / np.linalg.norm(v) for v in noisy]
+    tr = CameraTracker()
+    for i, v in enumerate(noisy[:-1]):
+        track, _ = step(tr, "UNCERTAIN", i / 10, emb=v)
+    fused = track.fused_embedding(noisy[-1], 0.8, 0.4)
+    assert float(fused @ person) > float(noisy[-1] @ person) + 0.1
+
+
+def test_another_persons_frame_is_not_fused():
+    a, b = unit(1), unit(2)
+    track, _ = step(CameraTracker(), "UNCERTAIN", 0.0, emb=b)
+    assert float(track.fused_embedding(a, 0.8, 0.1) @ a) > 0.999

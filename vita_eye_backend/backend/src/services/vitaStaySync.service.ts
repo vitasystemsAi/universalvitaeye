@@ -1,13 +1,15 @@
 import { Op } from 'sequelize';
+import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { FaceTemplate, Organization, RegisteredPerson } from '../models';
 import { cipher, templateAad } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { bumpGalleryVersion } from './gallery.service';
 import { syncPolicyToStreams } from './ingestion.service';
+import { rememberSuspension } from './suspensionReason';
 import { runInTenant } from './tenancy.service';
 import { fetchStayStandings, notifyStayEnrollment, type StayStanding } from './vitaStayLink';
-import { mobileDigits } from './vitaStayLinkCode';
+import { mobileDigits, stayPlace } from './vitaStayLinkCode';
 
 async function galleryChanged(organizationId: string) {
   try {
@@ -84,6 +86,7 @@ export async function listStayEnrollments(hostelId: number | null, code: string 
 }
 
 export async function applyStayStandings(orgId: string, standings: StayStanding[]) {
+  if (!env.BACKGROUND_SYNC_ENABLED) return { updated: 0, statusChanged: 0 };
   let changed = 0;
   await runInTenant(orgId, async () => {
     for (const row of standings) {
@@ -91,9 +94,10 @@ export async function applyStayStandings(orgId: string, standings: StayStanding[
       if (!mobile) continue;
       const person = await RegisteredPerson.findOne({ where: { organizationId: orgId, referenceId: mobile } });
       if (!person) continue;
+      await rememberSuspension(person.id, row.status, row.reason);
       const patch: { personName?: string; department?: string | null; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {};
       if (row.name) patch.personName = String(row.name).slice(0, 160);
-      if (row.roomNumber !== undefined) patch.department = String(row.roomNumber || '').slice(0, 120) || null;
+      if (row.roomNumber !== undefined) patch.department = stayPlace(row) || null;
       if (row.status && person.status !== row.status) {
         patch.status = row.status;
         patch.statusChangedAt = new Date();

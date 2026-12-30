@@ -14,7 +14,7 @@ import { Button, Card, ConfirmDialog, ErrorBanner, Input, KeyValue, LoadingBlock
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDateTime, humanize } from '@/lib/format';
+import { fmtDateTime, humanize, isStaffPlace } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import type { EventSummary, PersonDetail, PersonStatus } from '@/lib/types';
 
@@ -80,7 +80,7 @@ function PersonDetailView() {
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             <span className="font-mono">{tenant ? `Mobile ${p.referenceId}` : p.referenceId}</span>
-            {tenant && <span>Room {p.department ?? '—'}</span>}
+            {tenant && <span>{isStaffPlace(p.department) ? p.department : `Room ${p.department ?? '—'}`}</span>}
             <PersonStatusBadge status={p.status} />
             <EnrollmentBadge status={p.enrollmentStatus} />
           </span>
@@ -147,7 +147,7 @@ function PersonDetailView() {
           <div className="p-5">
             <KeyValue
               items={[
-                [tenant ? 'Room number' : 'Department', p.department ?? '—'],
+                [tenant ? (isStaffPlace(p.department) ? 'Works as' : 'Room number') : 'Department', p.department ?? '—'],
                 ['Status since', fmtDateTime(p.statusChangedAt)],
                 ['Registered', fmtDateTime(p.createdAt)],
                 ['Legal basis', p.legalBasis ? humanize(p.legalBasis) : 'Not recorded'],
@@ -209,7 +209,7 @@ function PersonDetailView() {
         />
       </Modal>
 
-      <Modal open={enrolling} onClose={() => setEnrolling(false)} title={`Enroll face — ${p.personName}`} size="xl">
+      <Modal open={enrolling} onClose={() => setEnrolling(false)} title={`Enroll face — ${p.personName}`} size="2xl">
         <EnrollmentPanel
           person={p}
           onEnrolled={(np) => {

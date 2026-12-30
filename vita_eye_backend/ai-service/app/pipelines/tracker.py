@@ -40,12 +40,25 @@ NAME_SWITCH_FRAMES = 3
 CROSS_GAIN = 0.35
 CROSS_ACCEPT = 0.50
 CROSS_KEEP = 0.45
+# One blurred CCTV frame is not enough to say "uncertain" or "unrecognized". A clear registered
+# match is still confirmed at once; anything else waits for this many usable frames, the
+# temporal window, or the person leaving, whichever comes first.
+NON_MATCH_MIN_FRAMES = 3
+# Frames of one pass are averaged before matching. Averaging cancels blur and compression noise.
+FUSE_FRAMES = 8
+FUSE_WINDOW_SEC = 3.0
+# A past frame that does not resemble the current face belongs to somebody else on a reused track.
+FUSE_MIN_SIMILARITY = 0.35
+# A far face is named only when this many frames in a row give the same registered person.
+FAR_NAME_FRAMES = 3
+# Observations that never vote: an unusable face, and a far face that is not named yet.
+NOT_VOTING = frozenset({"LOW_QUALITY", "FAR"})
 
 
 @dataclass
 class Observation:
     t: float
-    label: str  # KNOWN | UNKNOWN | UNCERTAIN | LOW_QUALITY
+    label: str  # KNOWN | UNKNOWN | UNCERTAIN | LOW_QUALITY | FAR
     person_id: Optional[str]
     similarity: Optional[float]
     quality: float
@@ -69,11 +82,37 @@ class Track:
     last_seen: float
     observations: deque = field(default_factory=lambda: deque(maxlen=60))
     emitted: bool = False
+    emitted_known: bool = False
     suppressed: bool = False
     best_quality: float = -1.0
     evidence_frame: Optional[np.ndarray] = None
     evidence_bbox: Optional[tuple[int, int, int, int]] = None
     shown_person_id: Optional[str] = None
+    far_person_id: Optional[str] = None
+    far_frames: int = 0
+
+    def confirm_far(self, label: str, person_id: Optional[str]) -> str:
+        """Label for a face too small to trust from one frame: KNOWN once enough frames agree, else FAR."""
+        if label != "KNOWN" or not person_id:
+            self.far_person_id, self.far_frames = None, 0
+            return "FAR"
+        self.far_frames = self.far_frames + 1 if person_id == self.far_person_id else 1
+        self.far_person_id = person_id
+        return "KNOWN" if self.far_frames >= FAR_NAME_FRAMES else "FAR"
+
+    def fused_embedding(self, embedding: np.ndarray, quality: float, now: float) -> np.ndarray:
+        """Quality-weighted mean of this face and the recent frames of the same pass."""
+        total = embedding * max(quality, 0.05)
+        used = 1
+        for obs in reversed(self.observations):
+            if used >= FUSE_FRAMES or now - obs.t > FUSE_WINDOW_SEC:
+                break
+            if obs.embedding is None or float(obs.embedding @ embedding) < FUSE_MIN_SIMILARITY:
+                continue
+            total = total + obs.embedding * max(obs.quality, 0.05)
+            used += 1
+        norm = float(np.linalg.norm(total))
+        return (total / norm).astype(np.float32) if norm > 0 else embedding
 
     def appearance(self) -> Optional[np.ndarray]:
         """Unit mean of the recent embeddings on this track, used to keep a name on the right face."""
@@ -93,10 +132,10 @@ class Track:
         replace that name with someone else's; the overlay stays Uncertain until the new
         person wins three frames in a row.
         """
-        recent = [o for o in self.observations if o.label != "LOW_QUALITY"][-8:]
+        recent = [o for o in self.observations if o.label not in NOT_VOTING][-8:]
         if not recent:
-            last = self.observations[-1] if self.observations else None
-            return ("LOW_QUALITY" if last else "PENDING"), None, None
+            unusable = bool(self.observations) and all(o.label == "LOW_QUALITY" for o in self.observations)
+            return ("LOW_QUALITY" if unusable else "PENDING"), None, None
         votes = Counter((o.label, o.person_id if o.label == "KNOWN" else None) for o in recent)
         (label, person_id), _count = votes.most_common(1)[0]
         agreeing = [o for o in recent if o.label == label and (label != "KNOWN" or o.person_id == person_id)]
@@ -188,7 +227,12 @@ def _majority(usable: list[Observation]) -> tuple[str, Optional[str], float]:
 
 
 def _usable(track: Track, now: float, policy: Policy) -> list[Observation]:
-    return [o for o in track.observations if now - o.t <= policy.temporal_window_sec and o.label != "LOW_QUALITY"]
+    return [o for o in track.observations if now - o.t <= policy.temporal_window_sec and o.label not in NOT_VOTING]
+
+
+def track_tail(track: Track) -> list[Observation]:
+    """The latest usable frames, enough of them to put a name on a track."""
+    return [o for o in track.observations if o.label not in NOT_VOTING][-NAME_SWITCH_FRAMES:]
 
 
 def _strong_known(usable: list[Observation], policy: Policy) -> bool:
@@ -282,11 +326,15 @@ class CameraTracker:
         return [assigned[i] for i in range(len(bboxes))]
 
     def evaluate(self, track: Track, policy: Policy, now: float) -> Optional[Decision]:
-        if track.emitted:
+        if track.emitted_known or track.emitted and not self._recognised_later(track):
             return None
         usable = _usable(track, now, policy)
         if not usable:
             return None
+        if track.emitted:
+            # Reported as uncertain or unrecognized from a distance, then recognised closer up.
+            known = track_tail(track)
+            return self._decide(track, known, policy, now, final=True, observed=len(usable))
 
         # A registered match that is already very strong is confirmed from that frame,
         # even when earlier samples on the same pass had not named anyone yet.
@@ -297,8 +345,21 @@ class CameraTracker:
 
         if len(usable) < policy.temporal_min_frames:
             return None
+        label, _person, _ratio = _majority(usable)
+        waited = now - track.first_seen >= policy.temporal_window_sec
+        if label != "KNOWN" and len(usable) < NON_MATCH_MIN_FRAMES and not waited:
+            return None
         # Decide on this pass. Waiting for a second pass held doorway crossings on "Verifying".
         return self._decide(track, usable, policy, now, final=True)
+
+    @staticmethod
+    def _recognised_later(track: Track) -> bool:
+        tail = track_tail(track)
+        return (
+            len(tail) == NAME_SWITCH_FRAMES
+            and all(o.label == "KNOWN" and o.person_id for o in tail)
+            and len({o.person_id for o in tail}) == 1
+        )
 
     def finalize(self, track: Track, policy: Policy) -> Optional[Decision]:
         """Record a face that left the frame before the frame quota was filled.
@@ -331,6 +392,7 @@ class CameraTracker:
             sims = [o.similarity for o in agreeing if o.similarity is not None]
             confidence = float(np.mean(sims)) if sims else None
             track.emitted = True
+            track.emitted_known = label == "KNOWN"
             if label == "UNKNOWN" and self._recently_reported_unknown(agreeing, policy, now):
                 track.suppressed = True
                 return None

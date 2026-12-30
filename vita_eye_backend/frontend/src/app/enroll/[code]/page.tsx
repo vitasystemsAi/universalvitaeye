@@ -4,7 +4,7 @@ import { CheckCircle2, ScanFace } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components/Logo';
-import { FaceCapture, applyEnrollResults, enrollSession, type CapturedImage } from '@/components/persons/FaceCapture';
+import { FaceCapture, angleNames, applyEnrollResults, enrollSession, isUsablePhoto, missingAngles, type CapturedImage } from '@/components/persons/FaceCapture';
 import { Button, Field, Input } from '@/components/ui/primitives';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import type { EnrollImageResult } from '@/lib/types';
@@ -13,6 +13,8 @@ type HostelInfo = { hostelName: string; linkCode: string };
 type TenantInfo = {
   hostelName: string;
   name: string;
+  personType: 'resident' | 'staff';
+  role: string | null;
   roomNumber: string;
   mobile: string;
   alreadyEnrolled: boolean;
@@ -33,12 +35,20 @@ export default function PublicEnrollPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const failed = images.some((img) => img.check?.state === 'failed');
+  const [saved, setSaved] = useState(0);
+  const usable = images.filter(isUsablePhoto);
+  const missing = missingAngles(images);
 
   // A retake answers the last error, so it should not stay on screen.
   useEffect(() => {
-    if (images.length < 5) setError(null);
+    setError(null);
   }, [images.length]);
+
+  // The Staff page in Vita Stay opens this link with the person's mobile. It sits after the # so it stays out of server logs.
+  useEffect(() => {
+    const given = new URLSearchParams(window.location.hash.slice(1)).get('mobile')?.replace(/\D/g, '').slice(-10);
+    if (given && /^\d{10}$/.test(given)) setMobile(given);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,12 +94,8 @@ export default function PublicEnrollPage() {
 
   async function finish() {
     if (!tenant) return;
-    if (images.length !== 5) {
-      setError('Capture all five face angles: straight, left, right, chin up, and chin down.');
-      return;
-    }
-    if (failed) {
-      setError('Retake the photos marked in red, then finish. The others are kept.');
+    if (missing.length) {
+      setError(`Still required: ${angleNames(missing)}.`);
       return;
     }
     if (!consent) {
@@ -98,16 +104,17 @@ export default function PublicEnrollPage() {
     }
     setBusy(true);
     setError(null);
-    const submitted = images;
+    const submitted = usable;
     try {
       const form = new FormData();
       form.append('mobile', tenant.mobile);
       form.append('consentConfirmed', 'true');
       form.append('poses', submitted.map((img) => img.pose ?? '').join(','));
       for (const img of submitted) form.append('images', img.file, img.file.name);
-      await api.post<{ accepted: number }>(`/public/enroll/${code}`, form, {
+      const { data } = await api.post<{ accepted: number }>(`/public/enroll/${code}`, form, {
         headers: { 'X-Enroll-Session': enrollSession() },
       });
+      setSaved(data.accepted);
       setStep('done');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'ALREADY_ENROLLED') {
@@ -132,7 +139,7 @@ export default function PublicEnrollPage() {
           <Logo className="h-auto w-48" />
           <h1 className="mt-5 text-xl font-semibold text-ink-100">Face enrollment</h1>
           <p className="mt-1 max-w-xl text-sm text-ink-300">
-            {hostel ? `${hostel.hostelName}. Enter the mobile registered at the hostel, confirm your name, then capture five face angles.` : 'Open the hostel enrollment link to register your face.'}
+            {hostel ? `${hostel.hostelName}. Enter the mobile registered at the hostel, confirm your name, then capture your face from five angles.` : 'Open the hostel enrollment link to register your face.'}
           </p>
         </div>
 
@@ -147,7 +154,7 @@ export default function PublicEnrollPage() {
 
           {hostel && step === 'mobile' && (
             <form onSubmit={lookupMobile} className="space-y-4" noValidate>
-              <Field label="Mobile number" hint="Use the same mobile given at the hostel." htmlFor="enroll-mobile">
+              <Field label="Mobile number" hint="Tenants and staff: use the same mobile given at the hostel." htmlFor="enroll-mobile">
                 <Input
                   id="enroll-mobile"
                   inputMode="numeric"
@@ -177,8 +184,8 @@ export default function PublicEnrollPage() {
                   <dd className="mt-0.5 font-medium text-ink-100">{tenant.name}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-ink-400">Room</dt>
-                  <dd className="mt-0.5 font-medium text-ink-100">{tenant.roomNumber}</dd>
+                  <dt className="text-xs text-ink-400">{tenant.personType === 'staff' ? 'Works as' : 'Room'}</dt>
+                  <dd className="mt-0.5 font-medium text-ink-100">{tenant.personType === 'staff' ? tenant.role || 'Staff' : tenant.roomNumber}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-ink-400">Mobile</dt>
@@ -211,9 +218,9 @@ export default function PublicEnrollPage() {
           {hostel && step === 'capture' && tenant && (
             <div className="space-y-5">
               <p className="text-sm text-ink-300">
-                {tenant.name}, capture five angles: look straight, turn left, turn right, chin up, then chin down.
+                {tenant.name}, capture five angles: look straight, turn left, turn right, chin up, then chin down. Straight, left and right are required.
               </p>
-              <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} guidedUploads />
+              <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} />
               <label className="flex items-start gap-3 text-sm text-ink-200">
                 <input
                   type="checkbox"
@@ -228,7 +235,7 @@ export default function PublicEnrollPage() {
                   {error}
                 </p>
               )}
-              <Button className="w-full" loading={busy} disabled={images.length !== 5 || failed || !consent} onClick={() => void finish()}>
+              <Button className="w-full" loading={busy} disabled={missing.length > 0 || !consent} onClick={() => void finish()}>
                 Finish enrollment
               </Button>
             </div>
@@ -249,7 +256,7 @@ export default function PublicEnrollPage() {
               <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
               <h2 className="text-lg font-semibold text-ink-100">Enrollment complete</h2>
               <p className="text-sm text-ink-300">
-                {tenant.name}, all five face angles passed and are saved for {tenant.hostelName}. You can close this page.
+                {tenant.name}, {saved} face photos passed and are saved for {tenant.hostelName}. You can close this page.
               </p>
             </div>
           )}

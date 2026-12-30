@@ -6,7 +6,7 @@ import { AuditLog, FaceTemplate, Organization, RegisteredPerson, User, sequelize
 import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
-import { rejectionLog, retakeMessage, type EnrollResult } from '../utils/enrollPose';
+import { REQUIRED_POSES, missingPoses, rejectionLog, retakeMessage, type EnrollResult } from '../utils/enrollPose';
 import { embedFace, policyFrom, type EmbedResult, type FaceQuality, type PoseTarget } from './ai.client';
 import { audit } from './audit.service';
 import { bumpGalleryVersion, loadGallery, templateAad } from './gallery.service';
@@ -16,8 +16,8 @@ import { getSettings } from './settings.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
-import { fetchStayTenant, fetchStayTenants } from './vitaStayLink';
-import { mobileDigits, stayTenantReady } from './vitaStayLinkCode';
+import { fetchStayStaff, fetchStayTenant, fetchStayTenants } from './vitaStayLink';
+import { isStaffPlace, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { notifyStayOfEnrollment } from './vitaStaySync.service';
 
 const MAX_TEMPLATES_PER_PERSON = 10;
@@ -155,8 +155,10 @@ async function assertHostelTenant(
     details.push({ path: 'department', message: 'Room number is required' });
   }
   if (details.length) throw AppError.validation(details);
-  if (adding > 0 && org.capacity != null) {
-    const used = await RegisteredPerson.count({ where: { organizationId } });
+  // Capacity counts tenants. Staff do not take a bed.
+  if (adding > 0 && org.capacity != null && !isStaffPlace(input.department)) {
+    const people = await RegisteredPerson.findAll({ where: { organizationId }, attributes: ['id', 'department'] });
+    const used = people.filter((person) => !isStaffPlace(person.department)).length;
     if (exceedsCapacity(org.capacity, used, adding)) {
       const remaining = Math.max(0, org.capacity - used);
       throw AppError.conflict(`This exceeds the tenant capacity of ${org.capacity}. ${remaining} ${remaining === 1 ? 'tenant' : 'tenants'} remaining.`);
@@ -180,9 +182,12 @@ export async function searchStayTenants(ctx: AuthContext, q: string) {
   const byMobile = new Map(existing.map((person) => [person.referenceId, person.id]));
   return tenants.map((tenant) => {
     const mobile = mobileDigits(tenant.mobile);
-    const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
+    const gate = stayPersonReady(tenant);
     return {
+      personType: tenant.personType ?? 'resident',
       stayTenantId: tenant.stayTenantId,
+      stayStaffId: tenant.stayStaffId ?? null,
+      role: tenant.role ?? null,
       name: tenant.name,
       roomNumber: tenant.roomNumber,
       ready: gate.ready,
@@ -192,13 +197,17 @@ export async function searchStayTenants(ctx: AuthContext, q: string) {
   });
 }
 
-export async function createPersonFromStay(ctx: AuthContext, stayTenantId: number, ip: string | null) {
+export async function createPersonFromStay(
+  ctx: AuthContext,
+  from: { stayTenantId?: number; stayStaffId?: number },
+  ip: string | null,
+) {
   const code = await linkedStayCode(ctx.organizationId);
-  const tenant = await fetchStayTenant(code, stayTenantId);
+  const tenant = from.stayStaffId ? await fetchStayStaff(code, from.stayStaffId) : await fetchStayTenant(code, from.stayTenantId!);
   const mobile = mobileDigits(tenant.mobile);
-  const gate = stayTenantReady(tenant.mobile, tenant.roomNumber);
-  if (!gate.ready || !mobile) throw AppError.validation([{ path: 'stayTenantId', message: gate.blockedReason || 'This tenant cannot be enrolled yet' }]);
-  return createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: tenant.roomNumber.trim() }, ip, { fromStay: true });
+  const gate = stayPersonReady(tenant);
+  if (!gate.ready || !mobile) throw AppError.validation([{ path: from.stayStaffId ? 'stayStaffId' : 'stayTenantId', message: gate.blockedReason || 'This person cannot be enrolled yet' }]);
+  return createPerson(ctx, { personName: tenant.name, referenceId: mobile, department: stayPlace(tenant) }, ip, { fromStay: true });
 }
 
 export async function createPerson(
@@ -294,11 +303,17 @@ export interface EnrollFile {
   pose?: PoseTarget;
 }
 
+/** Without a straight photo, a left turn must not be judged against a right turn alone when a photo between them exists. */
+function mostCentral<T extends { result: EmbedResult }>(items: T[]): T {
+  const weakest = (item: T) => Math.min(...items.filter((other) => other !== item).map((other) => dot(item.result.embedding, other.result.embedding)));
+  return items.reduce((best, item) => (weakest(item) > weakest(best) ? item : best));
+}
+
 export async function enroll(
   ctx: AuthContext,
   id: string,
   files: EnrollFile[],
-  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean; minAccepted?: number },
+  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean; requireAngles?: boolean },
   ip: string | null,
 ) {
   const p = await findPerson(ctx, id);
@@ -346,13 +361,15 @@ export async function enroll(
     throw new AppError(400, 'FACE_QUALITY_REJECTED', 'No image met the enrollment quality requirements', { results });
   }
 
-  if (consent.minAccepted && accepted.length < consent.minAccepted) {
-    throw new AppError(400, 'FACE_QUALITY_REJECTED', retakeMessage(results), { results });
+  // Stored faces do not record their angle, so only a person who already has a full set may add single photos.
+  const missing = consent.requireAngles && existing < REQUIRED_POSES.length ? missingPoses(results) : [];
+  if (missing.length) {
+    throw new AppError(400, 'FACE_QUALITY_REJECTED', retakeMessage(missing), { results });
   }
 
-  // Every photo must be the same person. Compare against the straight photo (or the clearest one),
+  // Every photo must be the same person. Compare against the straight photo (or, without one, the photo closest to all the others),
   // and every pair, so a different face cannot hide behind one photo that happens to match the first.
-  const anchor = accepted.find((item) => item.file.pose === 'straight') ?? accepted.reduce((best, item) => (item.result.quality.score > best.result.quality.score ? item : best));
+  const anchor = accepted.find((item) => item.file.pose === 'straight') ?? mostCentral(accepted);
   const pairFloor = Math.max(0.4, settings.recognition.knownThreshold - 0.04);
   for (const item of accepted) {
     if (item === anchor) continue;
