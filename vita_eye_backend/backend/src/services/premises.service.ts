@@ -1,3 +1,4 @@
+import { isStaffPlace } from './vitaStayLinkCode';
 import type { Transaction } from 'sequelize';
 import { Op } from 'sequelize';
 import {
@@ -58,8 +59,10 @@ async function allocatedSeats(organizationId: string, exceptId?: string, transac
   return rows.filter((row) => row.id !== exceptId).reduce((sum, row) => sum + (row.seatLimit ?? 0), 0);
 }
 
-async function tenantCount(organizationId: string) {
-  return RegisteredPerson.count({ where: { organizationId } });
+/** Staff are registered for the cameras but do not take a bed. */
+export async function tenantCount(organizationId: string) {
+  const people = await RegisteredPerson.findAll({ where: { organizationId }, attributes: ['id', 'department'] });
+  return people.filter((person) => !isStaffPlace(person.department)).length;
 }
 
 async function committed(organizationId: string, master: MasterKind) {
@@ -150,7 +153,7 @@ export async function overview(ctx: AuthContext) {
     Bed.findAll({ where: { organizationId }, order: [['label', 'ASC']] }),
     EmployeeType.findAll({ where: { organizationId }, order: [['sortOrder', 'ASC'], ['name', 'ASC']] }),
     Department.findAll({ where: { organizationId }, order: [['name', 'ASC']] }),
-    type.master === 'tenants' ? RegisteredPerson.count({ where: { organizationId } }) : Promise.resolve(0),
+    type.master === 'tenants' ? tenantCount(organizationId) : Promise.resolve(0),
   ]);
   const floorName = new Map(floors.map((floor) => [floor.id, floor.name]));
   const roomCount = new Map<string, number>();

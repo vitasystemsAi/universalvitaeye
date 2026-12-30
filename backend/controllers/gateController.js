@@ -541,7 +541,7 @@ exports.setAccess = async (req, res, next) => {
       && !(await eyeGate.isVitaEyeEnrollmentComplete(pass.hostel_id, pass.person_id))
       && !ownerOverride
     ) {
-      return error(res, 'Vita Eye 5-face enrollment is required before gate access. Only the owner can override this hold.', 403);
+      return error(res, 'Vita Eye face enrollment is required before gate access. Only the owner can override this hold.', 403);
     }
     await pass.update({
       access,

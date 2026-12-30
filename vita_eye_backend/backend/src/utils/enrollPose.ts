@@ -3,6 +3,10 @@ import type { FaceQuality, PoseTarget } from '../services/ai.client';
 
 export const POSE_ORDER = ['straight', 'left', 'right', 'up', 'down'] as const satisfies readonly PoseTarget[];
 
+/** Five angles are guided. These must pass; the others are optional. Their number is VITA_EYE_FACE_MIN in Vita Stay. */
+export const REQUIRED_POSES = ['straight', 'left', 'right'] as const satisfies readonly PoseTarget[];
+export const MAX_ENROLL_FACES = POSE_ORDER.length;
+
 const POSE_LABEL: Record<PoseTarget, string> = {
   straight: 'look straight',
   left: 'turn left',
@@ -36,11 +40,14 @@ export interface EnrollResult {
   message?: string;
 }
 
-/** Tells the person which angles to retake, by name when the pose is known. */
-export function retakeMessage(results: EnrollResult[]): string {
-  const failed = results.filter((r) => !r.accepted);
-  const names = failed.map((r) => (r.pose ? POSE_LABEL[r.pose] : `photo ${r.index + 1}`));
-  return `Retake ${failed.length === 1 ? 'this angle' : 'these angles'}: ${names.join(', ')}. The other photos passed.`;
+/** Required angles with no accepted photo. */
+export function missingPoses(results: EnrollResult[]): PoseTarget[] {
+  return REQUIRED_POSES.filter((pose) => !results.some((r) => r.accepted && r.pose === pose));
+}
+
+/** Names the required angles still to be captured or retaken. */
+export function retakeMessage(missing: PoseTarget[]): string {
+  return `Straight, left and right photos are required. Still needed: ${missing.map((pose) => POSE_LABEL[pose]).join(', ')}.`;
 }
 
 /** Numbers and reason codes only. Never the photo, the embedding, the file name or the person's details. */

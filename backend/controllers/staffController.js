@@ -5,7 +5,12 @@ const { passwordFields } = require('../helpers/password');
 const { getPagination, getSort } = require('../utils/pagination');
 const { paginated } = require('../utils/response');
 
+const staffEye = require('../services/staffEye');
+const { assertHostelAccess, guardHostelRecord } = require('../helpers/hostelAccess');
+const logger = require('../config/logger');
+
 const base = createCrudController(Staff, {
+  afterList: staffEye.stampFaces,
   includes: [
     { model: User, as: 'user', attributes: { exclude: ['password'] } },
     { model: Hostel, as: 'hostel', attributes: ['id', 'name'] },
@@ -73,16 +78,96 @@ exports.getAll = async (req, res, next) => {
   return base.getAll(req, res, next);
 };
 exports.getById = base.getById;
-exports.update = async (req, res, next) => {
-  const sent = res.json.bind(res);
-  res.json = (body) => {
-    const staff = body?.data;
-    if (staff?.id) mirrorStaffToPg(staff).catch(() => {});
-    return sent(body);
-  };
-  return base.update(req, res, next);
+
+/** Staff belong to one PG. Another owner's staff are reported as missing. */
+exports.guardStaff = async (req, res, next, id) => {
+  try {
+    const staff = await Staff.findByPk(id, { attributes: ['id', 'hostel_id'] });
+    const access = await guardHostelRecord(req, staff, 'Staff');
+    return access.ok ? next() : error(res, access.message, access.status);
+  } catch (err) {
+    return next(err);
+  }
 };
-exports.remove = base.remove;
+
+const withLogin = (id) => Staff.findByPk(id, { attributes: staffEye.STAFF_ATTRIBUTES, include: [staffEye.userInclude()] });
+
+/** They no longer work at this PG: close the gate, delete the face here and switch it off in Vita Eye. */
+const endStaffAt = async (hostelId, staffId, previousMobile) => {
+  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const ctx = await getModelsForHostel(hostelId);
+  if (ctx.isolated && ctx.models?.Staff) await ctx.models.Staff.update({ status: 'inactive' }, { where: { id: staffId } });
+  await require('../services/vitaEyePrivacy').revokeStayForPerson({
+    hostelId, personType: 'staff', personId: staffId, reason: 'staff_left',
+  });
+  await require('../services/vitaEyeOutbox').emitStaffEvent(hostelId, staffId, { previousMobile });
+  await require('../services/gateSync').syncPerson(hostelId, 'staff', staffId);
+};
+
+const afterStaffSaved = async (before, staff) => {
+  if (Number(before.hostel_id) !== Number(staff.hostel_id)) await endStaffAt(before.hostel_id, staff.id, before.mobile);
+  await mirrorStaffToPg(staff);
+  if (staff.status !== 'active') {
+    await endStaffAt(staff.hostel_id, staff.id, before.mobile);
+    return;
+  }
+  const fresh = await withLogin(staff.id);
+  const previousMobile = staffEye.staffMobile(fresh) !== before.mobile ? before.mobile : null;
+  await require('../services/vitaEyeOutbox').emitStaffEvent(staff.hostel_id, staff.id, { previousMobile });
+  if (before.status !== 'active') await require('../services/gateSync').syncPerson(staff.hostel_id, 'staff', staff.id);
+};
+
+const logSkipped = (err) => logger.warn(`Staff gate and Vita Eye update skipped: ${err.message}`);
+
+exports.update = async (req, res, next) => {
+  try {
+    const staff = await withLogin(req.params.id);
+    if (!staff) return error(res, 'Staff not found', 404);
+    const { phone, hostel_id: hostelId } = req.body;
+    if (phone !== undefined && phone !== staff.phone) {
+      const phoneProblem = require('../utils/phone').phoneError(phone, 'Phone');
+      if (phoneProblem) return error(res, phoneProblem, 400);
+    }
+    if (hostelId !== undefined && Number(hostelId) !== Number(staff.hostel_id)) {
+      const access = await assertHostelAccess(req.user, hostelId);
+      if (!access.ok) return error(res, access.message, access.status);
+    }
+    const before = { hostel_id: staff.hostel_id, status: staff.status, mobile: staffEye.staffMobile(staff) };
+    const record = await Staff.findByPk(staff.id);
+    await record.update(req.body);
+    afterStaffSaved(before, record).catch(logSkipped);
+    return success(res, record, 'Updated successfully');
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.remove = async (req, res, next) => {
+  try {
+    const staff = await Staff.findByPk(req.params.id);
+    if (!staff) return error(res, 'Staff not found', 404);
+    await staff.destroy();
+    endStaffAt(staff.hostel_id, staff.id).catch(logSkipped);
+    return success(res, null, 'Deleted successfully');
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** Face enrollment for one staff member, by the mobile on their record. */
+exports.faceEnrollment = async (req, res, next) => {
+  try {
+    const staff = await withLogin(req.params.id);
+    if (!staff) return error(res, 'Staff not found', 404);
+    const hostel = await Hostel.findByPk(staff.hostel_id);
+    if (!hostel) return error(res, 'Hostel not found', 404);
+    // The link code is shown to the owner only, the same as on the hostel page.
+    const showCode = ['owner', 'super_admin'].includes(req.user.role);
+    return success(res, await staffEye.enrollmentInfo(hostel, staff, { showCode }));
+  } catch (err) {
+    next(err);
+  }
+};
 
 exports.create = async (req, res, next) => {
   try {
@@ -98,6 +183,8 @@ exports.create = async (req, res, next) => {
     } = req.body;
     const phoneProblem = require('../utils/phone').phoneError(phone, 'Phone');
     if (phoneProblem) return error(res, phoneProblem, 400);
+    const access = await assertHostelAccess(req.user, staffData.hostel_id);
+    if (!access.ok) return error(res, access.message, access.status);
 
     let userId = null;
     if (create_login) {
@@ -134,6 +221,8 @@ exports.create = async (req, res, next) => {
     });
     const result = await Staff.findByPk(staff.id, { include: ['user', 'hostel'] });
     await mirrorStaffToPg(result);
+    // Someone who worked here before is switched back on in Vita Eye.
+    require('../services/vitaEyeOutbox').emitStaffEvent(result.hostel_id, result.id).catch(logSkipped);
     return created(res, result, 'Staff created successfully');
   } catch (err) {
     next(err);

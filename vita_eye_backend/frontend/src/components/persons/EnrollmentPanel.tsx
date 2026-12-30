@@ -13,7 +13,7 @@ import { fmtPercent } from '@/lib/format';
 import { QUALITY_REASON_TEXT } from '@/lib/imageQuality';
 import type { EnrollImageResult, PersonDetail } from '@/lib/types';
 import { EnrolledFaces } from './EnrolledFaces';
-import { FaceCapture, applyEnrollResults, type CapturedImage } from './FaceCapture';
+import { FaceCapture, REQUIRED_POSES, angleNames, applyEnrollResults, isUsablePhoto, missingAngles, poseName, type CapturedImage } from './FaceCapture';
 
 const schema = z.object({
   legalBasis: z.enum(['CONSENT', 'EMPLOYMENT', 'LEGAL_OBLIGATION', 'LEGITIMATE_USE', 'OTHER']),
@@ -78,23 +78,26 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     },
   });
   const consentReference = watch('consentReference');
+  const usable = images.filter(isUsablePhoto);
+  // A person who already has a full set may add single photos, the same as on the server.
+  const required = !watch('replaceExisting') && person.templateCount >= REQUIRED_POSES.length ? [] : REQUIRED_POSES;
+  const missing = missingAngles(images, required);
+  const blocked = !usable.length || missing.length > 0;
 
   async function onSubmit(values: FormValues) {
     setServerError(null);
     setDuplicate(null);
     setResults(null);
-    if (!images.length) {
-      setServerError('Capture or upload at least one photo.');
+    if (blocked) {
+      setServerError(missing.length ? `Still required: ${angleNames(missing)}. A photo with a warning is not counted or stored.` : 'Capture or upload at least one good photo.');
       return;
     }
-    if (images.some((img) => img.quality?.warnings.length)) {
-      setServerError('Replace every photo that has a warning. A blurry, dark, or small enrollment is how one person later shows up under another name.');
-      return;
-    }
+    // Weak photos are left out: a blurry or dark enrollment is how one person later shows up under another name.
+    const submitted = usable;
     const form = new FormData();
-    images.forEach((img, i) => form.append('images', img.file, img.file.name || `image-${i}.jpg`));
-    const submittedIds = images.map((img) => img.id);
-    form.append('poses', images.map((img) => img.pose ?? '').join(','));
+    submitted.forEach((img, i) => form.append('images', img.file, img.file.name || `image-${i}.jpg`));
+    const submittedIds = submitted.map((img) => img.id);
+    form.append('poses', submitted.map((img) => img.pose ?? '').join(','));
     form.append('legalBasis', values.legalBasis);
     form.append('consentReference', values.consentReference);
     form.append('consentConfirmed', 'true');
@@ -136,7 +139,7 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     consentReference.trim().toLowerCase() !== person.referenceId.trim().toLowerCase();
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
+    <form onSubmit={handleSubmit(onSubmit)} className="@container space-y-4" noValidate>
       {inactive && <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">{holdReason}</p>}
       <div className="rounded-lg border border-ink-700 bg-ink-850/50 px-3 py-2 text-sm text-ink-200">
         <p>
@@ -148,139 +151,150 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
           Fill the oval in even light. The device checks quality first; the server only stores templates after pose and identity checks. Consent reference is paperwork only — it does not change whose face is stored.
         </p>
       </div>
-      <FaceCapture images={images} onChange={setImages} />
-
-      <div className="rounded-xl border border-ink-700 bg-ink-850/60 p-4">
-        <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-100">
-          <ShieldCheck className="h-4 w-4 text-brand-400" /> Legal basis &amp; consent
+      <div className="grid grid-cols-1 items-start gap-5 @4xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-w-0">
+          <FaceCapture images={images} onChange={setImages} required={required} />
         </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Field label="Legal basis" error={errors.legalBasis?.message}>
-            <Select {...register('legalBasis')}>
-              {LEGAL_BASIS.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Consent / authorization reference" error={errors.consentReference?.message} hint="e.g. signed consent form number or HR policy ID — not the person ID">
-            <Input placeholder="CONSENT-2026-0042" {...register('consentReference')} />
-          </Field>
-        </div>
-        {consentLooksLikeOtherId && (
-          <p className="mt-2 text-xs text-amber-200/90">
-            Consent reference differs from this person&apos;s ID ({person.referenceId}). That is fine for paperwork, but the face will still be stored under {person.referenceId}.
-          </p>
-        )}
-        <label className="mt-4 flex items-start gap-3 text-sm text-ink-200">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" {...register('consentConfirmed')} />
-          <span>
-            I confirm that a valid legal basis exists for processing this person&apos;s facial biometric data, that the individual has been informed of the purpose and retention, and that the reference above is on record (Digital Personal Data Protection Act, 2023 and applicable law).
-          </span>
-        </label>
-        {errors.consentConfirmed && <p className="mt-1 text-xs text-red-400">{errors.consentConfirmed.message}</p>}
-        {person.templateCount > 0 && (
-          <label className="mt-3 flex items-center gap-3 text-sm text-ink-200">
-            <input type="checkbox" className="h-4 w-4 accent-blue-600" {...register('replaceExisting')} />
-            Replace the {person.templateCount} existing template(s) instead of adding to them
-          </label>
-        )}
-      </div>
 
-      {serverError && (
-        <div className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm text-red-200" role="alert">
-          <p>{serverError}</p>
-          {duplicate && (
-            <div className="space-y-2 rounded-md border border-red-500/20 bg-ink-950/40 px-3 py-2 text-ink-200">
-              <p className="text-xs font-medium tracking-wide text-red-100 uppercase">What to do</p>
-              <ul className="list-disc space-y-1 pl-4 text-xs text-ink-300">
-                <li>
-                  If this is the same person, open the existing registration
-                  {duplicate.referenceId ? (
-                    <>
-                      {' '}
-                      (<span className="font-mono text-ink-100">{duplicate.referenceId}</span>)
-                    </>
-                  ) : null}{' '}
-                  and enroll or replace the face there.
-                </li>
-                <li>If this is a different person, retake clearer photos in even light — a blurry or off-angle shot can falsely match someone else.</li>
-                <li>If the other ID was enrolled by mistake, clear that person&apos;s face templates first, then enroll here.</li>
-              </ul>
-              {duplicate.matchedPersonId && (
-                <Link
-                  href={`/persons/${duplicate.matchedPersonId}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-300 underline-offset-2 hover:underline"
-                >
-                  Open matched registration{duplicate.referenceId ? ` (${duplicate.referenceId})` : ''}
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </Link>
-              )}
-              {!duplicate.matchedPersonId && duplicate.referenceId && (
-                <Link
-                  href={`/persons?search=${encodeURIComponent(duplicate.referenceId)}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-300 underline-offset-2 hover:underline"
-                >
-                  Search for {duplicate.referenceId}
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </Link>
-              )}
-              {duplicate.matchedPersonId && duplicate.matchedFaces?.length ? (
-                <div className="pt-1">
-                  <p className="mb-2 text-xs text-ink-300">
-                    Matching registration{duplicate.matchedPersonName ? `: ${duplicate.matchedPersonName}` : ''}
-                    {duplicate.referenceId ? ` (${duplicate.referenceId})` : ''}
-                  </p>
-                  <EnrolledFaces personId={duplicate.matchedPersonId} templates={duplicate.matchedFaces.map((face) => ({ ...face, modelName: '', modelVersion: '', qualityScore: face.qualityScore ?? null, createdAt: face.createdAt ?? '' }))} highlightId={duplicate.matchedTemplateId} />
+        <div className="min-w-0 space-y-4">
+          <div className="rounded-xl border border-ink-700 bg-ink-850/60 p-4">
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink-100">
+              <ShieldCheck className="h-4 w-4 text-brand-400" /> Legal basis &amp; consent
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 @4xl:grid-cols-1">
+              <Field label="Legal basis" error={errors.legalBasis?.message}>
+                <Select {...register('legalBasis')}>
+                  {LEGAL_BASIS.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Consent / authorization reference" error={errors.consentReference?.message} hint="e.g. signed consent form number or HR policy ID — not the person ID">
+                <Input placeholder="CONSENT-2026-0042" {...register('consentReference')} />
+              </Field>
+            </div>
+            {consentLooksLikeOtherId && (
+              <p className="mt-2 text-xs text-amber-200/90">
+                Consent reference differs from this person&apos;s ID ({person.referenceId}). That is fine for paperwork, but the face will still be stored under {person.referenceId}.
+              </p>
+            )}
+            <label className="mt-4 flex items-start gap-3 text-sm text-ink-200">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" {...register('consentConfirmed')} />
+              <span>
+                I confirm that a valid legal basis exists for processing this person&apos;s facial biometric data, that the individual has been informed of the purpose and retention, and that the reference above is on record (Digital Personal Data Protection Act, 2023 and applicable law).
+              </span>
+            </label>
+            {errors.consentConfirmed && <p className="mt-1 text-xs text-red-400">{errors.consentConfirmed.message}</p>}
+            {person.templateCount > 0 && (
+              <label className="mt-3 flex items-center gap-3 text-sm text-ink-200">
+                <input type="checkbox" className="h-4 w-4 accent-blue-600" {...register('replaceExisting')} />
+                Replace the {person.templateCount} existing template(s) instead of adding to them
+              </label>
+            )}
+          </div>
+
+          {serverError && (
+            <div className="space-y-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm text-red-200" role="alert">
+              <p>{serverError}</p>
+              {duplicate && (
+                <div className="space-y-2 rounded-md border border-red-500/20 bg-ink-950/40 px-3 py-2 text-ink-200">
+                  <p className="text-xs font-medium tracking-wide text-red-100 uppercase">What to do</p>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-ink-300">
+                    <li>
+                      If this is the same person, open the existing registration
+                      {duplicate.referenceId ? (
+                        <>
+                          {' '}
+                          (<span className="font-mono text-ink-100">{duplicate.referenceId}</span>)
+                        </>
+                      ) : null}{' '}
+                      and enroll or replace the face there.
+                    </li>
+                    <li>If this is a different person, retake clearer photos in even light — a blurry or off-angle shot can falsely match someone else.</li>
+                    <li>If the other ID was enrolled by mistake, clear that person&apos;s face templates first, then enroll here.</li>
+                  </ul>
+                  {duplicate.matchedPersonId && (
+                    <Link
+                      href={`/persons/${duplicate.matchedPersonId}`}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-300 underline-offset-2 hover:underline"
+                    >
+                      Open matched registration{duplicate.referenceId ? ` (${duplicate.referenceId})` : ''}
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
+                  {!duplicate.matchedPersonId && duplicate.referenceId && (
+                    <Link
+                      href={`/persons?search=${encodeURIComponent(duplicate.referenceId)}`}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-300 underline-offset-2 hover:underline"
+                    >
+                      Search for {duplicate.referenceId}
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
+                  {duplicate.matchedPersonId && duplicate.matchedFaces?.length ? (
+                    <div className="pt-1">
+                      <p className="mb-2 text-xs text-ink-300">
+                        Matching registration{duplicate.matchedPersonName ? `: ${duplicate.matchedPersonName}` : ''}
+                        {duplicate.referenceId ? ` (${duplicate.referenceId})` : ''}
+                      </p>
+                      <EnrolledFaces personId={duplicate.matchedPersonId} templates={duplicate.matchedFaces.map((face) => ({ ...face, modelName: '', modelVersion: '', qualityScore: face.qualityScore ?? null, createdAt: face.createdAt ?? '' }))} highlightId={duplicate.matchedTemplateId} />
+                    </div>
+                  ) : null}
+                  {typeof duplicate.similarity === 'number' && (
+                    <p className="text-[11px] text-ink-400">
+                      Match {Math.round(duplicate.similarity * 100)}%. A second registration is blocked only when the match is 50% or higher.
+                      {typeof duplicate.matchedImageIndex === 'number' ? ` Closest photo: image ${duplicate.matchedImageIndex + 1}.` : ''}
+                    </p>
+                  )}
                 </div>
-              ) : null}
-              {typeof duplicate.similarity === 'number' && (
-                <p className="text-[11px] text-ink-400">
-                  Match {Math.round(duplicate.similarity * 100)}%. A second registration is blocked only when the match is 50% or higher.
-                  {typeof duplicate.matchedImageIndex === 'number' ? ` Closest photo: image ${duplicate.matchedImageIndex + 1}.` : ''}
-                </p>
               )}
             </div>
           )}
-        </div>
-      )}
 
-      {results && (
-        <ul className="space-y-2">
-          {results.map((r) => (
-            <li key={r.index} className="flex items-start gap-3 rounded-lg border border-ink-700 bg-ink-850/60 px-3 py-2.5">
-              {r.accepted ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />}
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="font-medium text-ink-100">
-                  Image {r.index + 1} {r.accepted ? 'accepted' : 'rejected'}
-                </p>
-                {!r.accepted && (
-                  <ul className="mt-0.5 list-disc pl-4 text-xs text-ink-300">
-                    {(r.reasons ?? []).map((reason) => (
-                      <li key={reason}>{QUALITY_REASON_TEXT[reason] ?? reason}</li>
-                    ))}
-                    {!r.reasons?.length && r.message && <li>{r.message}</li>}
-                  </ul>
-                )}
-                {r.quality && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    <Badge tone={r.quality.score >= 0.6 ? 'green' : 'amber'}>Quality {fmtPercent(r.quality.score)}</Badge>
-                    <Badge>Face {Math.round(r.quality.faceSize)} px</Badge>
-                    <Badge>Detector {fmtPercent(r.quality.detectionScore)}</Badge>
-                    <Badge tone={Math.abs(r.quality.poseYaw) <= 0.25 ? 'neutral' : 'amber'}>{Math.abs(r.quality.poseYaw) <= 0.25 ? 'Frontal pose' : 'Turned pose'}</Badge>
+          {results && (
+            <ul className="space-y-2">
+              {results.map((r) => (
+                <li key={r.index} className="flex items-start gap-3 rounded-lg border border-ink-700 bg-ink-850/60 px-3 py-2.5">
+                  {r.accepted ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />}
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="font-medium text-ink-100">
+                      {r.pose ? poseName(r.pose) : `Image ${r.index + 1}`}: {r.accepted ? 'accepted' : 'rejected'}
+                    </p>
+                    {!r.accepted && (
+                      <ul className="mt-0.5 list-disc pl-4 text-xs text-ink-300">
+                        {(r.reasons ?? []).map((reason) => (
+                          <li key={reason}>{QUALITY_REASON_TEXT[reason] ?? reason}</li>
+                        ))}
+                        {!r.reasons?.length && r.message && <li>{r.message}</li>}
+                      </ul>
+                    )}
+                    {r.quality && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <Badge tone={r.quality.score >= 0.6 ? 'green' : 'amber'}>Quality {fmtPercent(r.quality.score)}</Badge>
+                        <Badge>Face {Math.round(r.quality.faceSize)} px</Badge>
+                        <Badge>Detector {fmtPercent(r.quality.detectionScore)}</Badge>
+                        <Badge tone={Math.abs(r.quality.poseYaw) <= 0.25 ? 'neutral' : 'amber'}>{Math.abs(r.quality.poseYaw) <= 0.25 ? 'Frontal pose' : 'Turned pose'}</Badge>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+                </li>
+              ))}
+            </ul>
+          )}
 
-      <div className="flex justify-end">
-        <Button type="submit" loading={isSubmitting} disabled={inactive || !images.length} icon={<ScanFace className="h-4 w-4" />}>
-          {isSubmitting ? 'Analysing faces…' : `Enroll ${images.length || ''} image${images.length === 1 ? '' : 's'}`}
-        </Button>
+          <div className="flex items-center justify-end gap-3">
+            {images.length > 0 && missing.length > 0 && (
+              <p className="text-xs text-ink-300">
+                Still required: {angleNames(missing)}
+              </p>
+            )}
+            <Button type="submit" loading={isSubmitting} disabled={inactive || blocked} icon={<ScanFace className="h-4 w-4" />}>
+              {isSubmitting ? 'Analysing faces…' : usable.length ? `Enroll ${usable.length} image${usable.length === 1 ? '' : 's'}` : 'Enroll images'}
+            </Button>
+          </div>
+        </div>
       </div>
     </form>
   );

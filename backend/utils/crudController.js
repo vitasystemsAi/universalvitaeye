@@ -7,6 +7,7 @@ const createCrudController = (Model, options = {}) => {
     beforeCreate,
     beforeUpdate,
     filterBuilder,
+    afterList,
   } = options;
 
   return {
@@ -26,7 +27,7 @@ const createCrudController = (Model, options = {}) => {
           limit,
           offset,
         });
-        return paginated(res, rows, { page, limit, total: count });
+        return paginated(res, afterList ? await afterList(rows) : rows, { page, limit, total: count });
       } catch (err) {
         next(err);
       }

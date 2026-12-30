@@ -8,6 +8,31 @@ export function mobileDigits(phone: string | null | undefined): string | null {
   return /^\d{10}$/.test(ten) ? ten : null;
 }
 
+const STAFF_PREFIX = 'Staff · ';
+
+export interface StayPlace {
+  personType?: 'resident' | 'staff';
+  roomNumber?: string | null;
+  role?: string | null;
+}
+
+/** What a person's room field holds: a tenant's room, or "Staff · Cook" for someone who works at the hostel. */
+export function stayPlace(row: StayPlace): string {
+  if (row.personType === 'staff') return `${STAFF_PREFIX}${row.role?.trim() || 'Team'}`.slice(0, 120);
+  return String(row.roomNumber || '').trim().slice(0, 120);
+}
+
+export function isStaffPlace(place: string | null | undefined): boolean {
+  return Boolean(place?.startsWith(STAFF_PREFIX));
+}
+
+/** Staff need only a mobile. Tenants need a room as well. */
+export function stayPersonReady(row: StayPlace & { mobile?: string | null }) {
+  if (row.personType !== 'staff') return stayTenantReady(row.mobile, row.roomNumber);
+  if (mobileDigits(row.mobile)) return { ready: true as const, blockedReason: null };
+  return { ready: false as const, blockedReason: 'This staff member has no 10-digit mobile in Vita Stay' };
+}
+
 export function stayTenantReady(mobile: string | null | undefined, roomNumber: string | null | undefined) {
   const reasons: string[] = [];
   if (!mobileDigits(mobile)) reasons.push('no 10-digit mobile in Vita Stay');

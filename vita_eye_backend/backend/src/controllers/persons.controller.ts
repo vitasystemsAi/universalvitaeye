@@ -20,8 +20,8 @@ export async function stayTenants(req: Request, res: Response) {
 }
 
 export async function createFromStay(req: Request, res: Response) {
-  const { stayTenantId } = parse(fromStaySchema, req.body);
-  created(res, await persons.createPersonFromStay(authOf(req), stayTenantId, clientIp(req)));
+  const from = parse(fromStaySchema, req.body);
+  created(res, await persons.createPersonFromStay(authOf(req), from, clientIp(req)));
 }
 
 export async function get(req: Request, res: Response) {
@@ -63,7 +63,7 @@ export async function enroll(req: Request, res: Response) {
       authOf(req),
       parse(idParam, req.params).id,
       files.map((f, i) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname, pose: poses?.[i] })),
-      consent,
+      { ...consent, requireAngles: true },
       clientIp(req),
     ),
   );

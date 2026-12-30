@@ -23,6 +23,7 @@ import {
   type ResolvedPerson,
 } from './peopleWorkbook';
 import { getSettings } from './settings.service';
+import { isStaffPlace } from './vitaStayLinkCode';
 
 export interface ExchangeReport {
   applied: boolean;
@@ -155,7 +156,7 @@ export async function importPeople(
     where: { organizationId: ctx.organizationId },
     attributes: ['id', 'referenceId', 'personName', 'department', 'status'],
   });
-  const used = hostel ? await RegisteredPerson.count({ where: { organizationId: ctx.organizationId } }) : 0;
+  const used = hostel ? existing.filter((person) => !isStaffPlace(person.department)).length : 0;
   const resolved = resolvePeopleImport(read.people, existing.map((person) => ({
     id: person.id,
     referenceId: person.referenceId,
@@ -371,7 +372,7 @@ export async function importFaces(
     }
   }
   const settings = await getSettings(ctx.organizationId);
-  const used = hostel ? existing.length : 0;
+  const used = hostel ? existing.filter((person) => !isStaffPlace(person.department)).length : 0;
   const plan = resolveFaceImport(
     opened.people,
     existing.map((person) => ({

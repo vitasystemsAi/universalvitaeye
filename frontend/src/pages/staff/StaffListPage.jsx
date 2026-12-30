@@ -9,6 +9,7 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
+import StaffFaceDialog from '../../components/vitaeye/StaffFaceDialog';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
@@ -51,8 +52,6 @@ const StaffListPage = () => {
   const [createLogin, setCreateLogin] = useState(false);
   const [allowedPages, setAllowedPages] = useState(['attendance', 'gate']);
   const [faceTarget, setFaceTarget] = useState(null);
-  const [faceStillPath, setFaceStillPath] = useState('');
-  const [enrollingFace, setEnrollingFace] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
@@ -88,6 +87,8 @@ const StaffListPage = () => {
   }, [page, rowsPerPage, hostelFilter, enqueueSnackbar]);
 
   useEffect(() => { fetchStaff(); }, [fetchStaff]);
+
+  const closeFace = useCallback(() => setFaceTarget(null), []);
 
   const onSubmit = async (formData) => {
     setSubmitting(true);
@@ -166,23 +167,6 @@ const StaffListPage = () => {
     }
   };
 
-  const handleEnrollFace = async () => {
-    if (!faceTarget) return;
-    setEnrollingFace(true);
-    try {
-      await api.post(`/staff/${faceTarget.id}/face`, {
-        still_path: faceStillPath.trim() || `staff_${faceTarget.id}_essl.jpg`,
-      });
-      enqueueSnackbar('Staff face enrolled for eSSL comm reader', { variant: 'success' });
-      setFaceTarget(null);
-      setFaceStillPath('');
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setEnrollingFace(false);
-    }
-  };
-
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -217,13 +201,26 @@ const StaffListPage = () => {
     { field: 'designation', headerName: 'Designation', renderCell: ({ value, row }) => value || row.designation || (row.staff_role || '—').replace(/_/g, ' ') },
     { field: 'hostel', headerName: 'Hostel', renderCell: ({ row }) => row.hostel?.name || '—' },
     { field: 'status', headerName: 'Status', renderCell: ({ value }) => <StatusChip status={value || 'active'} /> },
+    { field: 'phone', headerName: 'Mobile', renderCell: ({ row }) => row.phone || row.user?.phone || '—' },
+    {
+      field: 'vita_eye',
+      headerName: 'Vita Eye',
+      renderCell: ({ row }) => (
+        <Chip
+          size="small"
+          color={row.vita_eye?.enrolled ? 'success' : 'default'}
+          variant={row.vita_eye?.enrolled ? 'filled' : 'outlined'}
+          label={row.vita_eye?.enrolled ? 'Enrolled' : 'Not enrolled'}
+        />
+      ),
+    },
     {
       field: 'essl_face',
-      headerName: 'eSSL / Login',
+      headerName: 'Face / Login',
       renderCell: ({ row }) => (
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setFaceTarget(row); }}>
-            Enroll Face
+            {row.vita_eye?.enrolled ? 'View Face' : 'Enroll Face'}
           </Button>
           {Boolean(row.user_id || row.user?.id) && (
             <Button size="small" variant="outlined" color="warning" onClick={(e) => { e.stopPropagation(); setResetTarget(row); setNewPassword(''); }}>
@@ -355,31 +352,12 @@ const StaffListPage = () => {
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={submitting}>{submitting ? <CircularProgress size={20} /> : 'Add Staff'}</Button>
+            <Button type="submit" variant="contained" disabled={submitting}>{submitting ? <CircularProgress size={20} /> : (editTarget ? 'Save' : 'Add Staff')}</Button>
           </DialogActions>
         </Box>
       </Dialog>
 
-      <Dialog open={Boolean(faceTarget)} onClose={() => { setFaceTarget(null); setFaceStillPath(''); }} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-        <DialogTitle>On-Reader Face Enrollment (eSSL)</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            To enroll {faceTarget?.first_name || faceTarget?.user?.first_name || 'staff'} on the physical reader:
-          </Typography>
-          <Box sx={{ p: 1.5, bgcolor: '#F8FAFC', borderRadius: 2, border: '1px solid #E2E8F0', mb: 2 }}>
-            <Typography sx={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>STAFF BIO ID</Typography>
-            <Typography sx={{ fontSize: 22, fontWeight: 800, color: '#0F766E' }}>#{faceTarget?.bio_id || faceTarget?.id}</Typography>
-          </Box>
-          <Typography variant="body2" color="text.secondary">
-            1. Scan the <b>Admin face</b> on the physical reader.
-            <br />2. Enter Bio ID <b>#{faceTarget?.bio_id || faceTarget?.id}</b> on the reader.
-            <br />3. Capture their face directly on the reader — access will sync automatically.
-          </Typography>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button variant="contained" onClick={() => { setFaceTarget(null); setFaceStillPath(''); }}>Done</Button>
-        </DialogActions>
-      </Dialog>
+      <StaffFaceDialog staff={faceTarget} onClose={closeFace} onEnrolled={fetchStaff} />
 
       <Dialog open={Boolean(resetTarget)} onClose={() => setResetTarget(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle>Reset Staff Password</DialogTitle>

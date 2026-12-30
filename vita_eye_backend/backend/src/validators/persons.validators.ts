@@ -33,9 +33,10 @@ export const stayTenantSearchSchema = z.object({
   q: z.string().trim().min(2, 'Type at least 2 letters of the name').max(80),
 });
 
-export const fromStaySchema = z.object({
-  stayTenantId: z.number().int().positive(),
-});
+export const fromStaySchema = z.union([
+  z.object({ stayTenantId: z.number().int().positive() }).strict(),
+  z.object({ stayStaffId: z.number().int().positive() }).strict(),
+]);
 
 export const listPersonsSchema = paginationSchema.extend({
   search: z.string().trim().max(100).optional(),

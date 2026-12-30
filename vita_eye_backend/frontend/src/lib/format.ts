@@ -75,3 +75,12 @@ export function friendlyCameraError(message: string): string {
   }
   return message;
 }
+
+/** Hostel staff carry "Staff · Cook" where a tenant has a room number. */
+export function isStaffPlace(place: string | null | undefined): boolean {
+  return Boolean(place?.startsWith('Staff · '));
+}
+
+export function placeLabel(place: string | null | undefined): string {
+  return isStaffPlace(place) ? place! : `room ${place ?? '—'}`;
+}

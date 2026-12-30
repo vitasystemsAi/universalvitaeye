@@ -52,6 +52,34 @@ async function tenantSnapshot(hostelId, tenantId) {
   };
 }
 
+/** The staff member as Vita Eye should see them now. Someone who moved to another PG has left this one. */
+async function staffSnapshot(hostelId, staffId) {
+  const { Hostel, Staff, GatePass } = master();
+  const staffEye = require('./staffEye');
+  const [hostel, staff, passes] = await Promise.all([
+    Hostel.findByPk(hostelId),
+    Staff.findByPk(staffId, { attributes: staffEye.STAFF_ATTRIBUTES, include: [staffEye.userInclude()], paranoid: false }),
+    GatePass.findAll({ where: { hostel_id: hostelId, person_type: 'staff', person_id: staffId }, attributes: ['access', 'hold_reason'] }),
+  ]);
+  if (!hostel || !staff) return { hostel, staff: null };
+  const standing = Number(staff.hostel_id) === Number(hostel.id)
+    ? staffEye.staffStanding(staff, passes)
+    : { status: 'INACTIVE', reason: 'No longer staff in Vita Stay' };
+  return { hostel, staff: { ...staffEye.present(staff), ...standing } };
+}
+
+/** Vita Eye has one person per mobile, so a resident who also works here keeps the resident's record. */
+async function activeTenantWith(hostel, mobile) {
+  const { User } = master();
+  const users = await User.findAll({ where: { phone: { [Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone'], limit: 50 });
+  const ids = users.filter((user) => mobileDigits(user.phone) === mobile).map((user) => user.id);
+  if (!ids.length) return false;
+  const ctx = await getModelsForHostel(hostel);
+  return (await ctx.models.Tenant.count({
+    where: { user_id: { [Op.in]: ids }, status: { [Op.in]: ['active', 'pending'] }, ...(ctx.isolated ? {} : { hostel_id: hostel.id }) },
+  })) > 0;
+}
+
 async function enqueue(hostelId, eventType, payload) {
   try {
     const { VitaEyeOutbox } = master();
@@ -83,10 +111,35 @@ async function enqueue(hostelId, eventType, payload) {
   }
 }
 
+async function emitStaffEvent(hostelId, staffId, { previousMobile } = {}) {
+  try {
+    const snap = await staffSnapshot(hostelId, staffId);
+    if (!snap.hostel || !snap.staff) return null;
+    const previous = previousMobile ? mobileDigits(previousMobile) : null;
+    if (!snap.staff.mobile && !previous) return null;
+    if (snap.staff.mobile && await activeTenantWith(snap.hostel, snap.staff.mobile)) return null;
+    return enqueue(hostelId, 'staff.changed', {
+      hostelCode: snap.hostel.eye_link_code || null,
+      staff: { ...snap.staff, previousMobile: previous },
+    });
+  } catch (err) {
+    logger.warn(`Vita Eye staff event skipped: ${err.message}`);
+    return null;
+  }
+}
+
+/** A resident who moved out but works here must stay active in Vita Eye, as staff. */
+async function stillStaff(snap) {
+  if (!snap?.tenant?.mobile || !['inactive', 'moved_out'].includes(snap.tenant.status)) return null;
+  return require('./staffEye').staffByMobile(snap.hostel, snap.tenant.mobile);
+}
+
 async function emitTenantEvent(hostelId, tenantId, eventType, extra = {}) {
   try {
     const snap = await tenantSnapshot(hostelId, tenantId);
     if (!snap?.hostel) return null;
+    const staff = await stillStaff(snap);
+    if (staff) return emitStaffEvent(hostelId, staff.stayStaffId);
     const previousMobile = extra.previousMobile ? mobileDigits(extra.previousMobile) : null;
     return enqueue(hostelId, eventType, {
       hostelCode: snap.hostel.eye_link_code || null,
@@ -100,8 +153,11 @@ async function emitTenantEvent(hostelId, tenantId, eventType, extra = {}) {
 
 async function emitGateEvent(pass, eventType, extra = {}) {
   try {
+    if (pass?.person_type === 'staff') return emitStaffEvent(pass.hostel_id, pass.person_id);
     if (!pass || pass.person_type !== 'resident') return null;
     const snap = await tenantSnapshot(pass.hostel_id, pass.person_id);
+    const staff = await stillStaff(snap);
+    if (staff) return emitStaffEvent(pass.hostel_id, staff.stayStaffId);
     return enqueue(pass.hostel_id, eventType, {
       hostelCode: snap?.hostel?.eye_link_code || null,
       tenant: snap?.tenant || { stayTenantId: pass.person_id },
@@ -121,6 +177,10 @@ async function emitGateEvent(pass, eventType, extra = {}) {
 /** A retried event may be hours old. Send the gate state as it is now, so a paid person is not suspended again. */
 async function currentPayload(row) {
   const { payload } = row;
+  if (payload?.staff?.stayStaffId) {
+    const { staff } = await staffSnapshot(row.hostel_id, payload.staff.stayStaffId);
+    return staff ? { ...payload, staff: { ...staff, previousMobile: payload.staff.previousMobile || null } } : payload;
+  }
   const tenantId = Number(payload?.tenant?.stayTenantId);
   if (!payload?.gate || !tenantId) return payload;
   const pass = await master().GatePass.findOne({
@@ -234,6 +294,7 @@ module.exports = {
   signPayload,
   enqueue,
   emitTenantEvent,
+  emitStaffEvent,
   emitGateEvent,
   drainOutbox,
   requeueHostelEvents,

@@ -15,6 +15,11 @@ simply someone without a matching registration, not an intruder.
 2. **Quality gate** – the aligned crop is scored for size (`minFaceSize`, default 64 px),
    sharpness, brightness, pose and detector confidence. Crops below `minQuality` (0.5) become
    `LOW_QUALITY` and are ignored; they never count as unknown.
+   This strict gate applies to enrollment. A live camera uses a wider one: a face is matched when
+   its short side is at least 45% of `minFaceSize` (never under 20 px). Below 32 px it is a *far*
+   face: a name appears only after 3 frames in a row agree, until then the box reads "Verifying",
+   and no unrecognized or uncertain event is raised from it. Only strong profiles and faces under
+   the floor are shown as low quality. Raise `minFaceSize` to match fewer distant faces.
 3. **Embedding** – SFace produces a 128-dimensional L2-normalised vector. Templates are stored
    AES-256-GCM encrypted and decrypted only inside the private network for the AI service.
 4. **Matching** – each enrolled person is scored by a quality-weighted centroid of their
@@ -38,10 +43,10 @@ simply someone without a matching registration, not an intruder.
    Two fast paths keep a registered person from escaping: a single observation whose similarity is
    at least `knownThreshold + 0.12` confirms a `KNOWN` match immediately, and a registered match
    that leaves the view before reaching `temporalMinFrames` is finalised from the usable
-   observations it has (`framesObserved` on the event shows how many). An unrecognized face is
-   recorded only after a second agreeing pass of `temporalMinFrames` new frames. That second
-   pass can still recognise a registered person. A face that leaves before both passes finish is
-   not counted and does not notify. The notification includes how many unrecognized faces were
+   observations it has (`framesObserved` on the event shows how many). Frames of one pass
+   are averaged before matching, and an uncertain or unrecognized result waits for at least 3 usable
+   frames, the window, or the person leaving. A person reported as uncertain from a distance and
+   recognised closer up is reported again with their name. The notification includes how many unrecognized faces were
    confirmed today. Tracks expire after max(1.5 s, 2.5 frame intervals).
 7. **Duplicate suppression** – a registered person is not re-reported on the same camera within
    `knownCooldownSec`; an unrecognized face that matches one reported within `unknownCooldownSec`

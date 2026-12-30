@@ -1,7 +1,9 @@
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const { tenantStanding, standingsByMobile, mobileDigits } = require('./eyeStanding');
+const { faceCountComplete } = require('./vitaEyeGate');
 const { rentStanding } = require('./gateRules');
 const { encryptEmbedding } = require('./faceCrypto');
+const staffEye = require('./staffEye');
 
 const pullEyeEnrollments = async (hostel) => {
   const client = require('./vitaEyeClient');
@@ -17,6 +19,15 @@ const pullEyeEnrollments = async (hostel) => {
     const embedding = Array.isArray(row.embedding) ? row.embedding.map(Number) : [];
     const mobile = mobileDigits(row.mobile);
     if (!mobile || embedding.length < 8) continue;
+    const faceCount = Math.max(0, Number(row.faceCount ?? row.face_count) || 0);
+    const cipher = encryptEmbedding(embedding);
+    const staff = await staffEye.staffByMobile(hostel, mobile);
+    if (staff) {
+      await staffEye.saveStaffFace(hostel, staff.stayStaffId, {
+        cipher, faceCount, modelName: row.modelName, modelVersion: row.modelVersion,
+      });
+      copied += 1;
+    }
     const users = await User.findAll({ where: { phone: { [require('sequelize').Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone'], limit: 50 });
     const userIds = users.filter((user) => mobileDigits(user.phone) === mobile).map((user) => user.id);
     if (!userIds.length) continue;
@@ -27,17 +38,15 @@ const pullEyeEnrollments = async (hostel) => {
       },
     });
     if (!tenant) continue;
-    const cipher = encryptEmbedding(embedding);
     const existing = await FaceEnrollment.findOne({
       where: { hostel_id: hostel.id, person_type: 'resident', person_id: tenant.id },
     });
-    const faceCount = Math.max(0, Number(row.faceCount ?? row.face_count) || 0);
     const engine = {
       model_name: row.modelName || 'vita-eye',
       model_version: row.modelVersion || null,
       embed_provider: 'vita-eye',
       vita_eye_face_count: faceCount,
-      vita_eye_enrolled_at: faceCount >= 5 ? new Date() : null,
+      vita_eye_enrolled_at: faceCountComplete(faceCount) ? new Date() : null,
     };
     if (existing) await existing.update({ embedding_cipher: cipher, ...engine });
     else {
@@ -51,7 +60,7 @@ const pullEyeEnrollments = async (hostel) => {
       });
     }
     require('./gateSync').syncPerson(hostel.id, 'resident', tenant.id).catch(() => {});
-    copied += 1;
+    if (!staff) copied += 1;
   }
   return copied;
 };
@@ -110,7 +119,7 @@ const pushStandings = async (hostel) => {
       ...restricted,
     };
   });
-  const standings = standingsByMobile(rows);
+  const standings = staffEye.mergeStandings(standingsByMobile(rows), await staffEye.staffRows(hostel));
   const result = await client.request('/api/v1/link/standings', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

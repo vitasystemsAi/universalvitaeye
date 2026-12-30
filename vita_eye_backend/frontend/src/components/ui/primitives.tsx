@@ -236,7 +236,7 @@ export function ErrorBanner({ error, onRetry }: { error: { message: string } | n
   );
 }
 
-export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
+export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -244,18 +244,18 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
   if (!open) return null;
-  const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' };
+  const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', '2xl': 'max-w-6xl' };
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" className={cn('card my-8 w-full bg-ink-900', widths[size])}>
-        <div className="flex items-center justify-between border-b border-ink-700/70 px-5 py-4">
-          <h2 className="text-base font-semibold text-ink-100">{title}</h2>
-          <button onClick={onClose} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100" aria-label="Close">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" className={cn('card flex max-h-full w-full flex-col overflow-hidden bg-ink-900', widths[size])}>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink-700/70 px-5 py-4">
+          <h2 className="min-w-0 text-base font-semibold text-ink-100">{title}</h2>
+          <button onClick={onClose} className="shrink-0 rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="px-5 py-4">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-ink-700/70 px-5 py-4">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+        {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-ink-700/70 px-5 py-4">{footer}</div>}
       </div>
     </div>
   );

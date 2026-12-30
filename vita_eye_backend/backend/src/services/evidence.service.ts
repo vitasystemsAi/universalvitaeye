@@ -9,6 +9,7 @@ import type { EvidenceType } from '../models/DetectionEvent';
 import { cipher, evidenceAad as aad } from '../utils/cipher';
 import { sha256 } from '../utils/crypto';
 import { AppError } from '../utils/errors';
+import { photoHidden } from '../utils/suspension';
 import { signToken, verifyToken } from '../utils/signedUrl';
 import { audit } from './audit.service';
 import { assertCameraInScope, cameraInScope } from './scope';
@@ -74,7 +75,7 @@ async function loadAuthorized(ctx: AuthContext, evidenceId: string) {
     include: [{ model: DetectionEvent, as: 'event', include: [{ model: Camera, as: 'camera', paranoid: false }] }],
   });
   const event = (ev as unknown as { event?: DetectionEvent })?.event;
-  if (!ev || !event || event.organizationId !== ctx.organizationId || event.eventType === 'KNOWN') throw AppError.notFound('Evidence');
+  if (!ev || !event || event.organizationId !== ctx.organizationId || photoHidden(event)) throw AppError.notFound('Evidence');
   assertCameraInScope(ctx, event.camera ?? null);
   if (ev.expiresAt && ev.expiresAt < new Date()) throw new AppError(410, 'EVIDENCE_EXPIRED', 'Evidence has expired under the retention policy');
   return { ev, event };
@@ -104,14 +105,14 @@ export async function issueEvidenceUrl(ctx: AuthContext, evidenceId: string, ip:
 export async function issueEvidenceUrls(ctx: AuthContext, evidenceIds: string[], ip: string | null) {
   const rows = await EventEvidence.scope('withStorage').findAll({
     where: { id: { [Op.in]: evidenceIds } },
-    include: [{ model: DetectionEvent, as: 'event', attributes: ['id', 'organizationId', 'eventType'], include: [{ model: Camera, as: 'camera', paranoid: false }] }],
+    include: [{ model: DetectionEvent, as: 'event', attributes: ['id', 'organizationId', 'eventType', 'resolution'], include: [{ model: Camera, as: 'camera', paranoid: false }] }],
   });
   const now = new Date();
   const exp = Math.floor(Date.now() / 1000) + env.EVIDENCE_URL_TTL_SECONDS;
   const urls: Record<string, { url: string; expiresAt: Date }> = {};
   for (const ev of rows) {
     const event = (ev as unknown as { event?: DetectionEvent }).event;
-    if (!event || event.eventType === 'KNOWN' || event.organizationId !== ctx.organizationId || !cameraInScope(ctx, event.camera ?? null)) continue;
+    if (!event || photoHidden(event) || event.organizationId !== ctx.organizationId || !cameraInScope(ctx, event.camera ?? null)) continue;
     if (ev.expiresAt && ev.expiresAt < now) continue;
     if (!(await evidenceOnDisk(ev.storageReference))) continue;
     const token = signToken({ e: ev.id, u: ctx.userId, o: ctx.organizationId, x: exp }, env.EVIDENCE_URL_SECRET);
@@ -174,12 +175,12 @@ export async function readEvidenceBatch(ctx: AuthContext, evidenceIds: string[],
   if (!evidenceIds.length) return out;
   const rows = await EventEvidence.scope('withStorage').findAll({
     where: { id: { [Op.in]: evidenceIds } },
-    include: [{ model: DetectionEvent, as: 'event', attributes: ['id', 'organizationId', 'cameraId', 'eventType'], include: [{ model: Camera, as: 'camera', paranoid: false }] }],
+    include: [{ model: DetectionEvent, as: 'event', attributes: ['id', 'organizationId', 'cameraId', 'eventType', 'resolution'], include: [{ model: Camera, as: 'camera', paranoid: false }] }],
   });
   const now = new Date();
   const allowed = rows.filter((ev) => {
     const event = (ev as unknown as { event?: DetectionEvent }).event;
-    return event && event.eventType !== 'KNOWN' && event.organizationId === ctx.organizationId && cameraInScope(ctx, event.camera ?? null) && !(ev.expiresAt && ev.expiresAt < now);
+    return event && !photoHidden(event) && event.organizationId === ctx.organizationId && cameraInScope(ctx, event.camera ?? null) && !(ev.expiresAt && ev.expiresAt < now);
   });
   let next = 0;
   const worker = async () => {

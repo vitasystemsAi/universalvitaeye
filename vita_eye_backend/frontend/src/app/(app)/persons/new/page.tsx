@@ -12,10 +12,14 @@ import { Button, Card, ConfirmDialog, Field, Input, PageHeader } from '@/compone
 import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { placeLabel } from '@/lib/format';
 import type { Person, PersonDetail } from '@/lib/types';
 
 interface StayTenant {
-  stayTenantId: number;
+  personType: 'resident' | 'staff';
+  stayTenantId: number | null;
+  stayStaffId: number | null;
+  role: string | null;
   name: string;
   roomNumber: string;
   ready: boolean;
@@ -36,12 +40,14 @@ function Steps({ step, tenant, linked }: { step: 1 | 2 | 3; tenant: boolean; lin
   );
 }
 
+const rowKey = (row: StayTenant) => (row.personType === 'staff' ? `staff-${row.stayStaffId}` : `tenant-${row.stayTenantId}`);
+
 function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCreated: (person: PersonDetail) => void }) {
   const notify = useToast();
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<StayTenant[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState<number | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
 
   async function search(event: React.FormEvent) {
     event.preventDefault();
@@ -57,9 +63,9 @@ function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCr
   }
 
   async function addFace(row: StayTenant) {
-    setAdding(row.stayTenantId);
+    setAdding(rowKey(row));
     try {
-      const { data } = await api.post<Person>('/persons/from-stay', { stayTenantId: row.stayTenantId });
+      const { data } = await api.post<Person>('/persons/from-stay', row.personType === 'staff' ? { stayStaffId: row.stayStaffId } : { stayTenantId: row.stayTenantId });
       const full = await api.get<PersonDetail>(`/persons/${data.id}`);
       onCreated(full.data);
     } catch (err) {
@@ -69,7 +75,7 @@ function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCr
   }
 
   return (
-    <Card title="Find the tenant" description={hostelName ? `Names and rooms come from ${hostelName} in Vita Stay.` : 'Names and rooms come from the linked Vita Stay hostel.'}>
+    <Card title="Find the tenant or staff member" description={hostelName ? `Names and rooms come from ${hostelName} in Vita Stay.` : 'Names and rooms come from the linked Vita Stay hostel.'}>
       <div className="space-y-4 p-5">
         <form onSubmit={search} className="flex flex-wrap items-end gap-2">
           <div className="min-w-[16rem] flex-1">
@@ -79,14 +85,14 @@ function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCr
           </div>
           <Button type="submit" loading={busy} disabled={q.trim().length < 2}>Search</Button>
         </form>
-        {rows && rows.length === 0 && <p className="text-sm text-ink-400">No tenant with that name in this hostel.</p>}
+        {rows && rows.length === 0 && <p className="text-sm text-ink-400">No tenant or staff member with that name in this hostel.</p>}
         {rows && rows.length > 0 && (
           <ul className="divide-y divide-ink-800">
             {rows.map((row) => (
-              <li key={row.stayTenantId} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <li key={rowKey(row)} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div>
                   <p className="font-medium text-ink-100">{row.name}</p>
-                  <p className="text-xs text-ink-400">Room {row.roomNumber || '—'}</p>
+                  <p className="text-xs text-ink-400">{row.personType === 'staff' ? `Staff · ${row.role || 'Team'}` : `Room ${row.roomNumber || '—'}`}</p>
                   {row.blockedReason && <p className="text-xs text-amber-200">{row.blockedReason}</p>}
                 </div>
                 {row.enrolledPersonId ? (
@@ -94,7 +100,7 @@ function StaySearch({ hostelName, onCreated }: { hostelName: string | null; onCr
                     <Button size="sm" variant="secondary">Open registration</Button>
                   </Link>
                 ) : (
-                  <Button size="sm" disabled={!row.ready} loading={adding === row.stayTenantId} onClick={() => void addFace(row)}>Add face</Button>
+                  <Button size="sm" disabled={!row.ready} loading={adding === rowKey(row)} onClick={() => void addFace(row)}>Add face</Button>
                 )}
               </li>
             ))}
@@ -205,7 +211,7 @@ function NewPersonView() {
       {person && !done && (
         <Card
           title={`Enroll face — ${person.personName}`}
-          description={tenant ? `Mobile ${person.referenceId} · room ${person.department ?? '—'}` : `Reference ${person.referenceId}`}
+          description={tenant ? `Mobile ${person.referenceId} · ${placeLabel(person.department)}` : `Reference ${person.referenceId}`}
           actions={
             <>
               <Button variant="danger" size="sm" onClick={() => setConfirmCancel(true)}>

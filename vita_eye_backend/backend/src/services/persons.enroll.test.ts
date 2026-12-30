@@ -33,15 +33,21 @@ import { enroll } from './persons.service';
 import { POSE_ORDER } from '../utils/enrollPose';
 
 const ctx = { userId: null, organizationId: 'org', permissions: new Set(), features: new Set(), siteScope: null } as unknown as AuthContext;
-const consent = { legalBasis: 'CONSENT', consentReference: 'test', replaceExisting: false, minAccepted: 5 };
+const consent = { legalBasis: 'CONSENT', consentReference: 'test', replaceExisting: false, requireAngles: true };
 const files = POSE_ORDER.map((pose) => ({ buffer: Buffer.from(pose), mimetype: 'image/jpeg', originalname: `${pose}.jpg`, pose }));
 const quality = { score: 0.8, faceSize: 200, sharpness: 0.4, brightness: 1, poseYaw: 0, detectionScore: 0.9, issues: [] as string[] };
 const unit = (deg: number) => [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
 const face = (embedding: number[], score = 0.8) => ({ embedding, quality: { ...quality, score }, bbox: [0, 0, 1, 1], modelName: 'm', modelVersion: 'v' });
-const submit = () => enroll(ctx, 'p1', files, consent, null).then(() => null, (e: AppError) => e);
+const submit = (sent = files) => enroll(ctx, 'p1', sent, consent, null).then(() => null, (e: AppError) => e);
+
+const rejecting = (...poses: string[]) => async (buffer: Buffer) => {
+  if (poses.includes(buffer.toString())) throw new AppError(400, 'FACE_QUALITY_REJECTED', 'Hold still', { reasons: ['BLURRY'], quality: { ...quality, sharpness: 0.01, issues: ['BLURRY'] } });
+  return face(unit(0));
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.person.templates = [];
   h.loadGallery.mockResolvedValue({ templates: [] });
   h.embedFace.mockResolvedValue(face(unit(0)));
 });
@@ -53,19 +59,42 @@ describe('five-angle enrollment', () => {
     expect(h.create).toHaveBeenCalledTimes(5);
   });
 
-  it('reports only the failed angle, stores nothing, and logs its measurements', async () => {
-    h.embedFace.mockImplementation(async (buffer: Buffer) => {
-      if (buffer.toString() === 'left') throw new AppError(400, 'FACE_QUALITY_REJECTED', 'Hold still', { reasons: ['BLURRY'], quality: { ...quality, sharpness: 0.01, issues: ['BLURRY'] } });
-      return face(unit(0));
-    });
+  it('saves straight, left and right when chin up and chin down fail', async () => {
+    h.embedFace.mockImplementation(rejecting('up', 'down'));
+    const { results } = await enroll(ctx, 'p1', files, consent, null);
+    expect(results.map((r) => r.accepted)).toEqual([true, true, true, false, false]);
+    expect(h.create).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts the three required angles sent on their own', async () => {
+    expect(await submit(files.slice(0, 3))).toBeNull();
+    expect(h.create).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['straight', 'left', 'right'])('refuses four good photos when %s is missing', async (pose) => {
+    const err = await submit(files.filter((f) => f.pose !== pose));
+    expect(err?.code).toBe('FACE_QUALITY_REJECTED');
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('lets one photo be added only to a person who already has a full set', async () => {
+    h.person.templates = [{ id: 't1' }, { id: 't2' }];
+    expect((await submit(files.slice(3, 4)))?.code).toBe('FACE_QUALITY_REJECTED');
+    h.person.templates = [{ id: 't1' }, { id: 't2' }, { id: 't3' }];
+    expect(await submit(files.slice(3, 4))).toBeNull();
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a failed required angle, stores nothing, and logs the measurements', async () => {
+    h.embedFace.mockImplementation(rejecting('left', 'up', 'down'));
     const err = await submit();
     expect(err?.code).toBe('FACE_QUALITY_REJECTED');
-    expect(err?.message).toContain('turn left');
+    expect(err?.message).toContain('Still needed: turn left.');
     const { results } = err?.details as { results: Array<Record<string, unknown>> };
-    expect(results.map((r) => r.accepted)).toEqual([true, false, true, true, true]);
+    expect(results.map((r) => r.accepted)).toEqual([true, false, true, false, false]);
     expect(results[1]).toMatchObject({ index: 1, pose: 'left', reasons: ['BLURRY'], message: 'Hold still', quality: { sharpness: 0.01 } });
     expect(h.create).not.toHaveBeenCalled();
-    expect(h.warn).toHaveBeenCalledTimes(1);
+    expect(h.warn).toHaveBeenCalledTimes(3);
     expect(h.warn.mock.calls[0][0]).toMatchObject({ pose: 'left', issues: ['BLURRY'], sharpness: 0.01, faceSize: 200 });
   });
 
@@ -80,6 +109,14 @@ describe('five-angle enrollment', () => {
     const at: Record<string, number> = { left: -33, right: 33 };
     h.embedFace.mockImplementation(async (buffer: Buffer) => face(unit(at[buffer.toString()] ?? 0), buffer.toString() === 'left' ? 0.99 : 0.8));
     expect(await submit()).toBeNull();
+  });
+
+  it('adding side photos to a full set compares against the photo between the others', async () => {
+    h.person.templates = [{ id: 't1' }, { id: 't2' }, { id: 't3' }];
+    // Left is clearest, but 66 degrees from right. Chin up sits between them.
+    const at: Record<string, number> = { left: -33, right: 33, up: 0 };
+    h.embedFace.mockImplementation(async (buffer: Buffer) => face(unit(at[buffer.toString()]), buffer.toString() === 'left' ? 0.99 : 0.8));
+    expect(await submit(files.slice(1, 4))).toBeNull();
   });
 
   it('still refuses a face registered to someone else', async () => {

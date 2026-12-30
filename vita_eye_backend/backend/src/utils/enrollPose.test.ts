@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { posesField, rejectionLog, retakeMessage, type EnrollResult } from './enrollPose';
+import { posesField, missingPoses, rejectionLog, retakeMessage, type EnrollResult } from './enrollPose';
 
 const quality = { score: 0.51, sharpness: 0.02, brightness: 0.9, faceSize: 210, detectionScore: 0.91, poseYaw: 0.28, issues: ['BLURRY'] };
 const failed: EnrollResult = { index: 1, fileName: 'someone.jpg', pose: 'left', accepted: false, reasons: ['BLURRY'], quality, message: 'Hold still' };
@@ -12,10 +12,11 @@ describe('enrollment poses', () => {
     expect(posesField.safeParse('straight,sideways').success).toBe(false);
   });
 
-  it('names only the angles that failed', () => {
+  it('names only the required angles that are still missing', () => {
     const ok: EnrollResult = { index: 0, fileName: 'a.jpg', pose: 'straight', accepted: true };
-    expect(retakeMessage([ok, failed])).toBe('Retake this angle: turn left. The other photos passed.');
-    expect(retakeMessage([ok, failed, { ...failed, index: 2, pose: undefined }])).toContain('these angles: turn left, photo 3');
+    const missing = missingPoses([ok, failed, { ...failed, index: 2, pose: 'up' }]);
+    expect(missing).toEqual(['left', 'right']);
+    expect(retakeMessage(missing)).toBe('Straight, left and right photos are required. Still needed: turn left, turn right.');
   });
 
   it('logs measurements without the file name', () => {

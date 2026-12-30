@@ -102,11 +102,15 @@ export type Resolution =
   | 'ESCALATED'
   | 'NO_ACTION_REQUIRED'
   | 'OTHER'
-  | 'AUTO_KNOWN';
+  | 'AUTO_KNOWN'
+  | 'SUSPENDED_RENT_DUE'
+  | 'SUSPENDED_OTHER';
 
 export interface EventSummary {
   id: string;
   eventType: EventType;
+  /** A suspended person was recognised. RENT_DUE when Vita Stay holds them for unpaid rent. */
+  suspension?: 'RENT_DUE' | 'OTHER' | null;
   confidenceScore: number | null;
   qualityScore: number | null;
   eventTimestamp: string;
@@ -182,6 +186,8 @@ export interface FaceQuality {
 export interface EnrollImageResult {
   index: number;
   fileName: string;
+  /** Guided angle, when the photo was taken for one. */
+  pose?: 'straight' | 'left' | 'right' | 'up' | 'down';
   accepted: boolean;
   quality?: FaceQuality;
   reasons?: string[];

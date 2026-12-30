@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ people: [] as any[], standings: [] as any[], sent: vi.fn(), bump: vi.fn(async () => 'v2') }));
+const h = vi.hoisted(() => ({ sync: true, people: [] as any[], standings: [] as any[], sent: vi.fn(), bump: vi.fn(async () => 'v2') }));
 
+vi.mock('../config/env', () => ({ env: { BACKGROUND_SYNC_ENABLED: h.sync } }));
 vi.mock('../config/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../models', () => ({
   FaceTemplate: { scope: () => ({}) },
@@ -14,6 +15,7 @@ vi.mock('../models', () => ({
 vi.mock('../utils/cipher', () => ({ cipher: { decryptEmbedding: () => [1, 2, 3] }, templateAad: () => '' }));
 vi.mock('./gallery.service', () => ({ bumpGalleryVersion: h.bump }));
 vi.mock('./ingestion.service', () => ({ syncPolicyToStreams: vi.fn() }));
+vi.mock('./suspensionReason', () => ({ rememberSuspension: vi.fn() }));
 vi.mock('./tenancy.service', () => ({ runInTenant: (_id: string, fn: () => unknown) => fn() }));
 vi.mock('./vitaStayLink', () => ({ fetchStayStandings: async () => h.standings, notifyStayEnrollment: h.sent }));
 

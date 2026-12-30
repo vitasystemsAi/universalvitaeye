@@ -46,6 +46,7 @@ class Gallery:
     centroids: np.ndarray = field(default_factory=lambda: np.zeros((0, 128), dtype=np.float32))
     person_ids: list[str] = field(default_factory=list)
     person_names: dict[str, str] = field(default_factory=dict)
+    suspended: set[str] = field(default_factory=set)
     loaded_at: float = field(default_factory=time.time)
 
     @property
@@ -78,6 +79,9 @@ class Gallery:
         best = int(order[0])
         second = float(fused[order[1]]) if len(order) > 1 else None
         return self.person_ids[best], float(fused[best]), second
+
+    def is_suspended(self, person_id: Optional[str]) -> bool:
+        return bool(person_id) and person_id in self.suspended
 
     def name_for(self, person_id: Optional[str]) -> Optional[str]:
         if not person_id:
@@ -135,6 +139,7 @@ def build_gallery(version: str, templates: list[dict], model_version: str) -> Ga
         centroids=centroids,
         person_ids=persons,
         person_names=names,
+        suspended={t["personId"] for t in templates if t.get("suspended")},
     )
 
 

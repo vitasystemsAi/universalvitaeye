@@ -139,7 +139,7 @@ export function TenantBoard({ remaining, onUpdated }: { remaining: number | null
         )}
       </Modal>
 
-      <Modal open={!!enrolling} onClose={() => setEnrolling(null)} title={enrolling ? `Face registration — ${enrolling.personName}` : 'Face registration'} size="xl">
+      <Modal open={!!enrolling} onClose={() => setEnrolling(null)} title={enrolling ? `Face registration — ${enrolling.personName}` : 'Face registration'} size="2xl">
         {enrolling && (
           <EnrollmentPanel
             person={enrolling}

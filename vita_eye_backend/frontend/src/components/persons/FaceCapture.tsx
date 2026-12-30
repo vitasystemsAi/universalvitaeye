@@ -38,6 +38,14 @@ export function applyEnrollResults(images: CapturedImage[], submittedIds: string
 }
 
 const MAX_IMAGES = 5;
+/** Five angles are guided. These must pass; the others are optional. The server applies the same rule. */
+export const REQUIRED_POSES: PoseId[] = ['straight', 'left', 'right'];
+
+/** Good enough to send: the server passed it, or nothing has found a problem with it yet. */
+export function isUsablePhoto(img: CapturedImage) {
+  if (img.check?.state === 'failed') return false;
+  return img.check?.state === 'passed' || !img.quality?.warnings.length;
+}
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -51,9 +59,12 @@ const POSES: Array<{ id: PoseId; title: string; hint: string }> = [
 
 const AUTO_SHOTS = POSES.length;
 
-/** The first angle with no photo yet, so retaking one angle asks for that angle again. */
-function nextPose(images: CapturedImage[]) {
-  return POSES.find((p) => !images.some((i) => i.pose === p.id)) ?? POSES[POSES.length - 1];
+const POSE_IDS = POSES.map((p) => p.id);
+
+/** The first angle in the queue with no photo yet. Skipping sends an angle to the back; retaking brings it to the front. */
+function nextPose(images: CapturedImage[], queue: PoseId[]) {
+  const id = queue.find((q) => !images.some((i) => i.pose === q));
+  return POSES.find((p) => p.id === id) ?? POSES[POSES.length - 1];
 }
 
 function poseOrder(img: CapturedImage) {
@@ -61,7 +72,16 @@ function poseOrder(img: CapturedImage) {
   return at < 0 ? POSES.length : at;
 }
 
-function poseName(id: PoseId) {
+/** Required angles that have no good photo yet. */
+export function missingAngles(images: CapturedImage[], required: PoseId[] = REQUIRED_POSES) {
+  return required.filter((id) => !images.some((img) => img.pose === id && isUsablePhoto(img)));
+}
+
+export function angleNames(ids: PoseId[]) {
+  return ids.map((id) => poseName(id).toLowerCase()).join(', ');
+}
+
+export function poseName(id: PoseId) {
   return (POSES.find((p) => p.id === id)?.title ?? id).replace(/^\d · /, '');
 }
 const STILL_MAX = 9;
@@ -271,13 +291,13 @@ export function FaceCapture({
   images,
   onChange,
   posePath = '/persons/pose-guide',
-  guidedUploads = false,
+  required = REQUIRED_POSES,
 }: {
   images: CapturedImage[];
   onChange: (imgs: CapturedImage[]) => void;
   posePath?: string;
-  /** Uploaded photos fill the five angles in order, for pages that need all five. */
-  guidedUploads?: boolean;
+  /** Angles that must pass before saving. Empty when the person already has a full set. */
+  required?: PoseId[];
 }) {
   const { releaseDeviceCamera, restoreDeviceCamera } = useMonitor();
   const cameraHeld = useRef(false);
@@ -297,6 +317,8 @@ export function FaceCapture({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imagesRef = useRef(images);
+  const [queue, setQueue] = useState<PoseId[]>(POSE_IDS);
+  const queueRef = useRef(queue);
   const layoutBoxRef = useRef({ w: 0, h: 0 });
   const bottomInsetRef = useRef(4);
   const immersiveRef = useRef(false);
@@ -397,7 +419,7 @@ export function FaceCapture({
           const clear = Boolean(quality && quality.warnings.length === 0);
           const still = motion <= STILL_MAX;
           const reading = poseRef.current;
-          const commanded = nextPose(imagesRef.current).id;
+          const commanded = nextPose(imagesRef.current, queueRef.current).id;
           const freshWindow = reading?.matched ? POSE_MATCHED_FRESH_MS : POSE_FRESH_MS;
           const poseFresh = Boolean(reading && reading.target === commanded && now - reading.at < freshWindow);
           const localHint = clear ? localPoseHint(commanded, canvas, facingRef.current === 'user') : null;
@@ -465,7 +487,7 @@ export function FaceCapture({
       if (!canvas?.width) return;
       const quality = assessCanvasGuide(canvas);
       if (!quality || quality.warnings.length) return;
-      const target = nextPose(imagesRef.current).id;
+      const target = nextPose(imagesRef.current, queueRef.current).id;
       const localHint = localPoseHint(target, canvas, facingRef.current === 'user');
       if (localHint && !localHint.ok) {
         poseRef.current = { target, matched: false, nudge: localHint.nudge, at: performance.now() };
@@ -747,7 +769,7 @@ export function FaceCapture({
     out.width = sw;
     out.height = sh;
     out.getContext('2d')?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
-    const pose = nextPose(imagesRef.current).id;
+    const pose = nextPose(imagesRef.current, queueRef.current).id;
     const mirror = facingRef.current === 'user';
     inflightRef.current = true;
     out.toBlob((blob) => {
@@ -783,7 +805,7 @@ export function FaceCapture({
         setFileError(`${f.name}: larger than 5 MB.`);
         continue;
       }
-      await add(f, 'upload', false, guidedUploads ? nextPose(imagesRef.current).id : undefined);
+      await add(f, 'upload', false, nextPose(imagesRef.current, queueRef.current).id);
     }
   }
 
@@ -794,10 +816,23 @@ export function FaceCapture({
     commit(next);
   }
 
+  function requeue(next: PoseId[]) {
+    queueRef.current = next;
+    setQueue(next);
+    poseRef.current = null;
+  }
+
+  function skipPose() {
+    setFileError(null);
+    const { id } = nextPose(imagesRef.current, queueRef.current);
+    requeue([...queueRef.current.filter((q) => q !== id), id]);
+  }
+
   /** Drops one photo and reopens the camera on that same angle. The other photos are kept. */
   function retake(id: string) {
     setFileError(null);
-    poseRef.current = null;
+    const angle = imagesRef.current.find((i) => i.id === id)?.pose;
+    if (angle) requeue([angle, ...queueRef.current.filter((q) => q !== angle)]);
     remove(id);
     setMode('camera');
     if (mobile) setImmersive(true);
@@ -805,10 +840,21 @@ export function FaceCapture({
   }
 
   const full = images.length >= MAX_IMAGES;
-  const pose = images.length >= AUTO_SHOTS ? (failedShown ? { title: `${failedShown} to retake`, hint: 'Tap a red photo to retake it.' } : { title: 'Five guided photos ready', hint: 'Enroll these photos.' }) : nextPose(images);
-  const phaseLabel = phase.kind === 'done' ? (failedShown ? 'Retake needed' : '5 photos ready') : phase.kind === 'saved' ? 'Saved' : phase.kind === 'count' ? 'Capturing' : phase.kind === 'hold' ? 'Hold still' : phase.text;
-  const phaseHint = phase.kind === 'done' ? (failedShown ? 'Tap a red photo to retake that angle.' : 'All five guided photos are ready. You can enroll.') : phase.kind === 'saved' ? `Saved. ${pose.hint}` : phase.kind === 'count' || phase.kind === 'hold' ? 'Hold still — taking the photo' : phase.text;
-  const phaseReady = phase.kind === 'hold' || phase.kind === 'count' || phase.kind === 'saved' || (phase.kind === 'done' && !failedShown);
+  const usable = images.filter(isUsablePhoto).length;
+  const missing = missingAngles(images, required);
+  const enough = usable > 0 && missing.length === 0;
+  const canSkip = images.length < AUTO_SHOTS - 1;
+  const pose =
+    images.length >= AUTO_SHOTS
+      ? enough
+        ? { title: `${usable} good photos ready`, hint: 'Enroll these photos.' }
+        : { title: 'Recapture needed', hint: `Recapture: ${angleNames(missing)}.` }
+      : nextPose(images, queue);
+  const weak = images.length - usable;
+  const enoughHint = weak ? `${usable} good photos are enough. Recapturing the ${weak === 1 ? 'failed one' : `${weak} failed ones`} is optional.` : `${usable} good photos are ready. You can enroll.`;
+  const phaseLabel = phase.kind === 'done' ? (enough ? `${usable} photos ready` : 'Recapture needed') : phase.kind === 'saved' ? 'Saved' : phase.kind === 'count' ? 'Capturing' : phase.kind === 'hold' ? 'Hold still' : phase.text;
+  const phaseHint = phase.kind === 'done' ? (enough ? enoughHint : `Required: ${angleNames(missing)}. Tap the failed photo to recapture it.`) : phase.kind === 'saved' ? `Saved. ${pose.hint}` : phase.kind === 'count' || phase.kind === 'hold' ? 'Hold still — taking the photo' : phase.text;
+  const phaseReady = phase.kind === 'hold' || phase.kind === 'count' || phase.kind === 'saved' || (phase.kind === 'done' && enough);
 
   const stage = (
     <div
@@ -856,7 +902,7 @@ export function FaceCapture({
                   }}
                   className="shrink-0 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white"
                 >
-                  {images.length >= AUTO_SHOTS ? 'Continue' : 'Back'}
+                  {enough ? 'Continue' : 'Back'}
                 </button>
               )}
               <p className="min-w-0 truncate rounded bg-black/70 px-2 py-1 text-xs font-medium text-white">{pose.title}</p>
@@ -872,7 +918,10 @@ export function FaceCapture({
               >
                 <SwitchCamera className="h-5 w-5" />
               </button>
-              <p className={`rounded px-2 py-1 text-xs font-medium ${phaseReady ? 'bg-emerald-500/90 text-ink-950' : 'bg-amber-500/90 text-ink-950'}`}>{phaseLabel}</p>
+              {/* On a phone the same instruction is shown at the bottom, and here it would hide the angle name. */}
+              {(!fullscreen || phase.kind !== 'align') && (
+                <p className={`rounded px-2 py-1 text-xs font-medium ${phaseReady ? 'bg-emerald-500/90 text-ink-950' : 'bg-amber-500/90 text-ink-950'}`}>{phaseLabel}</p>
+              )}
             </div>
           </div>
           <div className={`absolute inset-x-0 bottom-0 z-10 space-y-2 ${fullscreen ? 'bg-gradient-to-t from-black via-black/80 to-transparent px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'px-2 pb-2'}`}>
@@ -907,6 +956,11 @@ export function FaceCapture({
                 <Button className="min-w-0 flex-1" onClick={capture} disabled={full || switching} icon={<ImagePlus className="h-4 w-4" />}>
                   Capture ({images.length}/{MAX_IMAGES})
                 </Button>
+                {canSkip && (
+                  <Button variant="secondary" onClick={skipPose} disabled={switching}>
+                    Skip
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={stopCamera} disabled={switching} icon={<CameraOff className="h-4 w-4" />}>
                   Stop
                 </Button>
@@ -973,6 +1027,11 @@ export function FaceCapture({
                 <Button onClick={capture} disabled={full || switching} icon={<ImagePlus className="h-4 w-4" />}>
                   Capture now ({images.length}/{MAX_IMAGES})
                 </Button>
+                {canSkip && (
+                  <Button variant="secondary" onClick={skipPose} disabled={switching}>
+                    Skip this angle
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={() => void switchCamera()} disabled={switching} icon={<SwitchCamera className="h-4 w-4" />}>
                   {switching ? 'Switching…' : facing === 'user' ? 'Use back camera' : 'Use front camera'}
                 </Button>
@@ -996,9 +1055,24 @@ export function FaceCapture({
       {fileError && <p className="text-sm text-red-300">{fileError}</p>}
 
       {images.length > 0 && (
+        <p className={`text-sm ${enough ? 'text-emerald-300' : 'text-ink-200'}`} role="status">
+          {enough
+            ? weak
+              ? enoughHint
+              : images.length < AUTO_SHOTS
+                ? `${usable} good photos are enough to enroll. The remaining angles are optional but help recognition.`
+                : enoughHint
+            : missing.length
+                ? `Still required: ${angleNames(missing)}.`
+                : 'No good photo yet.'}
+        </p>
+      )}
+      {images.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {images.map((img) => (
-            <li key={img.id} className={`group relative overflow-hidden rounded-lg border bg-ink-850 ${img.check?.state === 'failed' ? 'border-red-500' : img.check?.state === 'passed' ? 'border-emerald-500/70' : 'border-ink-700'}`}>
+          {images.map((img) => {
+            const optional = !img.pose || !required.includes(img.pose);
+            return (
+            <li key={img.id} className={`group relative overflow-hidden rounded-lg border bg-ink-850 ${img.check?.state === 'failed' ? (optional ? 'border-amber-500/70' : 'border-red-500') : img.check?.state === 'passed' ? 'border-emerald-500/70' : 'border-ink-700'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={img.url} alt="Enrollment sample" className={`aspect-square w-full object-cover ${img.mirror ? 'scale-x-[-1]' : ''}`} />
               <button type="button" onClick={() => remove(img.id)} className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1.5 text-ink-100 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100" aria-label="Remove image">
@@ -1008,14 +1082,14 @@ export function FaceCapture({
                 {img.pose && <p className="text-xs font-medium text-ink-100">{poseName(img.pose)}</p>}
                 {img.check?.state === 'failed' ? (
                   <>
-                    <Badge tone="red">Retake needed</Badge>
+                    <Badge tone={optional ? 'amber' : 'red'}>{optional ? 'Optional' : 'Required'}</Badge>
                     {img.check.reasons.map((reason) => (
-                      <p key={reason} className="text-xs text-red-300">
+                      <p key={reason} className={`text-xs ${optional ? 'text-amber-200' : 'text-red-300'}`}>
                         {reason}
                       </p>
                     ))}
                     <Button className="w-full" variant="secondary" onClick={() => retake(img.id)} disabled={starting || switching} icon={<RotateCcw className="h-4 w-4" />}>
-                      Retake
+                      Recapture
                     </Button>
                   </>
                 ) : img.check?.state === 'passed' ? (
@@ -1024,11 +1098,14 @@ export function FaceCapture({
                   <Badge>Checking…</Badge>
                 ) : img.quality ? (
                   img.quality.warnings.length ? (
-                    img.quality.warnings.map((w) => (
-                      <Badge key={w} tone="amber">
-                        {w}
-                      </Badge>
-                    ))
+                    <>
+                      <Badge tone="amber">Not counted</Badge>
+                      {img.quality.warnings.map((w) => (
+                        <p key={w} className="text-xs text-amber-200">
+                          {w}
+                        </p>
+                      ))}
+                    </>
                   ) : (
                     <Badge>Captured</Badge>
                   )
@@ -1042,10 +1119,11 @@ export function FaceCapture({
                 )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
-      <p className="text-xs text-ink-400">Fill the oval in even light, eyes on the line. The phone pre-checks blur, brightness, and fill before asking the server for a pose check — this keeps enrollment sharper and reduces server load. Photos auto-capture for straight, left, right, chin up, then chin down. Only encrypted templates are stored.</p>
+      <p className="text-xs text-ink-400">Fill the oval in even light, eyes on the line. The phone pre-checks blur, brightness, and fill before asking the server for a pose check — this keeps enrollment sharper and reduces server load. Photos auto-capture for straight, left, right, chin up, then chin down. Straight, left and right are required; chin up and chin down are optional. A photo that fails is not stored. Only encrypted templates are stored.</p>
     </div>
   );
 }

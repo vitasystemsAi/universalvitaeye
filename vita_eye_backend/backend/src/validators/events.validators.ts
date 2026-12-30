@@ -9,6 +9,10 @@ export const listEventsSchema = paginationSchema.extend({
   site: z.string().trim().max(120).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
+  suspended: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   search: z.string().trim().max(100).optional(),
   sort: z.enum(['eventTimestamp', 'eventType', 'reviewStatus', 'confidenceScore']).default('eventTimestamp'),
 });

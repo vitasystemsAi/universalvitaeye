@@ -5,7 +5,7 @@ const dayjs = require('dayjs');
 const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
 const { hashPassword } = require('../helpers/password');
-const { generateForDatabase } = require('../services/rentCycle');
+const { generateForDatabase, nextCycleAfter } = require('../services/rentCycle');
 const { runAutoVacate } = require('../services/autoVacateService');
 
 const day = (n) => dayjs().add(n, 'day').format('YYYY-MM-DD');
@@ -132,14 +132,30 @@ test('rejoin after months away starts rent from the rejoin date', async () => {
   expect((await bills(tenant)).map((row) => row.due_date)).toEqual([day(0)]);
 });
 
+// Dates are set from today, not the 1st: rent is raised two days early, so a next due date on the 1st moves at month end.
 test('rejoin inside a month already billed carries on, without a second bill', async () => {
-  const { tenant } = await stayIn(await freeBed());
-  await bill(tenant, { paid_amount: 5000, status: 'paid' });
-  const { move_in_date: joined, next_rent_due_date: next } = tenant;
-  await vacate(tenant);
-  await rejoin(tenant);
+  const joined = dayjs().subtract(3, 'month').format('YYYY-MM-DD');
+  const next = nextCycleAfter(day(0), dayjs(joined).date()).format('YYYY-MM-DD');
+  const { tenant } = await stayIn(await freeBed(), { move_in_date: joined, rent_due_day: dayjs(joined).date(), next_rent_due_date: next });
+  await bill(tenant, { due_date: day(0), paid_amount: 5000, status: 'paid' });
+  expect((await vacate(tenant)).status).toBe(200);
+  expect((await rejoin(tenant)).status).toBe(200);
   await tenant.reload();
   expect([tenant.status, tenant.move_in_date, tenant.next_rent_due_date]).toEqual(['active', joined, next]);
+  expect(await bills(tenant)).toHaveLength(1);
+});
+
+test('rejoin two days before the next due date raises that bill once and moves the due date on', async () => {
+  const joined = dayjs(day(2)).subtract(3, 'month').format('YYYY-MM-DD');
+  const last = dayjs(day(2)).subtract(1, 'month');
+  const { tenant } = await stayIn(await freeBed(), { move_in_date: joined, rent_due_day: dayjs(joined).date(), next_rent_due_date: day(2) });
+  await bill(tenant, { due_date: last.format('YYYY-MM-DD'), month_year: last.format('YYYY-MM'), paid_amount: 5000, status: 'paid' });
+  expect((await vacate(tenant)).status).toBe(200);
+  expect((await rejoin(tenant)).status).toBe(200);
+  await generateForDatabase(db);
+  await tenant.reload();
+  expect([tenant.move_in_date, tenant.next_rent_due_date]).toEqual([joined, nextCycleAfter(day(2), dayjs(joined).date()).format('YYYY-MM-DD')]);
+  expect((await bills(tenant)).map((row) => [row.due_date, row.status])).toEqual([[last.format('YYYY-MM-DD'), 'paid'], [day(2), 'pending']]);
 });
 
 test('rejoin after a full waiver in the same month bills the month again', async () => {

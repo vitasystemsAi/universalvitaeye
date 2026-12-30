@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useSnackbar } from 'notistack';
+import { eyeEnrollUrl, eyeUrlMissing, qrDataUrl } from '../../utils/eyeEnroll';
 
 /**
  * Permanent hostel face-enrollment QR. The payload is the Vita Eye public URL
@@ -9,13 +10,7 @@ import { useSnackbar } from 'notistack';
 export default function EnrollQrCard({ code, hostelName, linkLive = false }) {
   const { enqueueSnackbar } = useSnackbar();
   const [dataUrl, setDataUrl] = useState('');
-  const configured = String(import.meta.env.VITE_VITA_EYE_PUBLIC_URL || '').replace(/\/$/, '');
-  const localFallback = import.meta.env.DEV && typeof window !== 'undefined'
-    ? `${window.location.protocol}//${window.location.hostname}:3002`
-    : '';
-  const missingProductionUrl = import.meta.env.PROD && !configured;
-  const base = configured || localFallback;
-  const enrollUrl = base && /^\d{12}$/.test(code || '') ? `${base}/enroll/${code}` : '';
+  const enrollUrl = eyeEnrollUrl(code);
   const showRawUrl = Boolean(enrollUrl) && !/localhost|127\.0\.0\.1/.test(enrollUrl);
   const canPrint = Boolean(linkLive && enrollUrl && dataUrl);
 
@@ -27,13 +22,7 @@ export default function EnrollQrCard({ code, hostelName, linkLive = false }) {
     }
     (async () => {
       try {
-        const QRCode = (await import('qrcode')).default;
-        const url = await QRCode.toDataURL(enrollUrl, {
-          errorCorrectionLevel: 'M',
-          margin: 2,
-          width: 280,
-          color: { dark: '#0b1220', light: '#ffffff' },
-        });
+        const url = await qrDataUrl(enrollUrl);
         if (!cancelled) setDataUrl(url);
       } catch {
         if (!cancelled) setDataUrl('');
@@ -44,7 +33,7 @@ export default function EnrollQrCard({ code, hostelName, linkLive = false }) {
     };
   }, [enrollUrl]);
 
-  if (missingProductionUrl) {
+  if (eyeUrlMissing) {
     return (
       <Alert severity="warning">
         Set VITE_VITA_EYE_PUBLIC_URL in the production frontend build so this PG can print its enrollment QR.
@@ -93,7 +82,7 @@ export default function EnrollQrCard({ code, hostelName, linkLive = false }) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography fontWeight={750} sx={{ mb: 0.5 }}>Permanent face enrollment QR</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Print and fix this at the desk. Tenants scan it, enter their mobile, confirm their name, capture five face angles, tick consent, and finish. Already enrolled tenants are told they are enrolled.
+          Print and fix this at the desk. Tenants and staff scan it, enter their mobile, confirm their name, capture their face angles (straight, left and right are required, chin up and chin down are optional), tick consent, and finish. Anyone already enrolled is told so.
         </Typography>
         {showRawUrl && (
           <Typography
