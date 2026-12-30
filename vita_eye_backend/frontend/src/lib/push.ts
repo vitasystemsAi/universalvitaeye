@@ -138,6 +138,72 @@ export async function initNativePushHandlers(h: NativePushHandlers): Promise<voi
   handlers = h;
   const plugin = await nativePushPlugin();
   if (plugin) await ensureNativeListeners(plugin);
+  await ensureLocalListeners();
+}
+
+/* ---------------- Live-alert pop-ups (app open) ----------------
+ * While the app is on screen, every live detection alert is also shown as a native Android
+ * notification (banner at the top + notification drawer), using the same "Security alerts" channel.
+ * When the app is in the background or closed, the server's FCM push shows it instead.
+ */
+type LocalNotificationsPlugin = {
+  schedule(opts: { notifications: Array<Record<string, unknown>> }): Promise<unknown>;
+  addListener(event: string, cb: (payload: any) => void): Promise<ListenerHandle>; // eslint-disable-line @typescript-eslint/no-explicit-any
+};
+
+async function localNotificationsPlugin(): Promise<LocalNotificationsPlugin | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    return LocalNotifications as unknown as LocalNotificationsPlugin;
+  } catch (err) {
+    console.error('[push] could not load the local notifications plugin', err);
+    return null;
+  }
+}
+
+let localListenersReady = false;
+async function ensureLocalListeners() {
+  if (localListenersReady) return;
+  const plugin = await localNotificationsPlugin();
+  if (!plugin) return;
+  localListenersReady = true;
+  await plugin.addListener('localNotificationActionPerformed', (action: { notification?: { extra?: { eventId?: string } } }) => {
+    const id = action?.notification?.extra?.eventId;
+    handlers?.onOpen(id ? String(id) : null);
+  });
+}
+
+/** Stable 31-bit id per key so a new alert from the same camera replaces the previous pop-up. */
+function notificationId(key: string): number {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (Math.imul(31, h) + key.charCodeAt(i)) | 0;
+  return Math.abs(h) % 2147483647 || 1;
+}
+
+/** Shows a native pop-up for a live alert (APK only; no-op in browsers). Never throws. */
+export async function showNativeAlert(alert: { eventId: string; title: string; body: string; groupKey: string }): Promise<void> {
+  try {
+    const plugin = await localNotificationsPlugin();
+    if (!plugin) return;
+    await plugin.schedule({
+      notifications: [
+        {
+          id: notificationId(alert.groupKey),
+          title: alert.title,
+          body: alert.body,
+          largeBody: alert.body,
+          channelId: ANDROID_CHANNEL_ID,
+          smallIcon: 'ic_stat_vita_eye',
+          iconColor: '#DC2626',
+          autoCancel: true,
+          extra: { eventId: alert.eventId },
+        },
+      ],
+    });
+  } catch (err) {
+    console.warn('[push] live alert pop-up failed', err);
+  }
 }
 
 /**
