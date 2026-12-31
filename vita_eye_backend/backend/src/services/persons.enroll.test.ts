@@ -99,8 +99,33 @@ describe('five-angle enrollment', () => {
   });
 
   it('still refuses photos of two different people', async () => {
+    h.embedFace.mockImplementation(async (buffer: Buffer) => face(buffer.toString() === 'right' ? unit(90) : unit(0)));
+    const err = await submit();
+    expect(err?.code).toBe('INCONSISTENT_IDENTITY');
+    expect(err?.message).toContain('turn right');
+    const { results } = err?.details as { results: Array<Record<string, unknown>> };
+    expect(results[2]).toMatchObject({ accepted: false, reasons: ['IDENTITY_MISMATCH'] });
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts opposite angles that match the straight photo but not each other', async () => {
+    const at: Record<string, number> = { left: -65, right: 65, up: -60, down: 60 };
+    h.embedFace.mockImplementation(async (buffer: Buffer) => face(unit(at[buffer.toString()] ?? 0)));
+    expect(await submit()).toBeNull();
+    expect(h.create).toHaveBeenCalledTimes(5);
+  });
+
+  it('leaves out an optional angle that does not match, and never stores it', async () => {
     h.embedFace.mockImplementation(async (buffer: Buffer) => face(buffer.toString() === 'down' ? unit(90) : unit(0)));
-    expect((await submit())?.code).toBe('INCONSISTENT_IDENTITY');
+    const { results } = await enroll(ctx, 'p1', files, consent, null);
+    expect(results.map((r) => r.accepted)).toEqual([true, true, true, true, false]);
+    expect(h.create).toHaveBeenCalledTimes(4);
+  });
+
+  it('still refuses an unguided photo of someone else', async () => {
+    h.embedFace.mockImplementation(async (buffer: Buffer) => face(buffer.toString() === 'other' ? unit(90) : unit(0)));
+    const other = { ...files[0], buffer: Buffer.from('other'), pose: undefined } as unknown as (typeof files)[number];
+    expect((await submit([...files.slice(0, 3), other]))?.code).toBe('INCONSISTENT_IDENTITY');
     expect(h.create).not.toHaveBeenCalled();
   });
 
