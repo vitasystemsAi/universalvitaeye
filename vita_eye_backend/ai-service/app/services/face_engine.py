@@ -28,6 +28,15 @@ MAX_DETECT_SIDE = 1280
 DISTANCE_DETECT_SIDE = 1920
 DISTANCE_FACE_PX = 96
 DETECTOR_SCORE_FLOOR = 0.45
+# A pot or a plant can look like a face at one image size only. Each box is scored again with its short
+# side at these sizes. For boxes strong enough to match, a real potted plant never passed a mean of 0.25;
+# 601 of 604 test faces made dark, blurred, turned or as small as 24 px wide stayed above the limit.
+CONFIRM_FACE_SIDES = (40, 56, 80)
+CONFIRM_MIN_SCORE = 0.35
+CONFIRM_SCORE_FLOOR = 0.05
+# A box the detector was unsure about the first time (too weak for live matching) needs a clearer second look.
+CONFIRM_WEAK_BELOW = 0.62
+CONFIRM_WEAK_MIN_SCORE = 0.50
 # Aligned faces brighter than this are embedded unchanged, so well-lit enrollments stay valid.
 LIGHT_LIFT_BELOW = 78.0
 
@@ -72,6 +81,9 @@ class FaceEngine:
             self._local.detector = cv2.FaceDetectorYN.create(
                 str(self.detector_path), "", (320, 320), DETECTOR_SCORE_FLOOR, 0.3, 50
             )
+            self._local.checker = cv2.FaceDetectorYN.create(
+                str(self.detector_path), "", (320, 320), CONFIRM_SCORE_FLOOR, 0.3, 50
+            )
             self._local.recognizer = cv2.FaceRecognizerSF.create(str(self.recognizer_path), "")
         return self._local.detector, self._local.recognizer
 
@@ -100,7 +112,34 @@ class FaceEngine:
             for face in found
             if _looks_like_face(face.row) and _has_human_appearance(prepared, face.row)
         ]
-        return _prune_faces(human)
+        return [face for face in _prune_faces(human) if self._holds_at_other_sizes(prepared, face)]
+
+    def _holds_at_other_sizes(self, img: np.ndarray, face: DetectedFace) -> bool:
+        """True when the detector still sees this face after the box is resized."""
+        self._models()
+        checker = self._local.checker
+        x, y, width, height = (float(value) for value in face.row[:4])
+        image_h, image_w = img.shape[:2]
+        pad = max(width, height)
+        x0, y0 = int(max(0, x - pad)), int(max(0, y - pad))
+        x1, y1 = int(min(image_w, x + width + pad)), int(min(image_h, y + height + pad))
+        crop = img[y0:y1, x0:x1]
+        if crop.size == 0:
+            return False
+        total = 0.0
+        for side in CONFIRM_FACE_SIDES:
+            scale = side / min(width, height)
+            interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+            view = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=interpolation)
+            checker.setInputSize((view.shape[1], view.shape[0]))
+            _, found = checker.detect(view)
+            expected = DetectedFace(np.array([(x - x0) * scale, (y - y0) * scale, width * scale, height * scale], np.float32))
+            total += max(
+                (hit.score for hit in map(DetectedFace, found if found is not None else ()) if _iou(hit, expected) >= 0.3),
+                default=0.0,
+            )
+        needed = CONFIRM_MIN_SCORE if face.score >= CONFIRM_WEAK_BELOW else CONFIRM_WEAK_MIN_SCORE
+        return total / len(CONFIRM_FACE_SIDES) >= needed
 
     def _detect_scaled(self, img: np.ndarray, scale: float, max_side: int) -> list[DetectedFace]:
         detector, _ = self._models()
