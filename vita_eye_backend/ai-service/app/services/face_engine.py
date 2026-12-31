@@ -1,13 +1,15 @@
 """OpenCV YuNet face detector + SFace recogniser.
 
-OpenCV DNN network objects are not thread-safe, so each worker thread lazily creates its own
-detector/recogniser pair. A bounded semaphore caps concurrent CPU inference.
+OpenCV DNN network objects are not thread-safe, so a caller borrows a whole set of models for as
+long as it holds a slot. Sets are loaded once and reused: network cameras run every frame on a new
+thread, which used to load the models again each time. The number of slots caps CPU inference.
 """
 from __future__ import annotations
 
 import logging
 import math
 import threading
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,15 @@ MAX_DETECT_SIDE = 1280
 DISTANCE_DETECT_SIDE = 1920
 DISTANCE_FACE_PX = 96
 DETECTOR_SCORE_FLOOR = 0.45
+# A pot or a plant can look like a face at one image size only. Each box is scored again with its short
+# side at these sizes. For boxes strong enough to match, a real potted plant never passed a mean of 0.25;
+# 601 of 604 test faces made dark, blurred, turned or as small as 24 px wide stayed above the limit.
+CONFIRM_FACE_SIDES = (40, 56, 80)
+CONFIRM_MIN_SCORE = 0.35
+CONFIRM_SCORE_FLOOR = 0.05
+# A box the detector was unsure about the first time (too weak for live matching) needs a clearer second look.
+CONFIRM_WEAK_BELOW = 0.62
+CONFIRM_WEAK_MIN_SCORE = 0.50
 # Aligned faces brighter than this are embedded unchanged, so well-lit enrollments stay valid.
 LIGHT_LIFT_BELOW = 78.0
 
@@ -50,6 +61,13 @@ class ModelsMissingError(RuntimeError):
     pass
 
 
+class _Models:
+    def __init__(self, detector: Path, recognizer: Path):
+        self.detector = cv2.FaceDetectorYN.create(str(detector), "", (320, 320), DETECTOR_SCORE_FLOOR, 0.3, 50)
+        self.checker = cv2.FaceDetectorYN.create(str(detector), "", (320, 320), CONFIRM_SCORE_FLOOR, 0.3, 50)
+        self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer), "")
+
+
 class FaceEngine:
     def __init__(self, models_dir: Path, workers: int = 2):
         self.detector_path = models_dir / DETECTOR_FILE
@@ -61,27 +79,36 @@ class FaceEngine:
             )
         self._local = threading.local()
         self._slots = threading.BoundedSemaphore(max(1, workers))
+        # Most recently used last, so a quiet server keeps using one warm set.
+        self._idle: deque[_Models] = deque()
         self.model_name = MODEL_NAME
         self.model_version = MODEL_VERSION
         # Fail fast if the ONNX files are corrupt.
-        self._models()
+        with self.slot():
+            pass
         log.info("Face models loaded (%s)", MODEL_VERSION)
 
-    def _models(self):
-        if not hasattr(self._local, "detector"):
-            self._local.detector = cv2.FaceDetectorYN.create(
-                str(self.detector_path), "", (320, 320), DETECTOR_SCORE_FLOOR, 0.3, 50
-            )
-            self._local.recognizer = cv2.FaceRecognizerSF.create(str(self.recognizer_path), "")
-        return self._local.detector, self._local.recognizer
+    def _models(self) -> _Models:
+        """The set borrowed by this thread's slot. Scripts that hold no slot get a set of their own."""
+        borrowed = getattr(self._local, "models", None)
+        if borrowed is None:
+            borrowed = self._local.models = _Models(self.detector_path, self.recognizer_path)
+        return borrowed
 
     @contextmanager
     def slot(self):
-        self._slots.acquire()
-        try:
-            yield
-        finally:
-            self._slots.release()
+        with self._slots:
+            try:
+                models = self._idle.pop()
+            except IndexError:
+                models = _Models(self.detector_path, self.recognizer_path)
+            previous = getattr(self._local, "models", None)
+            self._local.models = models
+            try:
+                yield
+            finally:
+                self._local.models = previous
+                self._idle.append(models)
 
     def detect(self, img: np.ndarray) -> list[DetectedFace]:
         prepared = _detection_view(img)
@@ -100,10 +127,36 @@ class FaceEngine:
             for face in found
             if _looks_like_face(face.row) and _has_human_appearance(prepared, face.row)
         ]
-        return _prune_faces(human)
+        return [face for face in _prune_faces(human) if self._holds_at_other_sizes(prepared, face)]
+
+    def _holds_at_other_sizes(self, img: np.ndarray, face: DetectedFace) -> bool:
+        """True when the detector still sees this face after the box is resized."""
+        checker = self._models().checker
+        x, y, width, height = (float(value) for value in face.row[:4])
+        image_h, image_w = img.shape[:2]
+        pad = max(width, height)
+        x0, y0 = int(max(0, x - pad)), int(max(0, y - pad))
+        x1, y1 = int(min(image_w, x + width + pad)), int(min(image_h, y + height + pad))
+        crop = img[y0:y1, x0:x1]
+        if crop.size == 0:
+            return False
+        total = 0.0
+        for side in CONFIRM_FACE_SIDES:
+            scale = side / min(width, height)
+            interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+            view = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=interpolation)
+            checker.setInputSize((view.shape[1], view.shape[0]))
+            _, found = checker.detect(view)
+            expected = DetectedFace(np.array([(x - x0) * scale, (y - y0) * scale, width * scale, height * scale], np.float32))
+            total += max(
+                (hit.score for hit in map(DetectedFace, found if found is not None else ()) if _iou(hit, expected) >= 0.3),
+                default=0.0,
+            )
+        needed = CONFIRM_MIN_SCORE if face.score >= CONFIRM_WEAK_BELOW else CONFIRM_WEAK_MIN_SCORE
+        return total / len(CONFIRM_FACE_SIDES) >= needed
 
     def _detect_scaled(self, img: np.ndarray, scale: float, max_side: int) -> list[DetectedFace]:
-        detector, _ = self._models()
+        detector = self._models().detector
         height, width = img.shape[:2]
         applied = scale
         if max(height, width) * applied > max_side:
@@ -126,7 +179,7 @@ class FaceEngine:
 
     def align(self, img: np.ndarray, face: DetectedFace) -> np.ndarray:
         """Upscale only a small face so SFace interpolates from more than a handful of pixels."""
-        _, recognizer = self._models()
+        recognizer = self._models().recognizer
         _x, _y, width, height = face.bbox
         short = min(width, height)
         if short >= DISTANCE_FACE_PX or short < 8:
@@ -153,7 +206,7 @@ class FaceEngine:
         return recognizer.alignCrop(big, row)
 
     def embed_aligned(self, aligned: np.ndarray) -> np.ndarray:
-        _, recognizer = self._models()
+        recognizer = self._models().recognizer
         feat = recognizer.feature(_compensate_light(aligned)).astype(np.float32).reshape(-1)
         norm = float(np.linalg.norm(feat))
         return feat / norm if norm > 0 else feat

@@ -30,7 +30,7 @@ function FaceOverlay({ frameSize, faces, fit, mirror = false }: { frameSize: [nu
         const [, y, w, h] = f.bbox;
         const x = mirror ? frameSize[0] - f.bbox[0] - w : f.bbox[0];
         const color = FACE_COLORS[f.label];
-        const label = f.label === 'KNOWN' && f.personName ? f.personName : FACE_LABELS[f.label];
+        const label = (f.label === 'KNOWN' || f.label === 'PERSON') && f.personName ? f.personName : FACE_LABELS[f.label];
         const sim = f.similarity !== null && f.label !== 'LOW_QUALITY' ? ` ${f.similarity.toFixed(2)}` : '';
         const fs = Math.max(12, frameSize[0] / 55);
         return (

@@ -230,7 +230,7 @@ export interface Camera {
   updatedAt: string;
 }
 
-export type FaceLabel = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN' | 'LOW_QUALITY' | 'PENDING';
+export type FaceLabel = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN' | 'LOW_QUALITY' | 'PENDING' | 'PERSON';
 
 export interface FrameFace {
   trackId: string;
@@ -354,6 +354,7 @@ export interface RecognitionSettings {
   temporalMinFrames: number;
   temporalWindowSec: number;
   temporalAgreement: number;
+  personDetection: boolean;
 }
 
 export interface AppSettings {

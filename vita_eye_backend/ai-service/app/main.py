@@ -15,6 +15,7 @@ from app.pipelines.stream_worker import StreamManager
 from app.services.backend_client import BackendClient
 from app.services.face_engine import FaceEngine
 from app.services.gallery import GalleryStore
+from app.services.person_engine import PersonDetector
 
 settings = get_settings()
 logging.basicConfig(
@@ -30,9 +31,13 @@ async def lifespan(app: FastAPI):
     engine = FaceEngine(settings.models_path, settings.ai_inference_workers)
     backend = BackendClient(settings.backend_internal_url, settings.internal_service_token)
     galleries = GalleryStore(backend.fetch_gallery, engine.model_version)
-    pipeline = RecognitionPipeline(engine, galleries)
+    persons = PersonDetector(settings.models_path, settings.ai_person_model)
+    if not persons.available:
+        log.warning("Person model %s is missing, so person detection stays off. Run: python scripts/download_models.py", persons.path.name)
+    pipeline = RecognitionPipeline(engine, galleries, persons if persons.available else None)
     streams = StreamManager(pipeline, backend, settings.ai_max_streams)
     app.state.engine = engine
+    app.state.persons = persons
     app.state.backend = backend
     app.state.galleries = galleries
     app.state.pipeline = pipeline
@@ -52,12 +57,14 @@ app.include_router(router)
 @app.get("/health")
 def health():
     engine = getattr(app.state, "engine", None)
+    persons = getattr(app.state, "persons", None)
     return {
         "status": "ok" if engine else "starting",
         "modelVersion": engine.model_version if engine else None,
         "models": {
             "detector": {"name": "YuNet", "file": "face_detection_yunet_2023mar.onnx", "license": "MIT"},
             "recognizer": {"name": "SFace", "file": "face_recognition_sface_2021dec.onnx", "license": "Apache-2.0"},
+            "person": {"name": "YOLOX", "file": persons.path.name, "license": "Apache-2.0", "available": persons.available} if persons else None,
             "opencv": cv2.__version__,
         },
         "streams": len(app.state.streams.list()) if engine else 0,

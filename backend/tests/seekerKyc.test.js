@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
+const { uniquePhone } = require('./helpers/uniquePhone');
 const { completeSeekerKyc } = require('./helpers/seekerKyc');
 const { projectHostelAvailability } = require('../services/occupancyService');
 const { refreshListingProjection } = require('../services/listingProjection');
@@ -23,8 +24,9 @@ const latestOtp = async (email, type) => {
 
 const registerSeeker = async () => {
   const email = `kycseeker${Date.now()}@test.vitastay.local`;
-  const phone = `98765${String(Date.now()).slice(-5)}`;
-  await request(app).post('/api/public/auth/otp').send({ email, phone });
+  const phone = uniquePhone();
+  const otp = await request(app).post('/api/public/auth/otp').send({ email, phone });
+  expect(otp.status).toBe(200);
   const res = await request(app).post('/api/public/auth/register').send({
       accepted_terms: true,
     email,

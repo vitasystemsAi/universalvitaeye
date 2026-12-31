@@ -135,11 +135,10 @@ try {
   await row.waitFor({ timeout: 15000 });
   await row.getByRole('link').first().click();
   await page.getByRole('heading', { name: 'Unrecognized person detection' }).waitFor({ timeout: 15000 });
-  await page.getByRole('button', { name: 'View evidence' }).click();
-  const img = page.getByAltText('Detection evidence');
+  const img = page.getByAltText('Full photo');
   await img.waitFor({ timeout: 15000 });
   await page.waitForFunction(() => {
-    const el = document.querySelector('img[alt="Detection evidence"]');
+    const el = document.querySelector('img[alt="Full photo"]');
     return el && el.complete && el.naturalWidth > 0;
   });
   check('encrypted evidence displayed through signed URL', true);

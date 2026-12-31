@@ -6,7 +6,7 @@ import { AuditLog, FaceTemplate, Organization, RegisteredPerson, User, sequelize
 import { cipher } from '../utils/cipher';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
-import { REQUIRED_POSES, missingPoses, rejectionLog, retakeMessage, type EnrollResult } from '../utils/enrollPose';
+import { REQUIRED_POSES, mismatchMessage, missingPoses, rejectionLog, retakeMessage, type EnrollResult } from '../utils/enrollPose';
 import { embedFace, policyFrom, type EmbedResult, type FaceQuality, type PoseTarget } from './ai.client';
 import { audit } from './audit.service';
 import { bumpGalleryVersion, loadGallery, templateAad } from './gallery.service';
@@ -22,6 +22,8 @@ import { notifyStayOfEnrollment } from './vitaStaySync.service';
 
 const MAX_TEMPLATES_PER_PERSON = 10;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+/** OpenCV's documented SFace same-person limit. A turned head scores lower than the frontal limit used by live cameras. */
+const SAME_PERSON_FLOOR = 0.363;
 /** Enrollment blocks a second identity only when cosine similarity reaches 50%. */
 const ENROLL_DUPLICATE_THRESHOLD = 0.5;
 
@@ -367,21 +369,39 @@ export async function enroll(
     throw new AppError(400, 'FACE_QUALITY_REJECTED', retakeMessage(missing), { results });
   }
 
-  // Every photo must be the same person. Compare against the straight photo (or, without one, the photo closest to all the others),
-  // and every pair, so a different face cannot hide behind one photo that happens to match the first.
-  const anchor = accepted.find((item) => item.file.pose === 'straight') ?? mostCentral(accepted);
-  const pairFloor = Math.max(0.4, settings.recognition.knownThreshold - 0.04);
-  for (const item of accepted) {
-    if (item === anchor) continue;
-    const sim = dot(anchor.result.embedding, item.result.embedding);
-    if (sim < settings.recognition.knownThreshold) {
-      throw new AppError(400, 'INCONSISTENT_IDENTITY', 'The supplied images do not appear to show the same person', { results, similarity: round(sim) });
+  // Every photo must be the same person. A guided angle is compared with the straight photo only: one person's
+  // chin up and chin down, or left and right, can look less alike than the limit allows.
+  const { knownThreshold } = settings.recognition;
+  const straight = accepted.find((item) => item.file.pose === 'straight');
+  if (straight) {
+    const angleFloor = Math.min(SAME_PERSON_FLOOR, knownThreshold);
+    const mismatched = accepted
+      .filter((item) => item !== straight && item.file.pose)
+      .map((item) => ({ item, sim: dot(straight.result.embedding, item.result.embedding) }))
+      .filter(({ sim }) => sim < angleFloor);
+    for (const { item, sim } of mismatched) {
+      const row = results.find((r) => r.index === item.index)!;
+      Object.assign(row, { accepted: false, reasons: ['IDENTITY_MISMATCH'], message: 'Does not match the straight photo. Retake this angle.' });
+      accepted.splice(accepted.indexOf(item), 1);
+      logger.warn({ organizationId: ctx.organizationId, personId: id, similarity: round(sim), limit: angleFloor, ...rejectionLog(row) }, 'Enrollment photo does not match the straight photo');
+    }
+    // An optional angle that does not match is left out. A required one must be retaken.
+    const retake = consent.requireAngles && existing < REQUIRED_POSES.length ? missingPoses(results) : [];
+    if (retake.length) {
+      const worst = Math.min(...mismatched.map(({ sim }) => sim));
+      throw new AppError(400, 'INCONSISTENT_IDENTITY', mismatchMessage(retake), { results, similarity: round(worst) });
     }
   }
+  // Photos with no guided angle, or a set with no straight photo, must match the anchor and every other photo.
+  const anchor = straight ?? mostCentral(accepted);
+  const pairFloor = Math.max(0.4, knownThreshold - 0.04);
   for (let i = 0; i < accepted.length; i++) {
     for (let j = i + 1; j < accepted.length; j++) {
-      const sim = dot(accepted[i].result.embedding, accepted[j].result.embedding);
-      if (sim < pairFloor) {
+      const [one, two] = [accepted[i], accepted[j]];
+      if (straight && one.file.pose && two.file.pose) continue;
+      const sim = dot(one.result.embedding, two.result.embedding);
+      if (sim < (one === anchor || two === anchor ? knownThreshold : pairFloor)) {
+        logger.warn({ organizationId: ctx.organizationId, personId: id, similarity: round(sim), poses: [one.file.pose ?? null, two.file.pose ?? null] }, 'Enrollment photos do not match each other');
         throw new AppError(400, 'INCONSISTENT_IDENTITY', 'The supplied images do not appear to show the same person', { results, similarity: round(sim) });
       }
     }

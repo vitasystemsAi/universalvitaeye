@@ -121,7 +121,7 @@ export default function PublicEnrollPage() {
         setStep('already');
         return;
       }
-      if (err instanceof ApiError && err.code === 'FACE_QUALITY_REJECTED') {
+      if (err instanceof ApiError && (err.code === 'FACE_QUALITY_REJECTED' || err.code === 'INCONSISTENT_IDENTITY')) {
         const results = (err.details as { results?: EnrollImageResult[] } | undefined)?.results;
         if (results?.length) setImages((current) => applyEnrollResults(current, submitted.map((img) => img.id), results));
       }

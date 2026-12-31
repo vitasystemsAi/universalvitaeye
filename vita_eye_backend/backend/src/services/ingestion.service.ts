@@ -183,7 +183,7 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
       names = new Map(persons.map((p) => [p.id, p.status === 'SUSPENDED' ? `${p.personName} · Suspended` : p.personName]));
     }
     const faces = result.faces.map((f) => {
-      const personId = f.label === 'KNOWN' ? f.personId : null;
+      const personId = f.label === 'KNOWN' || f.label === 'PERSON' ? f.personId : null;
       return { ...f, personId, personName: personId ? (names.get(personId) ?? null) : null };
     });
     relayPreview(cameraId, jpeg, { faces, frameSize: result.frameSize });

@@ -200,6 +200,7 @@ function SettingsView() {
                   </Field>
                 ))}
               </div>
+              <Switch label="Detect people (beta)" description="Also follow people whose face is not visible and show them as Person in live monitoring. They never create alerts. This uses more server CPU for every camera." checked={d.recognition.personDetection} disabled={!editable} onChange={(v) => setDraft({ ...d, recognition: { ...d.recognition, personDetection: v } })} />
             </div>
             {actions('recognition')}
           </>

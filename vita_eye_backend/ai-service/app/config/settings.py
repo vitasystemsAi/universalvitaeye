@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +28,7 @@ class Settings(BaseSettings):
     ai_max_streams: int = 8
     ai_inference_workers: int = 2
     ai_max_upload_mb: int = 8
+    ai_person_model: Literal["tiny", "s"] = "tiny"
     log_level: str = "info"
 
     @property

@@ -50,6 +50,11 @@ export function retakeMessage(missing: PoseTarget[]): string {
   return `Straight, left and right photos are required. Still needed: ${missing.map((pose) => POSE_LABEL[pose]).join(', ')}.`;
 }
 
+/** Names the required angles that did not match the straight photo. */
+export function mismatchMessage(poses: PoseTarget[]): string {
+  return `These photos do not match your straight photo: ${poses.map((pose) => POSE_LABEL[pose]).join(', ')}. Retake them with a smaller head turn. If it happens again, retake the straight photo too.`;
+}
+
 /** Numbers and reason codes only. Never the photo, the embedding, the file name or the person's details. */
 export function rejectionLog(r: EnrollResult) {
   return {
