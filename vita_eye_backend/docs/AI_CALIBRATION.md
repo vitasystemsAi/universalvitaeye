@@ -68,8 +68,8 @@ must match each other using `knownThreshold`. Also, a face that matches another 
 * It runs when the picture changes, at most every 0.4 s, and every 3 s on a still scene. On a slow
   server it runs less often, so it uses about a fifth of one camera's time at most.
 * A person with no visible face is shown as `PERSON` in live monitoring and never creates an event.
-  A recognised name stays on that person until they come close to somebody else, their face is seen
-  and not recognised, or they leave.
+  A recognised name stays on that person until they come close to somebody else, three face checks in
+  a row disagree, or they leave. A face is linked to a person only in the upper half of the body.
 * A face scored under 0.80 is dropped when it is large enough for the person model to be reliable
   and there is no person around it. When no fresh answer is available the face is kept.
 * If the model is missing or fails, face recognition continues without it.

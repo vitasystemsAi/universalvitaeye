@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from app.models.schemas import FrameResponse, Policy
-from app.pipelines.person_tracker import PersonTracker, face_on_person
+from app.pipelines.person_tracker import PersonTracker, face_belongs_to, face_on_person
 from app.pipelines.recognition import MAX_OVERLAY_BOXES, RecognitionPipeline
 from app.services.gallery import GalleryStore
 from app.services.person_engine import PERSON_MODELS, PersonDetector
@@ -88,6 +88,39 @@ def test_name_stays_after_turning_away_and_goes_when_not_recognised():
         run(pipe, 3.0 + i * 0.2)
     engine.faces = []
     assert run(pipe, 5.6)["faces"][0]["personName"] is None
+
+
+def _face(label, person_id=None):
+    return {"bbox": list(FACE), "label": label, "personId": person_id}
+
+
+def test_one_bad_look_does_not_change_a_name_but_three_in_a_row_do():
+    tracker = PersonTracker()
+    tracker.update([(BODY, 0.9)], FRAME, 0.0)
+    person = tracker.current()[0]
+
+    def look(*faces):
+        for face in faces:
+            tracker.link([face], lambda pid: pid, 0.0)
+        return person.person_id
+
+    unsure, p1, p2 = _face("UNCERTAIN"), _face("KNOWN", "p1"), _face("KNOWN", "p2")
+    assert look(p1) == "p1"
+    assert look(unsure, unsure) == "p1"
+    assert look(p1, unsure, unsure) == "p1", "an agreeing look starts the count again"
+    assert look(_face("LOW_QUALITY"), _face("PENDING")) == "p1", "unusable looks are not checks"
+    assert look(unsure) is None
+    assert look(p2) == "p2"
+    assert look(p1, p1) == "p2"
+    assert look(p1) == "p1"
+
+
+def test_face_low_on_a_body_belongs_to_somebody_else():
+    assert face_belongs_to(FACE, BODY)
+    low = (370, 400, 60, 70)
+    assert not face_belongs_to(low, BODY)
+    assert face_on_person(low, BODY), "it still counts as a person being there"
+    assert face_belongs_to((320, 150, 160, 200), (300, 100, 200, 300)), "close-up: the face fills the box"
 
 
 def test_people_who_come_close_lose_their_names():

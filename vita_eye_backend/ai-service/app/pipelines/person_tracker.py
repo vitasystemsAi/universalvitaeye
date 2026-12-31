@@ -27,6 +27,8 @@ STILL_INTERVAL_SEC = 3.0
 MAX_TIME_SHARE = 0.2
 MOTION_PIXEL_DELTA = 14
 MOTION_MIN_SHARE = 0.004
+# A name is changed or removed only after this many face checks in a row disagree with it.
+NAME_CHANGE_CHECKS = 3
 # Two people this close may have been swapped by the tracker, so neither keeps a name.
 CROSSING_IOU = 0.3
 # A face under this detector score must sit on a person, when it is large enough for the person
@@ -42,6 +44,20 @@ class PersonTrack:
     last_seen: float
     velocity: tuple[float, float] = (0.0, 0.0)
     person_id: Optional[str] = None
+    disagreeing: int = 0
+
+    def name(self, person_id: Optional[str]) -> None:
+        self.person_id, self.disagreeing = person_id, 0
+
+    def check(self, person_id: Optional[str]) -> bool:
+        """Apply one face check (None: a clear face that was not recognised). True when it names this person."""
+        if person_id == self.person_id or self.person_id is None:
+            self.name(person_id)
+        else:
+            self.disagreeing += 1
+            if self.disagreeing >= NAME_CHANGE_CHECKS:
+                self.name(person_id)
+        return person_id is not None and self.person_id == person_id
 
     def predicted(self, now: float) -> Box:
         dt = min(max(now - self.last_seen, 0.0), 1.0)
@@ -65,6 +81,15 @@ def face_on_person(face: Box, person: Box) -> bool:
     cx, cy = _centre(face)
     x, y, w, h = person
     return x - 0.15 * w <= cx <= x + 1.15 * w and y - 0.15 * h <= cy <= y + h
+
+
+def face_belongs_to(face: Box, person: Box) -> bool:
+    """Stricter than face_on_person: a face low on a body is usually somebody standing in front."""
+    if not face_on_person(face, person):
+        return False
+    _x, y, _w, h = person
+    close_up = h < 2.5 * face[3]
+    return close_up or _centre(face)[1] <= y + 0.5 * h
 
 
 class PersonTracker:
@@ -109,7 +134,8 @@ class PersonTracker:
         for i, a in enumerate(current):
             for b in current[i + 1 :]:
                 if iou(a.bbox, b.bbox) >= CROSSING_IOU:
-                    a.person_id = b.person_id = None
+                    a.name(None)
+                    b.name(None)
 
     def _match(self, boxes: list[Box], free: dict[str, PersonTrack], now: float) -> list[Box]:
         """Greedy IoU match against predicted positions. Returns the boxes left over."""
@@ -137,7 +163,8 @@ class PersonTracker:
     def link(self, faces: list[dict], name_for: Callable[[Optional[str]], Optional[str]], now: float) -> list[dict]:
         """Put face results on people, and return the people whose face is not visible now.
 
-        A name comes only from a recognised face. A clear face that is not recognised removes it.
+        A name comes only from a recognised face. It stays through a single bad look, and changes
+        after NAME_CHANGE_CHECKS face checks in a row disagree.
         """
         # Boxes from a detector that stopped answering must not stay on screen.
         if now - self._last_run > STILL_INTERVAL_SEC + 2.5 * self._interval:
@@ -145,17 +172,17 @@ class PersonTracker:
         people = self.current()
         with_face: set[str] = set()
         for face in faces:
-            owners = [t for t in people if face_on_person(tuple(face["bbox"]), t.bbox)]
+            owners = [t for t in people if face_belongs_to(tuple(face["bbox"]), t.bbox)]
             with_face.update(t.id for t in owners)
             if len(owners) != 1:
                 continue
             if face["label"] == "KNOWN":
-                for other in people:
-                    if other.person_id == face["personId"]:
-                        other.person_id = None
-                owners[0].person_id = face["personId"]
+                if owners[0].check(face["personId"]):
+                    for other in people:
+                        if other is not owners[0] and other.person_id == face["personId"]:
+                            other.name(None)
             elif face["label"] in ("UNKNOWN", "UNCERTAIN"):
-                owners[0].person_id = None
+                owners[0].check(None)
         return [
             {
                 "trackId": f"person-{t.id}",
