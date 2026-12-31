@@ -30,7 +30,14 @@ os.environ.setdefault(
 MAX_BACKOFF_SEC = 60
 HEARTBEAT_SEC = 20
 GALLERY_POLL_SEC = 60
-PREVIEW_MAX_EDGE = 720
+# (longest edge, JPEG quality), lightest first. The worker climbs while uploads are quick and
+# steps down when the link to the backend is slow, so a weak site uplink stays live.
+PREVIEW_LEVELS = ((720, 46), (960, 70), (1280, 82))
+PREVIEW_START_LEVEL = 1
+PREVIEW_FAST_SEC = 0.15
+PREVIEW_SLOW_SEC = 0.4
+PREVIEW_CLIMB_AFTER = 20
+PREVIEW_CLIMB_AFTER_MAX = 1280
 PREVIEW_INTERVAL_SEC = 0.08
 PREVIEW_PROBE_SEC = 1.0
 
@@ -42,14 +49,43 @@ def redact(url: str) -> str:
     return f"{scheme}://***@{rest.split('@', 1)[1]}"
 
 
-def preview_jpeg(frame, faces: list[dict]) -> Optional[tuple[bytes, list[int], list[dict]]]:
+class PreviewQuality:
+    """Picks the preview level from how long recent uploads took."""
+
+    def __init__(self) -> None:
+        self.level = PREVIEW_START_LEVEL
+        self._fast = 0
+        self._climb_after = PREVIEW_CLIMB_AFTER
+
+    def current(self) -> tuple[int, int]:
+        return PREVIEW_LEVELS[self.level]
+
+    def record(self, seconds: float) -> None:
+        if seconds >= PREVIEW_SLOW_SEC:
+            self._fast = 0
+            if self.level > 0:
+                self.level -= 1
+                # Wait longer before retrying a level the link could not carry.
+                self._climb_after = min(self._climb_after * 2, PREVIEW_CLIMB_AFTER_MAX)
+        elif seconds > PREVIEW_FAST_SEC:
+            self._fast = 0
+        elif self.level < len(PREVIEW_LEVELS) - 1:
+            self._fast += 1
+            if self._fast >= self._climb_after:
+                self._fast = 0
+                self.level += 1
+
+
+def preview_jpeg(
+    frame, faces: list[dict], max_edge: int = PREVIEW_LEVELS[-1][0], quality: int = PREVIEW_LEVELS[-1][1]
+) -> Optional[tuple[bytes, list[int], list[dict]]]:
     """Downscale a frame for the monitoring wall and scale face boxes to match."""
     height, width = frame.shape[:2]
-    scale = min(1.0, PREVIEW_MAX_EDGE / max(height, width))
+    scale = min(1.0, max_edge / max(height, width))
     image = frame
     if scale < 1:
         image = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 46])
+    ok, buf = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
     if not ok:
         return None
     scaled: list[dict] = []
@@ -113,6 +149,7 @@ class StreamWorker(threading.Thread):
         self._preview_viewers = 0
         self._last_preview = 0.0
         self._preview_busy = threading.Lock()
+        self._preview_quality = PreviewQuality()
         self._marks: list[dict] = []
         self._marks_lock = threading.Lock()
 
@@ -286,13 +323,15 @@ class StreamWorker(threading.Thread):
 
         def send(img=frame, overlay=marks) -> None:
             try:
-                encoded = preview_jpeg(img, overlay)
+                encoded = preview_jpeg(img, overlay, *self._preview_quality.current())
                 if encoded is None:
                     return
                 jpeg, size, scaled = encoded
+                started = time.monotonic()
                 self._preview_viewers = self.backend.post_preview(
                     self.cfg.camera_id, self.cfg.organization_id, jpeg, scaled, size
                 )
+                self._preview_quality.record(time.monotonic() - started)
             finally:
                 self._preview_busy.release()
 
