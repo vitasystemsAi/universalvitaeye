@@ -23,7 +23,7 @@ export interface EmbedResult {
   modelVersion: string;
 }
 
-export type FaceLabel = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN' | 'LOW_QUALITY' | 'PENDING';
+export type FaceLabel = 'KNOWN' | 'UNKNOWN' | 'UNCERTAIN' | 'LOW_QUALITY' | 'PENDING' | 'PERSON';
 
 export interface FrameFace {
   trackId: string;

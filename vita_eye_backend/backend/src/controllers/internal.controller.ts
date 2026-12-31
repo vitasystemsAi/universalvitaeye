@@ -83,7 +83,7 @@ export async function cameraStatus(req: Request, res: Response) {
 const previewFace = z.object({
   trackId: z.string().max(64),
   bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-  label: z.enum(['KNOWN', 'UNKNOWN', 'UNCERTAIN', 'LOW_QUALITY', 'PENDING']),
+  label: z.enum(['KNOWN', 'UNKNOWN', 'UNCERTAIN', 'LOW_QUALITY', 'PENDING', 'PERSON']),
   personId: z.string().uuid().nullable().optional(),
   personName: z.string().max(160).nullable().optional(),
   similarity: z.number().min(-1).max(1).nullable().optional(),
@@ -114,8 +114,8 @@ export async function cameraPreview(req: Request, res: Response) {
   if (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw AppError.badRequest('Preview is not a JPEG');
   const faces = (body.faces ?? []).map((f) => ({
     ...f,
-    personId: f.label === 'KNOWN' ? (f.personId ?? null) : null,
-    personName: f.label === 'KNOWN' ? (f.personName ?? null) : null,
+    personId: f.label === 'KNOWN' || f.label === 'PERSON' ? (f.personId ?? null) : null,
+    personName: f.label === 'KNOWN' || f.label === 'PERSON' ? (f.personName ?? null) : null,
     similarity: f.similarity ?? null,
   }));
   const payload = { cameraId: id, image: jpeg, faces, frameSize: body.frameSize };

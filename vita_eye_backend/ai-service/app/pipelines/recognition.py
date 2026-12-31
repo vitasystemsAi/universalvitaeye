@@ -1,4 +1,8 @@
-"""End-to-end frame processing: detect -> quality -> embed -> match -> track -> temporal decision."""
+"""End-to-end frame processing: detect -> quality -> embed -> match -> track -> temporal decision.
+
+With policy.person_detection on, people are also followed. They support weak faces and are shown in
+live monitoring, but never create an event.
+"""
 from __future__ import annotations
 
 import base64
@@ -12,13 +16,16 @@ import numpy as np
 
 from app.models.schemas import Policy
 from app.pipelines.classifier import classify
+from app.pipelines.person_tracker import PersonTracker, is_weak_face
 from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
 from app.services.face_engine import FaceEngine
 from app.services.gallery import Gallery, GalleryStore
+from app.services.person_engine import PersonDetector
 from app.services.quality import LIVE_CLEAR_FACE
 
 
 SCENE_MAX_SIDE = 1920
+MAX_OVERLAY_BOXES = 32  # the backend rejects a preview with more boxes than this
 CLOSEUP_SIZE = 480
 CLOSEUP_CONTEXT = 1.9  # crop side as a multiple of the face box: whole head, hair and chin
 
@@ -58,9 +65,11 @@ def _closeup_jpeg(img: np.ndarray, bbox: tuple[int, int, int, int]) -> bytes:
 
 
 class RecognitionPipeline:
-    def __init__(self, engine: FaceEngine, galleries: GalleryStore):
+    def __init__(self, engine: FaceEngine, galleries: GalleryStore, persons: Optional[PersonDetector] = None):
         self.engine = engine
         self.galleries = galleries
+        self.persons = persons
+        self._people: dict[str, PersonTracker] = {}
         self._trackers: dict[str, CameraTracker] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
@@ -75,7 +84,28 @@ class RecognitionPipeline:
     def reset_camera(self, camera_id: str) -> None:
         with self._guard:
             self._trackers.pop(camera_id, None)
+            self._people.pop(camera_id, None)
             self._locks.pop(camera_id, None)
+
+    def _find_people(self, img: np.ndarray, faces: list, camera_id: str, policy: Policy, now: float) -> tuple[Optional[PersonTracker], list]:
+        """Follow people and drop a weak face that sits on nobody. Any doubt keeps the face."""
+        if not policy.person_detection or self.persons is None:
+            with self._guard:
+                self._people.pop(camera_id, None)
+            return None, faces
+        with self._guard:
+            people = self._people.setdefault(camera_id, PersonTracker())
+        weak = {id(f) for f in faces if is_weak_face(f.bbox, f.score, img.shape)}
+        checked = False
+        if people.due(img, now) or (weak and people.ready(now)):
+            started = time.perf_counter()
+            boxes = self.persons.detect(img)
+            if boxes is not None:
+                people.update(boxes, img, now, time.perf_counter() - started)
+                checked = True
+        if checked:
+            faces = [f for f in faces if id(f) not in weak or people.supports(f.bbox)]
+        return people, faces
 
     def process(
         self,
@@ -92,6 +122,7 @@ class RecognitionPipeline:
 
         with self.engine.slot():
             faces = self.engine.detect(img)
+            people, faces = self._find_people(img, faces, camera_id, policy, now)
             analysed = []
             for f in faces:
                 aligned, q = self.engine.analyse(img, f, policy.min_face_size, policy.min_detection_score)
@@ -194,6 +225,9 @@ class RecognitionPipeline:
                         "quality": round(q.score, 4),
                     }
                 )
+
+            if people is not None:
+                face_results.extend(people.link(face_results, gallery.name_for, now)[: max(0, MAX_OVERLAY_BOXES - len(face_results))])
 
         h, w = img.shape[:2]
         return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}

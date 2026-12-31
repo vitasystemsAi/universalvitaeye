@@ -1,7 +1,8 @@
-"""Download the face detection / recognition models from the OpenCV Zoo.
+"""Download the face models (OpenCV Zoo) and the person models (YOLOX release).
 
 * YuNet  (face_detection_yunet_2023mar.onnx)   - MIT License
 * SFace  (face_recognition_sface_2021dec.onnx) - Apache License 2.0
+* YOLOX  (yolox_tiny.onnx, yolox_s.onnx)       - Apache License 2.0
 
 Usage:  python scripts/download_models.py [--dir models]
 """
@@ -14,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 BASE = "https://github.com/opencv/opencv_zoo/raw/main/models"
+YOLOX = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0"
 MODELS = {
     "face_detection_yunet_2023mar.onnx": {
         "url": f"{BASE}/face_detection_yunet/face_detection_yunet_2023mar.onnx",
@@ -22,6 +24,14 @@ MODELS = {
     "face_recognition_sface_2021dec.onnx": {
         "url": f"{BASE}/face_recognition_sface/face_recognition_sface_2021dec.onnx",
         "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    },
+    "yolox_tiny.onnx": {
+        "url": f"{YOLOX}/yolox_tiny.onnx",
+        "sha256": "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
+    },
+    "yolox_s.onnx": {
+        "url": f"{YOLOX}/yolox_s.onnx",
+        "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
     },
 }
 

@@ -5,7 +5,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-FaceLabel = Literal["KNOWN", "UNKNOWN", "UNCERTAIN", "LOW_QUALITY", "PENDING"]
+FaceLabel = Literal["KNOWN", "UNKNOWN", "UNCERTAIN", "LOW_QUALITY", "PENDING", "PERSON"]
 EventType = Literal["KNOWN", "UNKNOWN", "UNCERTAIN"]
 
 
@@ -27,6 +27,7 @@ class Policy(CamelModel):
     temporal_agreement: float = Field(0.7, ge=0.5, le=1)
     unknown_cooldown_sec: int = Field(120, ge=0, le=86400)
     capture_evidence: bool = True
+    person_detection: bool = False
 
 
 class Quality(CamelModel):

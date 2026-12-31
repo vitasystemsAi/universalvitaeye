@@ -86,6 +86,7 @@ export const FACE_COLORS: Record<FaceLabel, string> = {
   UNCERTAIN: '#fbbf24',
   LOW_QUALITY: '#8b98b6',
   PENDING: '#60a5fa',
+  PERSON: '#a78bfa',
 };
 
 export const FACE_LABELS: Record<FaceLabel, string> = {
@@ -94,4 +95,5 @@ export const FACE_LABELS: Record<FaceLabel, string> = {
   UNCERTAIN: 'Uncertain',
   LOW_QUALITY: 'Low quality',
   PENDING: 'Verifying…',
+  PERSON: 'Person',
 };

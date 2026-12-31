@@ -12,6 +12,7 @@ export const recognitionSchema = z
     temporalMinFrames: z.number().int().min(1).max(30),
     temporalWindowSec: z.number().int().min(1).max(120),
     temporalAgreement: z.number().min(0.5).max(1),
+    personDetection: z.boolean(),
   })
   .refine((r) => r.unknownThreshold <= r.knownThreshold, {
     message: 'unknownThreshold must be less than or equal to knownThreshold',
@@ -60,6 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     temporalMinFrames: 1,
     temporalWindowSec: 2,
     temporalAgreement: 0.7,
+    personDetection: false,
   },
   events: {
     knownCooldownSec: 300,

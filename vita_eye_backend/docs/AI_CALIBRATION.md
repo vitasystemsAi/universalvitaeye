@@ -12,6 +12,8 @@ simply someone without a matching registration, not an intruder.
 ## 1. How a face is scored
 
 1. **Detection** – YuNet finds faces and five landmarks (`minDetectionScore`, default 0.85).
+   Each box is then scored again at three other sizes, and dropped when the mean detector score is
+   under 0.35 (0.50 for a box first scored under 0.62). A plant or pot looks like a face at one size only; a real face holds at all of them.
 2. **Quality gate** – the aligned crop is scored for size (`minFaceSize`, default 64 px),
    sharpness, brightness, pose and detector confidence. Crops below `minQuality` (0.5) become
    `LOW_QUALITY` and are ignored; they never count as unknown.
@@ -52,9 +54,25 @@ simply someone without a matching registration, not an intruder.
    `knownCooldownSec`; an unrecognized face that matches one reported within `unknownCooldownSec`
    counts as the same event. Alerts per camera are additionally limited by `alertCooldownSec`.
 
-The same `knownThreshold` is used at enrollment: images of one person must agree with each other
-(`INCONSISTENT_IDENTITY`), and a face that matches another registration is refused
+At enrollment each guided angle is compared with the straight photo, at 0.363 or `knownThreshold` if
+that is lower. An optional angle (chin up, chin down) that does not match is left out; a required one
+is refused (`INCONSISTENT_IDENTITY`). Photos with no guided angle, or sent without a straight photo,
+must match each other using `knownThreshold`. Also, a face that matches another registration is refused
 (`DUPLICATE_IDENTITY`).
+
+### Person detection (optional, off by default)
+
+`personDetection` adds a YOLOX person detector next to face recognition. `AI_PERSON_MODEL` selects
+`tiny` (default) or `s`, which sees people further away and costs about 2.7 times more CPU.
+
+* It runs when the picture changes, at most every 0.4 s, and every 3 s on a still scene. On a slow
+  server it runs less often, so it uses about a fifth of one camera's time at most.
+* A person with no visible face is shown as `PERSON` in live monitoring and never creates an event.
+  A recognised name stays on that person until they come close to somebody else, their face is seen
+  and not recognised, or they leave.
+* A face scored under 0.80 is dropped when it is large enough for the person model to be reliable
+  and there is no person around it. When no fresh answer is available the face is kept.
+* If the model is missing or fails, face recognition continues without it.
 
 ## 2. Default values
 
