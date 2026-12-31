@@ -361,6 +361,7 @@ function PhotoImport({ reference }: { reference: string }) {
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [legalBasis, setLegalBasis] = useState('CONSENT');
   const [consentReference, setConsentReference] = useState('');
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ExchangeReport | null>(null);
 
@@ -375,6 +376,7 @@ function PhotoImport({ reference }: { reference: string }) {
       if (!dryRun) {
         form.append('legalBasis', legalBasis);
         form.append('consentReference', consentReference.trim());
+        form.append('ageConfirmed', String(ageConfirmed));
       }
       const { data } = await api.post<ExchangeReport>('/data/faces/photos', form);
       setReport(data);
@@ -410,10 +412,14 @@ function PhotoImport({ reference }: { reference: string }) {
           <Input value={consentReference} placeholder="CONSENT-2026-0042" onChange={(event) => setConsentReference(event.target.value)} />
         </Field>
       </div>
+      <label className="flex items-start gap-3 px-5 pb-4 text-sm text-ink-200">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} />
+        <span>Everyone in this ZIP is 18 or older, or a parent or guardian&apos;s consent is on file.</span>
+      </label>
       <Report report={report} />
       <div className="flex flex-wrap justify-end gap-2 border-t border-ink-700/70 px-5 py-4">
         <Button variant="secondary" disabled={!picker.file} loading={busy && !report?.ready} onClick={() => void run(true)}>Preview</Button>
-        <Button icon={<Upload className="h-4 w-4" />} disabled={!report?.ready || report.applied || consentReference.trim().length < 2} loading={busy && Boolean(report?.ready)} onClick={() => void run(false)}>Enroll photos</Button>
+        <Button icon={<Upload className="h-4 w-4" />} disabled={!report?.ready || report.applied || consentReference.trim().length < 2 || !ageConfirmed} loading={busy && Boolean(report?.ready)} onClick={() => void run(false)}>Enroll photos</Button>
       </div>
     </Card>
   );

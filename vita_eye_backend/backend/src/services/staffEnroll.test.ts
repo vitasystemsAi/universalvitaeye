@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ people: [] as any[], stay: null as any, create: vi.fn(), enroll: vi.fn(), bump: vi.fn(async () => 'v2'), org: { id: 'org', name: 'PG', status: 'ACTIVE', vitaStayLinkCode: '123456789012' } }));
+const h = vi.hoisted(() => ({ people: [] as any[], stay: null as any, create: vi.fn(), enroll: vi.fn(), erase: vi.fn(), bump: vi.fn(async () => 'v2'), org: { id: 'org', name: 'PG', status: 'ACTIVE', vitaStayLinkCode: '123456789012' } }));
 const find = vi.hoisted(() => async ({ where }: any) => h.people.find((p) => p.referenceId === where.referenceId) ?? null);
 
 vi.mock('../config/env', () => ({ env: { BACKGROUND_SYNC_ENABLED: true } }));
@@ -15,9 +15,16 @@ vi.mock('./tenancy.service', () => ({ runInTenant: (_id: string, fn: () => unkno
 vi.mock('./settings.service', () => ({ getSettings: vi.fn() }));
 vi.mock('./ai.client', () => ({ policyFrom: vi.fn() }));
 vi.mock('./vitaStayLink', () => ({ lookupStayHostel: async () => ({ name: 'PG' }), fetchStayTenantByMobile: async () => h.stay }));
+vi.mock('./deletionRequest.service', () => ({ requestDeletion: vi.fn() }));
+vi.mock('./enrollAccess.service', () => ({
+  requestEnrollOtp: vi.fn(),
+  verifyEnrollOtp: async () => ({ mobile: '9000000001', token: 'tok' }),
+  verifiedMobile: async () => '9000000001',
+}));
+vi.mock('./faceErase.service', () => ({ eraseFaceIfLeft: h.erase }));
 vi.mock('./persons.service', () => ({ createPerson: h.create, enroll: h.enroll }));
 
-import { lookupPublicTenant, submitPublicEnroll } from './publicEnroll.service';
+import { verifyPublicTenant, submitPublicEnroll } from './publicEnroll.service';
 import { applyStayEvent } from './vitaStayEvents';
 import { isStaffPlace, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 
@@ -49,10 +56,10 @@ describe('staff self-enrollment', () => {
   });
 
   it('confirms who they are, then registers them as staff', async () => {
-    expect(await lookupPublicTenant('123456789012', '9000000001')).toMatchObject({ name: 'Ravi', personType: 'staff', role: 'Cook', alreadyEnrolled: false });
-    expect(await submitPublicEnroll('123456789012', '9000000001', files, null)).toMatchObject({ enrolled: true, accepted: 3 });
+    expect(await verifyPublicTenant('123456789012', '9000000001', '123456')).toMatchObject({ name: 'Ravi', personType: 'staff', role: 'Cook', alreadyEnrolled: false });
+    expect(await submitPublicEnroll('123456789012', 'tok', files, null)).toMatchObject({ enrolled: true, accepted: 3 });
     expect(h.create.mock.calls[0][1]).toEqual({ personName: 'Ravi', referenceId: '9000000001', department: 'Staff · Cook' });
-    expect(h.enroll.mock.calls[0][3].consentReference).toBe('staff-self-enroll:9000000001');
+    expect(h.enroll.mock.calls[0][3].consentReference).toMatch(/^staff-self-enroll:9000000001:/);
   });
 });
 
@@ -61,9 +68,11 @@ describe('staff.changed', () => {
     h.people = [person('a', '9000000001')];
     await changed({ mobile: '9000000001', role: 'Cook', status: 'INACTIVE' });
     expect(h.people[0].status).toBe('INACTIVE');
+    expect(h.erase).toHaveBeenCalledTimes(1);
     await changed({ mobile: '9000000001', role: 'Guard', status: 'ACTIVE' });
     expect(h.people[0]).toMatchObject({ status: 'ACTIVE', department: 'Staff · Guard' });
     expect(h.bump).toHaveBeenCalledTimes(2);
+    expect(h.erase).toHaveBeenCalledTimes(1);
   });
 
   it('follows a changed mobile, but never overwrites a record that already has it', async () => {

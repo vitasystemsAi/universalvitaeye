@@ -55,4 +55,7 @@ export const enrollSchema = z.object({
     .optional()
     .transform((v) => v === 'true'),
   poses: posesField,
-});
+  /** Under 18 needs a parent or guardian's consent, so the office must say which case this is. */
+  ageBasis: z.enum(['ADULT', 'GUARDIAN']),
+  guardianName: z.string().trim().max(120).optional(),
+}).refine((v) => v.ageBasis === 'ADULT' || Boolean(v.guardianName), { path: ['guardianName'], message: 'Enter the name of the parent or guardian who gave consent' });

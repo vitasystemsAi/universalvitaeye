@@ -37,6 +37,7 @@ form.append('images', new Blob([img('person_a_1.jpg')], { type: 'image/jpeg' }),
 form.append('legalBasis', 'CONSENT');
 form.append('consentReference', `CONSENT-FORM-${stamp}`);
 form.append('consentConfirmed', 'true');
+form.append('ageBasis', 'ADULT');
 const enroll = await admin.call('POST', `/persons/${pid}/enroll`, form);
 check('enroll face from real photo', enroll.status === 200 && enroll.body.data.person.enrollmentStatus === 'ENROLLED', JSON.stringify(enroll.body.error ?? ''));
 
@@ -44,6 +45,7 @@ const noConsent = new FormData();
 noConsent.append('images', new Blob([img('person_a_2.jpg')], { type: 'image/jpeg' }), 'a2.jpg');
 noConsent.append('legalBasis', 'CONSENT');
 noConsent.append('consentReference', 'x');
+noConsent.append('ageBasis', 'ADULT');
 const rejected = await admin.call('POST', `/persons/${pid}/enroll`, noConsent);
 check('enrollment without consent confirmation rejected', rejected.status === 400);
 
@@ -58,6 +60,7 @@ dupForm.append('images', new Blob([img('person_a_2.jpg')], { type: 'image/jpeg' 
 dupForm.append('legalBasis', 'CONSENT');
 dupForm.append('consentReference', 'dup');
 dupForm.append('consentConfirmed', 'true');
+dupForm.append('ageBasis', 'ADULT');
 const dup = await admin.call('POST', `/persons/${dupB.body.data.id}/enroll`, dupForm);
 check('same face under another identity rejected', dup.status === 409 && dup.body.error.code === 'DUPLICATE_IDENTITY');
 await admin.call('DELETE', `/persons/${dupB.body.data.id}`);

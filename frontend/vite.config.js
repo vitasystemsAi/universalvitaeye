@@ -66,6 +66,10 @@ export default defineConfig({
 
     rollupOptions: {
       output: {
+        // MapLibre's worker is a .mjs file, a type nginx may not serve as JavaScript.
+        assetFileNames: (asset) => (asset.names?.some((name) => name.endsWith('.mjs'))
+          ? 'assets/[name]-[hash].js'
+          : 'assets/[name]-[hash][extname]'),
         manualChunks: {
           vendor: ['react', 'react-dom', 'react-router-dom'],
           mui: ['@mui/material', '@mui/icons-material'],

@@ -78,12 +78,12 @@ export function EventFilters({ value, onChange, lockType }: { value: EventFilter
         </Select>
       )}
       <div>
-        <label className="label">From</label>
-        <Input type="datetime-local" className="w-52" value={value.from} onChange={(e) => set('from', e.target.value)} />
+        <label className="label" htmlFor="events-from">From</label>
+        <Input id="events-from" type="datetime-local" className="w-52" value={value.from} onChange={(e) => set('from', e.target.value)} />
       </div>
       <div>
-        <label className="label">To</label>
-        <Input type="datetime-local" className="w-52" value={value.to} onChange={(e) => set('to', e.target.value)} />
+        <label className="label" htmlFor="events-to">To</label>
+        <Input id="events-to" type="datetime-local" className="w-52" value={value.to} onChange={(e) => set('to', e.target.value)} />
       </div>
       {active && (
         <Button variant="ghost" icon={<X className="h-4 w-4" />} onClick={() => onChange({ ...EMPTY_FILTERS, type: lockType ? value.type : '' })}>

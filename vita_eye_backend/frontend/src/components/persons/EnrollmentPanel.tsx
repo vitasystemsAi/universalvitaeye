@@ -20,7 +20,9 @@ const schema = z.object({
   consentReference: z.string().trim().min(3, 'Record the consent form / policy reference').max(255),
   consentConfirmed: z.boolean().refine((v) => v, 'Confirmation is required before biometric enrollment'),
   replaceExisting: z.boolean(),
-});
+  ageBasis: z.enum(['ADULT', 'GUARDIAN'], { error: 'Say whether this person is 18 or older' }),
+  guardianName: z.string().trim().max(120),
+}).refine((v) => v.ageBasis !== 'GUARDIAN' || v.guardianName.length > 0, { path: ['guardianName'], message: 'Enter the name of the parent or guardian' });
 type FormValues = z.infer<typeof schema>;
 
 const LEGAL_BASIS: Array<[FormValues['legalBasis'], string]> = [
@@ -67,6 +69,7 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     register,
     handleSubmit,
     watch,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -75,6 +78,7 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
       consentReference: person.consentReference ?? '',
       consentConfirmed: false,
       replaceExisting: false,
+      guardianName: '',
     },
   });
   const consentReference = watch('consentReference');
@@ -102,6 +106,8 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
     form.append('consentReference', values.consentReference);
     form.append('consentConfirmed', 'true');
     form.append('replaceExisting', String(values.replaceExisting));
+    form.append('ageBasis', values.ageBasis);
+    if (values.ageBasis === 'GUARDIAN') form.append('guardianName', values.guardianName);
     try {
       const { data } = await api.post<{ person: PersonDetail; results: EnrollImageResult[] }>(`/persons/${person.id}/enroll`, form);
       setResults(data.results);
@@ -112,6 +118,12 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
       onEnrolled(data.person);
     } catch (err) {
       if (err instanceof ApiError) {
+        const age = err.fieldErrors().ageBasis;
+        if (age) {
+          setError('ageBasis', { message: age });
+          setServerError(age);
+          return;
+        }
         const d = err.details as { results?: EnrollImageResult[]; similarity?: number } | undefined;
         if (d?.results) {
           const rows = d.results;
@@ -174,6 +186,20 @@ export function EnrollmentPanel({ person, onEnrolled }: { person: PersonDetail; 
               <Field label="Consent / authorization reference" error={errors.consentReference?.message} hint="e.g. signed consent form number or HR policy ID — not the person ID">
                 <Input placeholder="CONSENT-2026-0042" {...register('consentReference')} />
               </Field>
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-4">
+              <Field label="Age" error={errors.ageBasis?.message}>
+                <Select defaultValue="" {...register('ageBasis')}>
+                  <option value="" disabled>Choose</option>
+                  <option value="ADULT">18 or older</option>
+                  <option value="GUARDIAN">Under 18, parent or guardian consents</option>
+                </Select>
+              </Field>
+              {watch('ageBasis') === 'GUARDIAN' && (
+                <Field label="Parent or guardian name" error={errors.guardianName?.message} hint="Check their ID, and keep their signed consent under the reference above.">
+                  <Input {...register('guardianName')} />
+                </Field>
+              )}
             </div>
             {consentLooksLikeOtherId && (
               <p className="mt-2 text-xs text-amber-200/90">

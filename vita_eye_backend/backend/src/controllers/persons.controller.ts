@@ -56,6 +56,7 @@ export async function poseGuide(req: Request, res: Response) {
 
 export async function enroll(req: Request, res: Response) {
   const { poses, ...consent } = parse(enrollSchema, req.body);
+  if (consent.ageBasis === 'ADULT') await persons.assertNotMinorInStay(authOf(req), parse(idParam, req.params).id);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   ok(
     res,

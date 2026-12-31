@@ -11,7 +11,8 @@
   --color-ink-700: #18233c;
   --color-ink-600: #22304f;
   --color-ink-500: #33446a;
-  --color-ink-400: #5b6b8f;
+  /* 4.5:1 or better as small text on every panel colour, ink-700 included. */
+  --color-ink-400: #7c8bb0;
   --color-ink-300: #8b98b6;
   --color-ink-200: #b8c2d9;
   --color-ink-100: #dfe5f2;
@@ -29,6 +30,11 @@
   }
   body {
     @apply bg-ink-950 text-ink-100 antialiased;
+  }
+  /* Keyboard users can see where they are. Inputs and buttons draw their own ring. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-400);
+    outline-offset: 2px;
   }
   ::selection {
     @apply bg-brand-600/40;

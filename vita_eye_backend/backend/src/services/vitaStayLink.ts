@@ -22,6 +22,8 @@ export interface StayTenant {
   name: string;
   roomNumber: string;
   mobile: string | null;
+  /** From the date of birth in Vita Stay. Null or missing when it is not on file. */
+  isMinor?: boolean | null;
 }
 
 async function stayRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -64,6 +66,16 @@ async function stayPost<T>(path: string, payload: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+/** Vita Stay sends the code to the mobile and email it already holds for this person. */
+export async function sendStayEnrollOtp(code: string, mobile: string, otp: string) {
+  return stayPost<{ registered: boolean; sent: boolean }>(`/api/integrations/vita-eye/${code}/enroll-otp`, { mobile, otp });
+}
+
+/** Removes the copy of the face that Vita Stay keeps. */
+export async function eraseStayEnrollment(code: string, mobile: string) {
+  return stayPost<{ revoked: number }>(`/api/integrations/vita-eye/${code}/enrollments/erase`, { mobile });
 }
 
 export async function lookupStayHostel(code: string): Promise<StayHostel> {

@@ -35,7 +35,6 @@ import BookingModelBadge from '../../components/public/BookingModelBadge';
 import SearchMapView from '../../components/public/SearchMapView';
 import useCompareSelection from '../../hooks/useCompareSelection';
 import useAuth from '../../hooks/useAuth';
-import { googleMapsKey } from '../../utils/mapConfig';
 import MapOutlinedIcon from '@mui/icons-material/MapOutlined';
 import ViewListOutlinedIcon from '@mui/icons-material/ViewListOutlined';
 
@@ -997,7 +996,6 @@ const SearchPage = () => {
                   {mapLoading
                     ? 'Loading pins…'
                     : `${mapMeta.total} mapped PG${mapMeta.total === 1 ? '' : 's'}${mapMeta.skipped_no_coords ? ` · ${mapMeta.skipped_no_coords} without a place we could find` : ''}`}
-                  {googleMapsKey() ? '' : ' · Development map (OpenStreetMap). Production uses the maps subscription.'}
                 </Typography>
                 <SearchMapView pins={mapPins} loading={mapLoading} />
               </Box>

@@ -4,6 +4,7 @@ import { Building2, LayoutDashboard, LogOut, Menu, PlusCircle, ScrollText, Shiel
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
+import { LegalLinks } from '@/components/LegalLinks';
 import { Logo } from '@/components/Logo';
 import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
@@ -47,6 +48,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           );
         })}
       </ul>
+      <LegalLinks className="border-t border-ink-800 px-6 py-3" />
     </nav>
   );
 }
@@ -63,6 +65,9 @@ export function PlatformShell({ children }: { children: ReactNode }) {
   }
   return (
     <div className="flex min-h-screen">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-brand-600 focus:px-4 focus:py-2 focus:text-sm focus:text-white">
+        Skip to content
+      </a>
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-ink-800 bg-ink-900/95 lg:block">
         <Sidebar />
       </aside>
@@ -94,7 +99,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
             <LogOut className="h-5 w-5" />
           </button>
         </header>
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <main id="main" tabIndex={-1} className="flex-1 px-4 outline-none py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
     </div>
   );

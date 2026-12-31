@@ -14,20 +14,22 @@ const { getModelsForHostel } = require('../helpers/hostelContext');
 const { createAuditLog } = require('../helpers/audit');
 const { httpError } = require('./ownerPlan');
 
-const POLICY_VERSION = 'pkg-012.v1';
+const POLICY_VERSION = 'pkg-012.v2';
 const STILL_ROOT = path.join(__dirname, '..', 'uploads', 'vita-eye');
 const POLICY_URL = '/legal/vita-eye';
 
 const CONSENT_COPY =
-  'I consent to Vita Stay storing an encrypted face embedding of this person for gate security at this PG only. '
-  + 'Embeddings are not sold and are not a platform-wide face graph. '
+  'I consent to Vita Stay storing encrypted face photos and a face embedding of this person for gate security at this PG only. '
+  + 'They are not sold and are not a platform-wide face graph. '
   + 'Enrolled faces last for the stay. Unknown gate stills are kept about 30 days.';
 
 const POLICY_TEXT = [
   'Vita Eye is for gate security at the PG that enrolled the face. Purpose is premises security, not marketing.',
-  'Embeddings stay encrypted on that PG. They are not sold and are not a platform-wide face graph.',
+  'We keep up to five encrypted face photos and an encrypted face embedding made from them. They are not sold and are not a platform-wide face graph.',
   'Unknown gate stills are kept about 30 days, then deleted.',
-  'Enrolled resident and staff faces last for the stay (removed on move-out or when staff leave).',
+  'The photos and embedding are deleted automatically when a resident moves out or staff leave. Someone who comes back registers again.',
+  'You can ask for deletion at any time from your PG’s Vita Eye enrollment link, or by emailing support@vitastay.com. Under-18s need a parent or guardian’s consent.',
+  'Alerts to security staff may pass through Google Firebase. They carry the camera, place and time, not names or face photos.',
   'The PG owner can export a record of who is enrolled and recent gate events, or erase this PG’s Vita Eye data on request.',
   'Super Admin access to another PG’s faces is written to the audit log.',
 ].join(' ');

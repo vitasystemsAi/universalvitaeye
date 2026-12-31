@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../config/logger', () => ({ logger: { warn: h.warn, info: vi.fn(), error: vi.fn() } }));
 vi.mock('../models', () => ({
-  AuditLog: { findAll: vi.fn(async () => []) },
+  AuditLog: { findAll: vi.fn(async () => []), findOne: vi.fn(async () => null) },
   Organization: { findByPk: vi.fn(async () => null) },
   User: {},
   FaceTemplate: { create: h.create, destroy: vi.fn(), count: vi.fn(async () => 0) },

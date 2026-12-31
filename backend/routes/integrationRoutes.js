@@ -62,5 +62,7 @@ router.get('/:code/standings', controller.standings);
 router.get('/:code/tenants/:tenantId', controller.tenant);
 router.get('/:code/staff/:staffId', controller.staffMember);
 router.post('/:code/enrollments', controller.recordEnrollment);
+router.post('/:code/enrollments/erase', controller.eraseEnrollment);
+router.post('/:code/enroll-otp', controller.sendEnrollOtp);
 
 module.exports = router;

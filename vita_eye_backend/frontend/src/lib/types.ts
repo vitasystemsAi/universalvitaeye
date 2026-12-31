@@ -169,6 +169,8 @@ export interface Person {
 }
 
 export interface PersonDetail extends Person {
+  /** Set when the person asked for the face now on file to be deleted. */
+  deletionRequestedAt?: string | null;
   templates: Array<{ id: string; modelName: string; modelVersion: string; qualityScore: number | null; createdAt: string; hasPhoto?: boolean }>;
   history: Array<{ id: string; action: string; metadata: Record<string, unknown> | null; createdAt: string; user: { id: string; name: string } | null }>;
 }

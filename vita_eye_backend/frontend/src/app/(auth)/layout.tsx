@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { LegalLinks } from '@/components/LegalLinks';
 import { Logo } from '@/components/Logo';
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
@@ -19,6 +20,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         <p className="relative mt-6 text-center text-xs text-ink-400">
           Authorized personnel only. All access is logged and audited.
         </p>
+        <LegalLinks className="relative mt-2 text-center" />
       </div>
     </main>
   );

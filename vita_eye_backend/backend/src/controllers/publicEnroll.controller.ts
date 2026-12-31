@@ -8,25 +8,39 @@ import { POSE_ORDER, posesField } from '../utils/enrollPose';
 import { poseTargetSchema } from '../validators/persons.validators';
 
 const codeParam = z.object({ code: z.string().regex(/^\d{12}$/) });
-const lookupSchema = z.object({
-  mobile: z.string().trim().min(10).max(20),
-});
+const mobileField = z.string().trim().min(10).max(20);
+const tokenField = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Verify your mobile first');
+const otpSchema = z.object({ mobile: mobileField });
+const verifySchema = z.object({ mobile: mobileField, otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') });
+const deletionSchema = z.object({ token: tokenField });
 const enrollBodySchema = z.object({
-  mobile: z.string().trim().min(10).max(20),
+  token: tokenField,
   consentConfirmed: z.enum(['true']).transform(() => true as const),
+  adultConfirmed: z.enum(['true']).transform(() => true as const),
   poses: posesField,
 });
 
 export async function hostel(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const org = await publicEnroll.resolvePublicEnrollOrg(code);
-  ok(res, { hostelName: org.hostelName, linkCode: org.linkCode });
+  ok(res, await publicEnroll.publicEnrollInfo(code));
 }
 
-export async function lookup(req: Request, res: Response) {
+export async function sendOtp(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const { mobile } = parse(lookupSchema, req.body);
-  ok(res, await publicEnroll.lookupPublicTenant(code, mobile));
+  const { mobile } = parse(otpSchema, req.body);
+  ok(res, await publicEnroll.sendPublicEnrollOtp(code, mobile));
+}
+
+export async function verifyOtp(req: Request, res: Response) {
+  const { code } = parse(codeParam, req.params);
+  const { mobile, otp } = parse(verifySchema, req.body);
+  ok(res, await publicEnroll.verifyPublicTenant(code, mobile, otp));
+}
+
+export async function requestDeletion(req: Request, res: Response) {
+  const { code } = parse(codeParam, req.params);
+  const { token } = parse(deletionSchema, req.body);
+  ok(res, await publicEnroll.requestPublicDeletion(code, token, clientIp(req)));
 }
 
 export async function poseGuide(req: Request, res: Response) {
@@ -40,13 +54,13 @@ export async function poseGuide(req: Request, res: Response) {
 
 export async function enroll(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const { mobile, poses } = parse(enrollBodySchema, req.body);
+  const { token, poses } = parse(enrollBodySchema, req.body);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   ok(
     res,
     await publicEnroll.submitPublicEnroll(
       code,
-      mobile,
+      token,
       // A page opened before this release sends no poses; it captured them in the guided order.
       files.map((f, i) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname, pose: poses ? poses[i] : POSE_ORDER[i] })),
       clientIp(req),

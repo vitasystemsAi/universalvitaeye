@@ -16,7 +16,8 @@ import { getSettings } from './settings.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
-import { fetchStayStaff, fetchStayTenant, fetchStayTenants } from './vitaStayLink';
+import { deletionRequestedAt } from './deletionRequest.service';
+import { eraseStayEnrollment, fetchStayStaff, fetchStayTenant, fetchStayTenantByMobile, fetchStayTenants } from './vitaStayLink';
 import { isStaffPlace, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { notifyStayOfEnrollment } from './vitaStaySync.service';
 
@@ -128,8 +129,11 @@ export async function getPerson(ctx: AuthContext, id: string) {
     order: [['createdAt', 'DESC']],
     limit: 50,
   });
+  const requestedAt = await deletionRequestedAt(p);
   return {
     ...present(p),
+    ...(requestedAt ? { canDelete: true } : {}),
+    deletionRequestedAt: requestedAt,
     templates: (p.templates ?? []).map((t) => ({
       id: t.id,
       modelName: t.modelName,
@@ -311,11 +315,27 @@ function mostCentral<T extends { result: EmbedResult }>(items: T[]): T {
   return items.reduce((best, item) => (weakest(item) > weakest(best) ? item : best));
 }
 
+/** Vita Stay holds the date of birth. When it says under 18, the office cannot tick "18 or older". */
+export async function assertNotMinorInStay(ctx: AuthContext, id: string) {
+  const org = await Organization.findByPk(ctx.organizationId);
+  if (!org?.vitaStayLinkCode) return;
+  const p = await findPerson(ctx, id);
+  const mobile = mobileDigits(p.referenceId);
+  if (!mobile) return;
+  let minor = false;
+  try {
+    minor = (await fetchStayTenantByMobile(org.vitaStayLinkCode, mobile))?.isMinor === true;
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, personId: id }, 'Age not checked: Vita Stay did not answer. The office confirmation stands');
+  }
+  if (minor) throw AppError.validation([{ path: 'ageBasis', message: 'Vita Stay shows this person is under 18. Record the consent of a parent or guardian.' }]);
+}
+
 export async function enroll(
   ctx: AuthContext,
   id: string,
   files: EnrollFile[],
-  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean; requireAngles?: boolean },
+  consent: { legalBasis: string; consentReference: string; replaceExisting: boolean; requireAngles?: boolean; ageBasis?: 'ADULT' | 'GUARDIAN'; guardianName?: string },
   ip: string | null,
 ) {
   const p = await findPerson(ctx, id);
@@ -489,7 +509,7 @@ export async function enroll(
         entityType: 'registered_person',
         entityId: id,
         ipAddress: ip,
-        metadata: { templatesAdded: accepted.length, replaced: consent.replaceExisting, rejected: results.filter((r) => !r.accepted).length, legalBasis: consent.legalBasis, modelVersion: accepted[0].result.modelVersion },
+        metadata: { templatesAdded: accepted.length, replaced: consent.replaceExisting, rejected: results.filter((r) => !r.accepted).length, legalBasis: consent.legalBasis, ageBasis: consent.ageBasis ?? null, guardianName: consent.ageBasis === 'GUARDIAN' ? consent.guardianName : undefined, modelVersion: accepted[0].result.modelVersion },
       },
       transaction,
     );
@@ -545,6 +565,18 @@ export async function cancelRegistration(ctx: AuthContext, id: string, ip: strin
   return { cancelled: true };
 }
 
+/** Vita Stay keeps its own copy of the face, which has to go as well. */
+async function eraseInStay(organizationId: string, referenceId: string) {
+  const mobile = mobileDigits(referenceId);
+  const org = await Organization.findByPk(organizationId);
+  if (!org?.vitaStayLinkCode || !mobile) return;
+  try {
+    await eraseStayEnrollment(org.vitaStayLinkCode, mobile);
+  } catch (err) {
+    logger.error({ err: (err as Error).message, organizationId }, 'Face deleted here, but Vita Stay did not confirm removing its copy');
+  }
+}
+
 /**
  * Deletes a registration: biometric templates are hard-deleted immediately (verified), the person
  * row is soft-deleted and later purged by the retention job.
@@ -552,7 +584,8 @@ export async function cancelRegistration(ctx: AuthContext, id: string, ip: strin
 export async function deletePerson(ctx: AuthContext, id: string, ip: string | null) {
   const p = await findPerson(ctx, id);
   const hold = deletionHold(p.status, p.statusChangedAt);
-  if (!hold.canDelete) {
+  // The 7-day wait guards against mistakes by staff. It does not apply when the person asked.
+  if (!hold.canDelete && !(await deletionRequestedAt(p))) {
     const when = hold.deleteAvailableAt ? new Date(hold.deleteAvailableAt).toISOString().slice(0, 10) : null;
     throw AppError.conflict(
       p.status === 'ACTIVE'
@@ -572,6 +605,7 @@ export async function deletePerson(ctx: AuthContext, id: string, ip: string | nu
   });
   await removePortraitFiles(portraits);
   await galleryChanged(ctx.organizationId);
+  await eraseInStay(ctx.organizationId, p.referenceId);
   return { deleted: true };
 }
 

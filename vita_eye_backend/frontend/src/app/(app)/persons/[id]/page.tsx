@@ -43,7 +43,7 @@ function PersonDetailView() {
       const { data } = await api.post<PersonDetail>(`/persons/${p.id}/status`, { status: nextStatus });
       setData(() => data);
       const title = data.status === 'ACTIVE' ? (p.status === 'INACTIVE' ? 'Person retrieved' : 'Person activated') : data.status === 'SUSPENDED' ? 'Person suspended' : 'Person marked inactive';
-      notify('success', title, data.status === 'ACTIVE' ? 'Included in recognition again.' : 'Removed from the recognition gallery. Templates are kept.');
+      notify('success', title, data.status === 'ACTIVE' ? (p.enrollmentStatus === 'ENROLLED' ? 'Included in recognition again.' : 'Enroll their face again to recognise them.') : 'Removed from the recognition gallery. Templates are kept.');
       setNextStatus(null);
     } catch (err) {
       notify('error', 'Update failed', errorMessage(err));
@@ -129,7 +129,7 @@ function PersonDetailView() {
                 Delete
               </Button>
             )}
-            {can('persons:delete') && !discardable && p.status !== 'ACTIVE' && (
+            {can('persons:delete') && !discardable && (p.status !== 'ACTIVE' || p.deletionRequestedAt) && (
               p.canDelete ? (
                 <Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setConfirmDelete(true)}>
                   Delete
@@ -141,6 +141,12 @@ function PersonDetailView() {
           </>
         }
       />
+
+      {p.deletionRequestedAt && (
+        <p role="status" className="mb-6 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          This person asked for their face data to be deleted on {fmtDateTime(p.deletionRequestedAt)}. You can delete it now, without the 7-day wait. Arrange another way for them to enter.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <Card title="Registration" className="xl:col-span-2">
@@ -231,7 +237,9 @@ function PersonDetailView() {
           <p>
             <strong>{p.personName}</strong>{' '}
             {nextStatus === 'ACTIVE'
-              ? 'returns to recognition. Enrolled face templates are kept.'
+              ? p.enrollmentStatus === 'ENROLLED'
+                ? 'returns to recognition. Enrolled face templates are kept.'
+                : 'becomes active, but has no face enrolled. Enroll their face again before the cameras can recognise them.'
               : 'leaves recognition immediately. Face templates are kept, and you can restore them later.'}
             {nextStatus !== 'ACTIVE' && ' Permanent deletion is available 7 days after this change.'}
           </p>
@@ -263,10 +271,10 @@ function PersonDetailView() {
       >
         {!discardable && (
           <div className="mt-4">
-            <label className="label">
+            <label className="label" htmlFor="confirm-delete">
               Type <span className="font-mono normal-case">{p.referenceId}</span> to confirm
             </label>
-            <Input value={deleteText} onChange={(e) => setDeleteText(e.target.value)} className="font-mono" />
+            <Input id="confirm-delete" value={deleteText} onChange={(e) => setDeleteText(e.target.value)} className="font-mono" />
           </div>
         )}
       </ConfirmDialog>

@@ -12,6 +12,12 @@ const staffEye = require('../services/staffEye');
 
 const ACTIVE_TENANT = { [Op.in]: ['active', 'pending'] };
 
+/** Vita Eye is told only whether someone is under 18, never the date of birth. Null means not on file. */
+const isMinor = (dateOfBirth) => {
+  const born = dateOfBirth ? dayjs(dateOfBirth) : null;
+  return born?.isValid() ? dayjs().diff(born, 'year') < 18 : null;
+};
+
 const likeOf = (q) => `%${String(q).replace(/[\\%_]/g, '').slice(0, 80)}%`;
 
 const linkError = (res, message, statusCode, code) => res.status(statusCode).json({
@@ -106,6 +112,7 @@ async function loadTenants(hostel, where, limit) {
       name: tenantName(tenant, user),
       roomNumber: tenant.room?.room_number || '',
       mobile: user?.phone || null,
+      isMinor: isMinor(tenant.date_of_birth),
     };
   });
 }
@@ -206,6 +213,62 @@ exports.tenants = async (req, res, next) => {
       ],
     }, 20);
     return success(res, withStaff ? [...rows, ...await staffEye.listStaff(hostel, { q: safe })] : rows);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** The person at this PG behind a mobile: `{ mobile, email, residentId, staffId }`, or null. */
+const personByMobile = async (hostel, raw) => {
+  const mobile = mobileDigits(raw);
+  if (!mobile) return null;
+  const users = (await User.findAll({
+    where: { phone: { [Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone', 'email'], limit: 50,
+  })).filter((user) => mobileDigits(user.phone) === mobile);
+  const rows = users.length ? await loadTenants(hostel, { user_id: { [Op.in]: users.map((user) => user.id) } }, 5) : [];
+  const resident = rows.find((row) => mobileDigits(row.mobile) === mobile) || null;
+  const staff = await staffEye.staffByMobile(hostel, mobile);
+  if (!resident && !staff) return null;
+  return {
+    mobile,
+    email: resident && users.length === 1 ? users[0].email || null : null,
+    residentId: resident?.stayTenantId || null,
+    staffId: staff?.stayStaffId || null,
+  };
+};
+
+exports.sendEnrollOtp = async (req, res, next) => {
+  try {
+    const hostel = await findHostel(req.params.code);
+    if (!hostel) return unknownCode(res);
+    const otp = String(req.body?.otp || '');
+    if (!/^\d{6}$/.test(otp)) return linkError(res, 'A 6-digit code is required', 422, 'otp_required');
+    const person = await personByMobile(hostel, req.body?.mobile);
+    if (!person) return success(res, { registered: false, sent: false });
+    const sent = await require('../services/eyeEnrollOtp').deliverEnrollOtp({
+      hostelName: hostel.name, mobile: person.mobile, email: person.email, otp,
+    });
+    return success(res, { registered: true, sent });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** Vita Eye erased this person's face, so the copy kept here goes too. */
+exports.eraseEnrollment = async (req, res, next) => {
+  try {
+    const hostel = await findHostel(req.params.code);
+    if (!hostel) return unknownCode(res);
+    const person = await personByMobile(hostel, req.body?.mobile);
+    const { revokeStayForPerson } = require('../services/vitaEyePrivacy');
+    let revoked = 0;
+    for (const [personType, personId] of [['resident', person?.residentId], ['staff', person?.staffId]]) {
+      if (personId) {
+        // eslint-disable-next-line no-await-in-loop
+        revoked += (await revokeStayForPerson({ hostelId: hostel.id, personType, personId, reason: 'erased_in_vita_eye' })).revoked;
+      }
+    }
+    return success(res, { revoked });
   } catch (err) {
     next(err);
   }

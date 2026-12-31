@@ -2,6 +2,8 @@ import { Organization, RegisteredPerson } from '../models';
 import type { AuthContext } from '../types/auth';
 import { MAX_ENROLL_FACES, REQUIRED_POSES } from '../utils/enrollPose';
 import { AppError } from '../utils/errors';
+import { requestDeletion } from './deletionRequest.service';
+import { requestEnrollOtp, verifiedMobile, verifyEnrollOtp } from './enrollAccess.service';
 import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
 import { LINK_CODE, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { createPerson, enroll, type EnrollFile } from './persons.service';
@@ -49,6 +51,25 @@ export async function resolvePublicEnrollOrg(code: string): Promise<PublicEnroll
   return { organizationId: org.id, hostelName, linkCode: code };
 }
 
+/** Version of the notice shown beside the consent box. Change it when that wording changes. */
+export const ENROLL_NOTICE_VERSION = '2026-12';
+
+/** What the page tells people about this hostel before they consent. */
+export async function publicEnrollInfo(code: string) {
+  const org = await resolvePublicEnrollOrg(code);
+  const { retention } = await runInTenant(org.organizationId, () => getSettings(org.organizationId));
+  return {
+    hostelName: org.hostelName,
+    linkCode: org.linkCode,
+    retention: { evidenceDays: retention.evidenceDays, eventDays: retention.eventDays },
+  };
+}
+
+export async function sendPublicEnrollOtp(code: string, mobile: string) {
+  await resolvePublicEnrollOrg(code);
+  return requestEnrollOtp(code, mobile);
+}
+
 const POLICY_TTL_MS = 60_000;
 const policyCache = new Map<string, { at: number; policy: RecognitionPolicy }>();
 
@@ -78,9 +99,10 @@ async function stayTenantForMobile(code: string, mobileRaw: string) {
   return { mobile, tenant };
 }
 
-export async function lookupPublicTenant(code: string, mobileRaw: string) {
+export async function verifyPublicTenant(code: string, mobileRaw: string, otp: string) {
   const org = await resolvePublicEnrollOrg(code);
-  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
+  const { mobile: checked, token } = await verifyEnrollOtp(code, mobileRaw, otp);
+  const { mobile, tenant } = await stayTenantForMobile(code, checked);
   return runInTenant(org.organizationId, async () => {
     const person = await RegisteredPerson.findOne({
       where: { organizationId: org.organizationId, referenceId: mobile },
@@ -95,13 +117,15 @@ export async function lookupPublicTenant(code: string, mobileRaw: string) {
       roomNumber: tenant.roomNumber,
       mobile,
       alreadyEnrolled,
+      isMinor: tenant.isMinor ?? null,
+      token,
     };
   });
 }
 
 export async function submitPublicEnroll(
   code: string,
-  mobileRaw: string,
+  token: string,
   files: EnrollFile[],
   ip: string | null,
 ) {
@@ -109,7 +133,10 @@ export async function submitPublicEnroll(
     throw AppError.validation([{ path: 'images', message: 'Capture the straight, left and right face angles before finishing' }]);
   }
   const org = await resolvePublicEnrollOrg(code);
-  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
+  const { mobile, tenant } = await stayTenantForMobile(code, await verifiedMobile(code, token));
+  if (tenant.isMinor) {
+    throw new AppError(422, 'GUARDIAN_CONSENT_REQUIRED', 'You are under 18, so a parent or guardian must give consent. Ask them to come with you to the hostel office.');
+  }
   return runInTenant(org.organizationId, async () => {
     const ctx = publicCtx(org.organizationId);
     let person = await RegisteredPerson.findOne({
@@ -123,12 +150,16 @@ export async function submitPublicEnroll(
       person = await RegisteredPerson.findByPk(created.id);
     }
     if (!person) throw AppError.notFound('Person');
+    // Back after leaving: the old face is already gone, and Vita Stay has just confirmed the new stay.
+    if (person.status === 'INACTIVE' && person.enrollmentStatus === 'REVOKED') {
+      await person.update({ status: 'ACTIVE', statusChangedAt: new Date(), personName: tenant.name, department: stayPlace(tenant) });
+    }
     if (person.status !== 'ACTIVE') throw AppError.badRequest('This registration is not active. Ask the hostel office for help.');
     const result = await enroll(
       ctx,
       person.id,
       files,
-      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}`, replaceExisting: false, requireAngles: true },
+      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}:otp:18+:notice-${ENROLL_NOTICE_VERSION}`, replaceExisting: false, requireAngles: true },
       ip,
     );
     return {
@@ -138,4 +169,10 @@ export async function submitPublicEnroll(
       accepted: result.results.filter((row) => row.accepted).length,
     };
   });
+}
+
+export async function requestPublicDeletion(code: string, token: string, ip: string | null) {
+  const org = await resolvePublicEnrollOrg(code);
+  const mobile = await verifiedMobile(code, token);
+  return runInTenant(org.organizationId, () => requestDeletion(org.organizationId, mobile, ip));
 }

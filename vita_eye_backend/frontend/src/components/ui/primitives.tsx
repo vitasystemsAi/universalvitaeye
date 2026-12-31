@@ -7,9 +7,11 @@ import {
   isValidElement,
   useEffect,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -19,10 +21,10 @@ import { cn } from './cn';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'warning';
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-brand-600 text-white hover:bg-brand-500 shadow-sm shadow-brand-900/40',
+  primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm shadow-brand-900/40',
   secondary: 'border border-ink-600 bg-ink-800 text-ink-100 hover:bg-ink-700',
   ghost: 'text-ink-200 hover:bg-ink-800 hover:text-ink-100',
-  danger: 'bg-red-600/90 text-white hover:bg-red-500',
+  danger: 'bg-red-600/90 text-white hover:bg-red-700',
   warning: 'bg-amber-500/90 text-ink-950 hover:bg-amber-400',
 };
 
@@ -225,7 +227,7 @@ export function EmptyState({ icon, title, description, action }: { icon?: ReactN
 export function ErrorBanner({ error, onRetry }: { error: { message: string } | null; onRetry?: () => void }) {
   if (!error) return null;
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+    <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
       <span>{error.message}</span>
       {onRetry && (
         <Button size="sm" variant="secondary" onClick={onRetry}>
@@ -243,14 +245,38 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+  const dialog = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  // Move focus into the dialog, and back to where it was when the dialog closes.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    if (!dialog.current?.contains(before)) dialog.current?.focus();
+    return () => before?.focus?.();
+  }, [open]);
+  const keepFocusInside = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Tab' || !dialog.current) return;
+    const items = [...dialog.current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter((el) => el.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === dialog.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
   if (!open) return null;
   const widths = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', '2xl': 'max-w-6xl' };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" className={cn('card flex max-h-full w-full flex-col overflow-hidden bg-ink-900', widths[size])}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keepFocusInside} className={cn('card outline-none flex max-h-full w-full flex-col overflow-hidden bg-ink-900', widths[size])}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink-700/70 px-5 py-4">
-          <h2 className="min-w-0 text-base font-semibold text-ink-100">{title}</h2>
-          <button onClick={onClose} className="shrink-0 rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100" aria-label="Close">
+          <h2 id={titleId} className="min-w-0 text-base font-semibold text-ink-100">{title}</h2>
+          <button type="button" onClick={onClose} className="shrink-0 rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100" aria-label="Close">
             <X className="h-5 w-5" />
           </button>
         </div>

@@ -534,7 +534,7 @@ async function writeTemplates(personId: string, person: FacePerson, transaction:
 export async function importFacePhotos(
   ctx: AuthContext,
   buffer: Buffer,
-  input: { dryRun: boolean; replaceExisting: boolean; legalBasis?: 'CONSENT' | 'EMPLOYMENT' | 'LEGAL_OBLIGATION' | 'LEGITIMATE_USE' | 'OTHER'; consentReference?: string },
+  input: { dryRun: boolean; replaceExisting: boolean; legalBasis?: 'CONSENT' | 'EMPLOYMENT' | 'LEGAL_OBLIGATION' | 'LEGITIMATE_USE' | 'OTHER'; consentReference?: string; ageConfirmed?: boolean },
   actor: Actor,
 ) {
   const read = await readPhotoBundle(buffer);
@@ -561,6 +561,7 @@ export async function importFacePhotos(
   if (!ready.length || !input.legalBasis || !input.consentReference) {
     throw AppError.badRequest('Record the lawful basis and consent reference, and choose a ZIP that matches registered people.');
   }
+  if (!input.ageConfirmed) throw AppError.badRequest('Confirm that everyone in the ZIP is 18 or older, or has a parent or guardian’s consent on file.');
   const byRef = new Map(read.groups.map((group) => [group.referenceId.trim().toLowerCase(), group]));
   const outcomes: Array<{ label: string; action: string; detail: string }> = [];
   let enrolled = 0;
@@ -588,7 +589,7 @@ export async function importFacePhotos(
     entityType: 'organization',
     entityId: ctx.organizationId,
     ipAddress: actor.ip,
-    metadata: { enrolled, failed, legalBasis: input.legalBasis },
+    metadata: { enrolled, failed, legalBasis: input.legalBasis, ageConfirmed: true },
   });
   return present({
     applied: enrolled > 0,

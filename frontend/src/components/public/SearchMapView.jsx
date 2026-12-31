@@ -1,8 +1,8 @@
 /**
  * Map of published PGs.
- * A Google Maps key draws the production map. Without it, development uses
- * OpenStreetMap tiles through Leaflet. Pins use the hostel coordinate, or the
- * area when the building coordinate is not on file.
+ * MapLibre draws OpenStreetMap data, unless a Google Maps key is set. Pins use
+ * the hostel coordinate, or the area when the building coordinate is not on
+ * file. PGs that share one area point stay clustered and open as a list.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -16,9 +16,41 @@ import { googleMapsKey } from '../../utils/mapConfig';
 
 const INDIA_CENTER = { lat: 17.385, lng: 78.4867 };
 
-const pinIcon = () => {
-  const html = `<div style="width:16px;height:16px;border-radius:50%;background:${brand.teal};border:2px solid ${brand.navyDark};box-shadow:0 1px 3px rgba(11,29,58,.35)"></div>`;
-  return { html, className: '', iconSize: [16, 16], iconAnchor: [8, 8] };
+const SOURCE_ID = 'pgs';
+
+const hasPoint = (pin) => Number.isFinite(pin.latitude) && Number.isFinite(pin.longitude);
+
+const rentLabel = (pin) => (pin.monthly_rent != null ? formatCurrency(pin.monthly_rent) : 'View PG');
+
+const markerButton = (text, label, css, onClick) => {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.textContent = text;
+  element.title = label;
+  element.setAttribute('aria-label', label);
+  element.style.cssText = `font:700 13px/1 inherit;font-family:inherit;cursor:pointer;box-shadow:0 2px 6px rgba(11,29,58,.35);${css}`;
+  element.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onClick();
+  });
+  return element;
+};
+
+const pinElement = (pin, onClick) => markerButton(
+  rentLabel(pin),
+  `${pin.name}, ${rentLabel(pin)}${pin.approx ? ', area pin' : ''}`,
+  `padding:7px 10px;border-radius:999px;background:#fff;color:${brand.navyDark};border:2px ${pin.approx ? 'dashed' : 'solid'} ${brand.navyDark};`,
+  onClick,
+);
+
+const clusterElement = (count, onClick) => {
+  const size = count < 10 ? 38 : count < 50 ? 46 : 54;
+  return markerButton(
+    String(count),
+    `${count} PGs here`,
+    `width:${size}px;height:${size}px;padding:0;border-radius:50%;background:${brand.navyDark};color:#fff;border:3px solid ${brand.teal};`,
+    onClick,
+  );
 };
 
 const SearchMapView = ({ pins = [], loading }) => {
@@ -26,7 +58,8 @@ const SearchMapView = ({ pins = [], loading }) => {
   const mapObj = useRef(null);
   const clustererRef = useRef(null);
   const markersRef = useRef([]);
-  const osmRef = useRef(null);
+  const [vector, setVector] = useState(null);
+  const [group, setGroup] = useState([]);
   const [active, setActive] = useState(null);
   const [mapError, setMapError] = useState('');
   const useGoogle = Boolean(googleMapsKey());
@@ -106,45 +139,127 @@ const SearchMapView = ({ pins = [], loading }) => {
   useEffect(() => {
     if (useGoogle) return undefined;
     let cancelled = false;
+    let map;
+    const fail = () => {
+      if (!cancelled) setMapError('Could not load the map. Switch to the list to see these PGs.');
+    };
     const boot = async () => {
       try {
-        const leaflet = await import('leaflet');
-        await import('leaflet/dist/leaflet.css');
-        const L = leaflet.default || leaflet;
+        const { createMap, Marker, MAX_ZOOM } = await import('../../utils/vectorMap');
         if (cancelled || !mapRef.current) return;
-        if (osmRef.current) {
-          osmRef.current.remove();
-          osmRef.current = null;
-        }
-        const map = L.map(mapRef.current, { scrollWheelZoom: true }).setView([INDIA_CENTER.lat, INDIA_CENTER.lng], 11);
-        osmRef.current = map;
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        }).addTo(map);
-        const bounds = [];
-        pins.forEach((pin) => {
-          if (!Number.isFinite(pin.latitude) || !Number.isFinite(pin.longitude)) return;
-          const marker = L.marker([pin.latitude, pin.longitude], { icon: L.divIcon(pinIcon()), title: pin.name }).addTo(map);
-          marker.on('click', () => setActive(pin));
-          bounds.push([pin.latitude, pin.longitude]);
+        map = createMap({
+          container: mapRef.current,
+          center: [INDIA_CENTER.lng, INDIA_CENTER.lat],
+          zoom: 11,
+          onLoad: () => {
+            if (cancelled) return;
+            map.addSource(SOURCE_ID, {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: [] },
+              cluster: true,
+              clusterRadius: 55,
+              // Past the map's own limit, so PGs on one point never stack unseen.
+              clusterMaxZoom: MAX_ZOOM + 1,
+              maxzoom: MAX_ZOOM + 2,
+            });
+            // Tiles load only for a source that a layer uses. The markers are HTML.
+            map.addLayer({
+              id: SOURCE_ID, type: 'circle', source: SOURCE_ID, paint: { 'circle-radius': 1, 'circle-opacity': 0 },
+            });
+            setMapError('');
+            setVector({ map, Marker, MAX_ZOOM });
+          },
+          onError: fail,
         });
-        if (bounds.length === 1) map.setView(bounds[0], 14);
-        else if (bounds.length > 1) map.fitBounds(bounds, { padding: [40, 40] });
-        if (!cancelled) setMapError('');
-      } catch (err) {
-        if (!cancelled) setMapError(err?.message || 'Could not load the map');
+      } catch {
+        fail();
       }
     };
     boot();
     return () => {
       cancelled = true;
-      if (osmRef.current) {
-        osmRef.current.remove();
-        osmRef.current = null;
+      setVector(null);
+      if (map) map.remove();
+    };
+  }, [useGoogle]);
+
+  useEffect(() => {
+    if (!vector) return undefined;
+    const { map, Marker, MAX_ZOOM } = vector;
+    const source = map.getSource(SOURCE_ID);
+    const placed = pins.filter(hasPoint);
+    let stopped = false;
+    let shown = new Map();
+
+    const openCluster = async (clusterId, count, center) => {
+      try {
+        const zoom = await source.getClusterExpansionZoom(clusterId);
+        if (stopped) return;
+        if (zoom <= MAX_ZOOM) {
+          map.easeTo({ center, zoom });
+          return;
+        }
+        const leaves = await source.getClusterLeaves(clusterId, count, 0);
+        if (stopped) return;
+        setActive(null);
+        setGroup(leaves.map((leaf) => placed[leaf.properties.index]));
+      } catch {
+        // The filters changed while this cluster was opening.
       }
     };
-  }, [pins, useGoogle]);
+
+    const draw = () => {
+      if (!map.isSourceLoaded(SOURCE_ID)) return;
+      const next = new Map();
+      map.querySourceFeatures(SOURCE_ID).forEach((feature) => {
+        const { cluster, cluster_id: clusterId, point_count: count, index } = feature.properties;
+        const key = cluster ? `cluster-${clusterId}` : `pin-${index}`;
+        if (next.has(key)) return;
+        let marker = shown.get(key);
+        if (!marker) {
+          const point = cluster
+            ? feature.geometry.coordinates
+            : [placed[index].longitude, placed[index].latitude];
+          const element = cluster
+            ? clusterElement(count, () => openCluster(clusterId, count, point))
+            : pinElement(placed[index], () => { setGroup([]); setActive(placed[index]); });
+          marker = new Marker({ element }).setLngLat(point).addTo(map);
+        }
+        next.set(key, marker);
+      });
+      shown.forEach((marker, key) => { if (!next.has(key)) marker.remove(); });
+      shown = next;
+    };
+
+    setActive(null);
+    setGroup([]);
+    source.setData({
+      type: 'FeatureCollection',
+      features: placed.map((pin, index) => ({
+        type: 'Feature',
+        properties: { index },
+        geometry: { type: 'Point', coordinates: [pin.longitude, pin.latitude] },
+      })),
+    });
+    map.on('render', draw);
+
+    if (placed.length === 1) {
+      map.jumpTo({ center: [placed[0].longitude, placed[0].latitude], zoom: 14 });
+    } else if (placed.length > 1) {
+      const lngs = placed.map((pin) => pin.longitude);
+      const lats = placed.map((pin) => pin.latitude);
+      map.fitBounds(
+        [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+        { padding: 64, maxZoom: 15, animate: false },
+      );
+    }
+
+    return () => {
+      stopped = true;
+      map.off('render', draw);
+      shown.forEach((marker) => marker.remove());
+    };
+  }, [pins, vector]);
 
   const cover = active ? listingCoverSrc(active) : null;
 
@@ -176,6 +291,40 @@ const SearchMapView = ({ pins = [], loading }) => {
               Pins need latitude/longitude on the hostel. We do not guess coordinates.
             </Typography>
           </Box>
+        </Box>
+      )}
+      {group.length > 0 && (
+        <Box
+          sx={{
+            position: 'absolute',
+            left: 12,
+            bottom: 12,
+            right: { xs: 12, sm: 'auto' },
+            width: { sm: 300 },
+            maxHeight: 320,
+            overflowY: 'auto',
+            p: 1.5,
+            bgcolor: '#fff',
+            borderRadius: 2,
+            boxShadow: `0 12px 28px ${alpha(brand.navyDark, 0.22)}`,
+            border: `1px solid ${alpha(brand.navy, 0.1)}`,
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Typography fontWeight={800} sx={{ color: brand.navy }}>{group.length} PGs at this point</Typography>
+            <Button size="small" onClick={() => setGroup([])}>Close</Button>
+          </Box>
+          {group.map((pin) => (
+            <Button
+              key={pin.id}
+              fullWidth
+              onClick={() => { setGroup([]); setActive(pin); }}
+              sx={{ justifyContent: 'space-between', textAlign: 'left', gap: 1 }}
+            >
+              <span>{pin.name}</span>
+              <span>{rentLabel(pin)}</span>
+            </Button>
+          ))}
         </Box>
       )}
       {active && (

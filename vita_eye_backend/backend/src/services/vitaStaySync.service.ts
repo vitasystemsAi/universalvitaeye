@@ -4,6 +4,7 @@ import { logger } from '../config/logger';
 import { FaceTemplate, Organization, RegisteredPerson } from '../models';
 import { cipher, templateAad } from '../utils/cipher';
 import { AppError } from '../utils/errors';
+import { eraseFace } from './faceErase.service';
 import { bumpGalleryVersion } from './gallery.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import { rememberSuspension } from './suspensionReason';
@@ -88,6 +89,7 @@ export async function listStayEnrollments(hostelId: number | null, code: string 
 export async function applyStayStandings(orgId: string, standings: StayStanding[]) {
   if (!env.BACKGROUND_SYNC_ENABLED) return { updated: 0, statusChanged: 0 };
   let changed = 0;
+  let facesErased = 0;
   await runInTenant(orgId, async () => {
     for (const row of standings) {
       const mobile = mobileDigits(row.mobile);
@@ -102,12 +104,22 @@ export async function applyStayStandings(orgId: string, standings: StayStanding[
         patch.status = row.status;
         patch.statusChangedAt = new Date();
       }
-      if (!Object.keys(patch).length) continue;
-      const statusChanged = Boolean(patch.status);
-      await person.update(patch);
-      if (statusChanged) changed += 1;
+      if (Object.keys(patch).length) {
+        await person.update(patch);
+        if (patch.status) changed += 1;
+      }
+      // Vita Stay sends one standing per mobile, so INACTIVE means no current stay or job here.
+      if (row.status === 'INACTIVE' && person.enrollmentStatus === 'ENROLLED') {
+        try {
+          await eraseFace(person, 'LEFT_HOSTEL');
+          facesErased += 1;
+        } catch (err) {
+          logger.error({ err: (err as Error).message, personId: person.id }, 'Could not erase the face of someone who left; the next sync tries again');
+        }
+      }
     }
   });
+  if (facesErased) logger.info({ organizationId: orgId, facesErased }, 'Erased faces of people who left');
   if (changed) await galleryChanged(orgId);
   return { updated: standings.length, statusChanged: changed };
 }
@@ -196,8 +208,7 @@ export async function eraseLinkedHostel(hostelId: number | null, code: string | 
   await runInTenant(org.id, async () => {
     const persons = await RegisteredPerson.findAll({ where: { organizationId: org.id } });
     for (const person of persons) {
-      await FaceTemplate.destroy({ where: { registeredPersonId: person.id } });
-      await person.update({ enrollmentStatus: 'REVOKED', status: 'INACTIVE', statusChangedAt: new Date() });
+      await eraseFace(person, 'HOSTEL_ERASED');
       erased += 1;
     }
   });

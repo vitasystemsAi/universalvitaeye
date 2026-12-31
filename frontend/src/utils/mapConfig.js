@@ -11,3 +11,7 @@ export const mapProvider = () => {
 };
 
 export const hasMapKey = () => mapProvider() !== 'osm';
+
+/** Vector style for MapLibre. OpenFreeMap needs no key; set the variable to use another host. */
+export const mapStyleUrl = () => String(import.meta.env.VITE_MAP_STYLE_URL || '').trim()
+  || 'https://tiles.openfreemap.org/styles/liberty';

@@ -40,7 +40,8 @@ function unfinished(p: Person) {
   return p.canDiscard ?? (p.templateCount === 0 && (p.enrollmentStatus === 'PENDING' || p.enrollmentStatus === 'FAILED'));
 }
 
-function statusAction(from: PersonStatus, to: PersonStatus) {
+function statusAction(from: PersonStatus, to: PersonStatus, enrolled: boolean) {
+  if (to === 'ACTIVE' && !enrolled) return { label: from === 'INACTIVE' ? 'Retrieve' : 'Make active', title: 'Make active', confirm: from === 'INACTIVE' ? 'Retrieve' : 'Make active', tone: 'primary' as const, detail: 'They have no face enrolled. Enroll their face again before the cameras can recognise them.' };
   if (to === 'SUSPENDED') return { label: 'Suspend', title: 'Suspend registration', confirm: 'Suspend', tone: 'warning' as const, detail: 'They leave recognition immediately. Face templates are kept. You can make them active again from the Suspended tab.' };
   if (to === 'INACTIVE') return { label: 'Make inactive', title: 'Mark inactive', confirm: 'Make inactive', tone: 'warning' as const, detail: 'They leave recognition immediately. Retrieve them from the Inactive tab at any time. Permanent deletion is offered after 7 days.' };
   if (from === 'INACTIVE') return { label: 'Retrieve', title: 'Retrieve to active', confirm: 'Retrieve', tone: 'primary' as const, detail: 'They return to recognition with the face templates already enrolled.' };
@@ -72,7 +73,7 @@ function PersonsView() {
     setBusy(true);
     try {
       await api.post(`/persons/${pending.person.id}/status`, { status: pending.status });
-      const action = statusAction(pending.person.status, pending.status);
+      const action = statusAction(pending.person.status, pending.status, pending.person.enrollmentStatus === 'ENROLLED');
       notify('success', action.title, `${pending.person.personName} updated.`);
       setPending(null);
       reload();
@@ -114,7 +115,7 @@ function PersonsView() {
     }
   }
 
-  const pendingAction = pending ? statusAction(pending.person.status, pending.status) : null;
+  const pendingAction = pending ? statusAction(pending.person.status, pending.status, pending.person.enrollmentStatus === 'ENROLLED') : null;
 
   return (
     <>
@@ -306,10 +307,10 @@ function PersonsView() {
                 This permanently erases all {deleting.templateCount} biometric template(s) for <strong>{deleting.personName}</strong>. The deletion is verified and recorded in the audit log.
               </p>
               <div className="mt-4">
-                <label className="label">
+                <label className="label" htmlFor="confirm-delete">
                   Type <span className="font-mono normal-case">{deleting.referenceId}</span> to confirm
                 </label>
-                <Input value={deleteText} onChange={(e) => setDeleteText(e.target.value)} className="font-mono" />
+                <Input id="confirm-delete" value={deleteText} onChange={(e) => setDeleteText(e.target.value)} className="font-mono" />
               </div>
             </>
           ) : null

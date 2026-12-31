@@ -3,13 +3,14 @@
 import { CheckCircle2, ScanFace } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { LegalLinks } from '@/components/LegalLinks';
 import { Logo } from '@/components/Logo';
 import { FaceCapture, angleNames, applyEnrollResults, enrollSession, isUsablePhoto, missingAngles, type CapturedImage } from '@/components/persons/FaceCapture';
 import { Button, Field, Input } from '@/components/ui/primitives';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import type { EnrollImageResult } from '@/lib/types';
 
-type HostelInfo = { hostelName: string; linkCode: string };
+type HostelInfo = { hostelName: string; linkCode: string; retention: { evidenceDays: number; eventDays: number } };
 type TenantInfo = {
   hostelName: string;
   name: string;
@@ -18,9 +19,13 @@ type TenantInfo = {
   roomNumber: string;
   mobile: string;
   alreadyEnrolled: boolean;
+  /** Null when Vita Stay has no date of birth. */
+  isMinor: boolean | null;
+  /** Proof that the mobile was verified. Kept only in this page's memory. */
+  token: string;
 };
 
-type Step = 'mobile' | 'confirm' | 'capture' | 'done' | 'already';
+type Step = 'mobile' | 'code' | 'confirm' | 'minor' | 'consent' | 'capture' | 'done' | 'already' | 'requested';
 
 export default function PublicEnrollPage() {
   const params = useParams<{ code: string }>();
@@ -31,7 +36,9 @@ export default function PublicEnrollPage() {
   const [mobile, setMobile] = useState('');
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [images, setImages] = useState<CapturedImage[]>([]);
+  const [otp, setOtp] = useState('');
   const [consent, setConsent] = useState(false);
+  const [adult, setAdult] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,8 +76,25 @@ export default function PublicEnrollPage() {
     };
   }, [code]);
 
-  async function lookupMobile(e: React.FormEvent) {
-    e.preventDefault();
+  function startOver(message: string | null = null) {
+    images.forEach((img) => URL.revokeObjectURL(img.url));
+    setImages([]);
+    setTenant(null);
+    setOtp('');
+    setConsent(false);
+    setAdult(false);
+    setStep('mobile');
+    setError(message);
+  }
+
+  /** The verification lasts 30 minutes. After that the person starts again from their mobile. */
+  function fail(err: unknown) {
+    if (err instanceof ApiError && err.code === 'ENROLL_SESSION_EXPIRED') startOver(err.message);
+    else setError(errorMessage(err));
+  }
+
+  async function sendCode(e?: React.FormEvent) {
+    e?.preventDefault();
     setError(null);
     const digits = mobile.replace(/\D/g, '').slice(-10);
     if (!/^\d{10}$/.test(digits)) {
@@ -79,14 +103,47 @@ export default function PublicEnrollPage() {
     }
     setBusy(true);
     try {
-      const { data } = await api.post<TenantInfo>(`/public/enroll/${code}/lookup`, { mobile: digits }, {
+      await api.post(`/public/enroll/${code}/otp`, { mobile: digits }, { headers: { 'X-Enroll-Session': enrollSession() } });
+      setMobile(digits);
+      setOtp('');
+      setStep('code');
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyCode(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!/^\d{6}$/.test(otp)) {
+      setError('Enter the 6-digit code.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await api.post<TenantInfo>(`/public/enroll/${code}/verify`, { mobile, otp }, {
         headers: { 'X-Enroll-Session': enrollSession() },
       });
       setTenant(data);
-      setMobile(digits);
-      setStep(data.alreadyEnrolled ? 'already' : 'confirm');
+      setStep(data.alreadyEnrolled ? 'already' : data.isMinor ? 'minor' : 'confirm');
     } catch (err) {
-      setError(errorMessage(err));
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function askDeletion() {
+    if (!tenant) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/public/enroll/${code}/deletion-request`, { token: tenant.token }, { headers: { 'X-Enroll-Session': enrollSession() } });
+      setStep('requested');
+    } catch (err) {
+      fail(err);
     } finally {
       setBusy(false);
     }
@@ -102,13 +159,18 @@ export default function PublicEnrollPage() {
       setError('Tick the consent box to store your face for hostel access.');
       return;
     }
+    if (!adult) {
+      setError('Confirm that you are 18 or older. If you are not, go to the hostel office with a parent or guardian.');
+      return;
+    }
     setBusy(true);
     setError(null);
     const submitted = usable;
     try {
       const form = new FormData();
-      form.append('mobile', tenant.mobile);
+      form.append('token', tenant.token);
       form.append('consentConfirmed', 'true');
+      form.append('adultConfirmed', 'true');
       form.append('poses', submitted.map((img) => img.pose ?? '').join(','));
       for (const img of submitted) form.append('images', img.file, img.file.name);
       const { data } = await api.post<{ accepted: number }>(`/public/enroll/${code}`, form, {
@@ -125,7 +187,7 @@ export default function PublicEnrollPage() {
         const results = (err.details as { results?: EnrollImageResult[] } | undefined)?.results;
         if (results?.length) setImages((current) => applyEnrollResults(current, submitted.map((img) => img.id), results));
       }
-      setError(errorMessage(err));
+      fail(err);
     } finally {
       setBusy(false);
     }
@@ -139,7 +201,7 @@ export default function PublicEnrollPage() {
           <Logo className="h-auto w-48" />
           <h1 className="mt-5 text-xl font-semibold text-ink-100">Face enrollment</h1>
           <p className="mt-1 max-w-xl text-sm text-ink-300">
-            {hostel ? `${hostel.hostelName}. Enter the mobile registered at the hostel, confirm your name, then capture your face from five angles.` : 'Open the hostel enrollment link to register your face.'}
+            {hostel ? `${hostel.hostelName}. Verify the mobile registered at the hostel, then add or delete your face.` : 'Open the hostel enrollment link to register your face.'}
           </p>
         </div>
 
@@ -153,8 +215,8 @@ export default function PublicEnrollPage() {
           {!loadError && !hostel && <p className="text-sm text-ink-300">Checking this enrollment link…</p>}
 
           {hostel && step === 'mobile' && (
-            <form onSubmit={lookupMobile} className="space-y-4" noValidate>
-              <Field label="Mobile number" hint="Tenants and staff: use the same mobile given at the hostel." htmlFor="enroll-mobile">
+            <form onSubmit={sendCode} className="space-y-4" noValidate>
+              <Field label="Mobile number" hint="Tenants and staff: use the same mobile given at the hostel. We will send it a code." htmlFor="enroll-mobile">
                 <Input
                   id="enroll-mobile"
                   inputMode="numeric"
@@ -170,9 +232,49 @@ export default function PublicEnrollPage() {
                 </p>
               )}
               <Button type="submit" className="w-full" loading={busy}>
-                Continue
+                Send code
               </Button>
             </form>
+          )}
+
+          {hostel && step === 'code' && (
+            <form onSubmit={verifyCode} className="space-y-4" noValidate>
+              <p className="text-sm text-ink-300" role="status">
+                If {mobile} is registered at {hostel.hostelName}, a 6-digit code is on its way. It works for 10 minutes.
+              </p>
+              <Field label="6-digit code" htmlFor="enroll-otp">
+                <Input
+                  id="enroll-otp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  autoFocus
+                  className="text-center font-mono text-lg tracking-[0.4em]"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                />
+              </Field>
+              {error && (
+                <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200" role="alert">
+                  {error}
+                </p>
+              )}
+              <Button type="submit" className="w-full" loading={busy}>
+                Verify
+              </Button>
+              <div className="flex flex-wrap justify-between gap-2">
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void sendCode()}>Send a new code</Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => startOver()}>Use a different mobile</Button>
+              </div>
+            </form>
+          )}
+
+          {hostel && step === 'minor' && tenant && (
+            <div className="space-y-3 text-sm text-ink-200">
+              <h2 className="text-lg font-semibold text-ink-100">A parent or guardian must give consent</h2>
+              <p>{tenant.name}, the hostel&apos;s records show you are under 18, so you cannot register your face here. Nothing was stored.</p>
+              <p>Go to the hostel office with a parent or guardian, or ask the office for another way to enter.</p>
+            </div>
           )}
 
           {hostel && step === 'confirm' && tenant && (
@@ -197,21 +299,57 @@ export default function PublicEnrollPage() {
                 </div>
               </dl>
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Button className="sm:flex-1" icon={<ScanFace className="h-4 w-4" />} onClick={() => setStep('capture')}>
+                <Button className="sm:flex-1" icon={<ScanFace className="h-4 w-4" />} onClick={() => { setError(null); setStep('consent'); }}>
                   Yes, this is me
                 </Button>
                 <Button
                   variant="secondary"
                   className="sm:flex-1"
-                  onClick={() => {
-                    setTenant(null);
-                    setStep('mobile');
-                    setError(null);
-                  }}
+                  onClick={() => startOver()}
                 >
                   Use a different mobile
                 </Button>
               </div>
+            </div>
+          )}
+
+          {/* The camera sends frames for checking as soon as it starts, so consent comes before it. */}
+          {hostel && step === 'consent' && tenant && (
+            <div className="space-y-5">
+              <section aria-labelledby="face-notice" className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-sm text-ink-200">
+                <h2 id="face-notice" className="font-semibold text-ink-100">Before you agree</h2>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li><strong>What is stored:</strong> up to five face photos and a face template made from them, both encrypted, with your name, mobile and {tenant.personType === 'staff' ? 'role' : 'room'}.</li>
+                  <li><strong>Why:</strong> only to recognise you on {hostel.hostelName}&apos;s cameras.</li>
+                  <li><strong>How long:</strong> your face is deleted automatically when you {tenant.personType === 'staff' ? 'leave the job' : 'move out'}. If you come back, you register again. Camera pictures are kept for {hostel.retention.evidenceDays} days and detection records for {hostel.retention.eventDays} days.</li>
+                  <li><strong>Your choice:</strong> you can refuse and ask the office for another way to enter. To withdraw later, open this same link and ask for deletion.</li>
+                </ul>
+                <LegalLinks newTab className="mt-3" />
+              </section>
+              <label className="flex items-start gap-3 text-sm text-ink-200">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 rounded border-ink-500 bg-ink-800"
+                  checked={consent}
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                <span>I agree that {hostel.hostelName} may store my face photos and face template and use them to recognise me on its cameras.</span>
+              </label>
+              <label className="flex items-start gap-3 text-sm text-ink-200">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 rounded border-ink-500 bg-ink-800"
+                  checked={adult}
+                  onChange={(e) => setAdult(e.target.checked)}
+                />
+                <span>I am 18 or older. If you are younger, a parent or guardian must give consent at the hostel office.</span>
+              </label>
+              <Button className="w-full" icon={<ScanFace className="h-4 w-4" />} disabled={!consent || !adult} onClick={() => setStep('capture')}>
+                Agree and open the camera
+              </Button>
+              <Button variant="ghost" className="w-full" onClick={() => startOver()}>
+                I do not agree
+              </Button>
             </div>
           )}
 
@@ -221,21 +359,12 @@ export default function PublicEnrollPage() {
                 {tenant.name}, capture five angles: look straight, turn left, turn right, chin up, then chin down. Straight, left and right are required.
               </p>
               <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} />
-              <label className="flex items-start gap-3 text-sm text-ink-200">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 rounded border-ink-500 bg-ink-800"
-                  checked={consent}
-                  onChange={(e) => setConsent(e.target.checked)}
-                />
-                <span>I consent to store my face templates so this hostel can recognise me at the gate.</span>
-              </label>
               {error && (
                 <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200" role="alert">
                   {error}
                 </p>
               )}
-              <Button className="w-full" loading={busy} disabled={missing.length > 0 || !consent} onClick={() => void finish()}>
+              <Button className="w-full" loading={busy} disabled={missing.length > 0 || !consent || !adult} onClick={() => void finish()}>
                 Finish enrollment
               </Button>
             </div>
@@ -247,6 +376,29 @@ export default function PublicEnrollPage() {
               <h2 className="text-lg font-semibold text-ink-100">You are already enrolled</h2>
               <p className="text-sm text-ink-300">
                 {tenant.name}, your face is already registered for {tenant.hostelName}. You do not need to capture again.
+              </p>
+              <div className="border-t border-ink-700 pt-4">
+                <p className="mb-3 text-sm text-ink-300">
+                  You can withdraw your consent. The hostel will delete your face photos and template, and you will need another way to enter.
+                </p>
+                {error && (
+                  <p className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button variant="danger" loading={busy} onClick={() => void askDeletion()}>
+                  Ask to delete my face data
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 'requested' && tenant && (
+            <div className="space-y-3 text-center" role="status">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
+              <h2 className="text-lg font-semibold text-ink-100">Deletion requested</h2>
+              <p className="text-sm text-ink-300">
+                {tenant.hostelName} has been told to delete your face data. Until they do, you can still be recognised. Ask the office for another way to enter.
               </p>
             </div>
           )}
@@ -261,6 +413,7 @@ export default function PublicEnrollPage() {
             </div>
           )}
         </section>
+        <LegalLinks newTab className="mt-6 text-center" />
       </div>
     </main>
   );

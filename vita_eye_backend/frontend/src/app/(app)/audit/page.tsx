@@ -71,12 +71,12 @@ function AuditView() {
             <option value="notification">Notifications</option>
           </Select>
           <div>
-            <label className="label">From</label>
-            <Input type="datetime-local" className="w-52" value={from} onChange={(e) => { setFrom(e.target.value); reset(); }} />
+            <label className="label" htmlFor="audit-from">From</label>
+            <Input id="audit-from" type="datetime-local" className="w-52" value={from} onChange={(e) => { setFrom(e.target.value); reset(); }} />
           </div>
           <div>
-            <label className="label">To</label>
-            <Input type="datetime-local" className="w-52" value={to} onChange={(e) => { setTo(e.target.value); reset(); }} />
+            <label className="label" htmlFor="audit-to">To</label>
+            <Input id="audit-to" type="datetime-local" className="w-52" value={to} onChange={(e) => { setTo(e.target.value); reset(); }} />
           </div>
         </div>
         <div className="px-4 pt-4 empty:hidden">{error && <ErrorBanner error={error} onRetry={reload} />}</div>
@@ -101,7 +101,12 @@ function AuditView() {
                 {data.map((e) => (
                   <Fragment key={e.id}>
                     <tr className="cursor-pointer hover:bg-ink-800/40" onClick={() => setOpen(open === e.id ? null : e.id)}>
-                      <td className="table-cell text-ink-400">{e.metadata ? open === e.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" /> : null}</td>
+                      <td className="table-cell text-ink-400">{e.metadata ? (
+                          // The click reaches the row, which opens it. The button makes that work from the keyboard.
+                          <button type="button" aria-expanded={open === e.id} aria-label={`Details of ${humanize(e.action)}`} className="rounded p-0.5">
+                            {open === e.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                          </button>
+                        ) : null}</td>
                       <td className="table-cell whitespace-nowrap">{fmtDateTime(e.createdAt)}</td>
                       <td className="table-cell">
                         <Badge tone={tone(e.action)}>{humanize(e.action)}</Badge>

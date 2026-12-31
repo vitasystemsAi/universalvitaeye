@@ -5,6 +5,7 @@ import { Organization } from '../models/Organization';
 import { RegisteredPerson } from '../models/Person';
 import { AppError } from '../utils/errors';
 import { timingSafeEqualStr } from '../utils/crypto';
+import { eraseFaceIfLeft } from './faceErase.service';
 import { bumpGalleryVersion } from './gallery.service';
 import { syncPolicyToStreams } from './ingestion.service';
 import { rememberSuspension } from './suspensionReason';
@@ -100,7 +101,7 @@ async function galleryChanged(organizationId: string) {
 const STAFF_STATUSES = ['ACTIVE', 'SUSPENDED', 'INACTIVE'] as const;
 
 /** Vita Stay works out the standing of its staff, so it is applied as sent. */
-async function applyStaffChange(organizationId: string, staff: StayEvent['staff']) {
+async function applyStaffChange(organizationId: string, code: string | null, staff: StayEvent['staff']) {
   const mobile = digits(staff?.mobile);
   const previousMobile = digits(staff?.previousMobile);
   if (!staff || (!mobile && !previousMobile)) return { accepted: true, matched: false, reason: 'staff_mobile_missing' };
@@ -124,6 +125,8 @@ async function applyStaffChange(organizationId: string, staff: StayEvent['staff'
     await person.update(patch);
     await rememberSuspension(person.id, status, staff.reason);
     if (patch.status) await galleryChanged(organizationId);
+    // Not awaited: it calls Vita Stay, which is waiting for this answer.
+    if (status === 'INACTIVE') void eraseFaceIfLeft(code, person, { goneIfMissing: true });
     return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
   });
 }
@@ -143,7 +146,7 @@ export async function applyStayEvent(event: StayEvent) {
   });
   if (!org) return { accepted: true, matched: false, reason: 'hostel_not_linked' };
 
-  if (event.type === 'staff.changed') return applyStaffChange(org.id, event.staff);
+  if (event.type === 'staff.changed') return applyStaffChange(org.id, org.vitaStayLinkCode, event.staff);
 
   const mobile = digits(event.tenant?.mobile);
   const previousMobile = digits(event.tenant?.previousMobile);
@@ -168,6 +171,7 @@ export async function applyStayEvent(event: StayEvent) {
     if (Object.keys(patch).length) await person.update(patch);
     await rememberSuspension(person.id, nextStatus, event.gate?.holdReason);
     if (patch.status) await galleryChanged(org.id);
+    if (nextStatus === 'INACTIVE') void eraseFaceIfLeft(org.vitaStayLinkCode, person);
     return { accepted: true, matched: true, personId: person.id, status: patch.status || person.status };
   });
 }

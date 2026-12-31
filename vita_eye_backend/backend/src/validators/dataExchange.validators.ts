@@ -31,4 +31,5 @@ export const photoImportSchema = z.object({
   replaceExisting: flag.optional().default(false),
   legalBasis: z.enum(['CONSENT', 'EMPLOYMENT', 'LEGAL_OBLIGATION', 'LEGITIMATE_USE', 'OTHER']).optional(),
   consentReference: z.string().trim().max(255).optional(),
+  ageConfirmed: flag.optional().default(false),
 });

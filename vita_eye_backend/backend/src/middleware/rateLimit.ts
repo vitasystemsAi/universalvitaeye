@@ -69,6 +69,17 @@ export const publicEnrollLimiter = rateLimit({
   handler,
 });
 
+/** Codes cost money and can be guessed, so these count by address alone: a session is free to invent. */
+export const publicEnrollOtpLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  store: store('public-enroll-otp'),
+  keyGenerator: (req) => enrollIp(req),
+  handler,
+});
+
 /** Pose-guide polls about every 750 ms. A five-angle capture needs hundreds of checks. */
 export const publicEnrollPoseLimiter = rateLimit({
   windowMs: 15 * 60_000,

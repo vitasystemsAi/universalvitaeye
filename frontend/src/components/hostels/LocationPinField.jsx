@@ -7,7 +7,7 @@ import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
 
-const pinHtml = `<div style="width:18px;height:18px;border-radius:50%;background:${brand.teal};border:2px solid ${brand.navyDark};box-shadow:0 1px 4px rgba(11,29,58,.4)"></div>`;
+const pinCss = `width:22px;height:22px;box-sizing:border-box;border-radius:50%;cursor:grab;background:${brand.teal};border:3px solid ${brand.navyDark};box-shadow:0 1px 4px rgba(11,29,58,.4)`;
 
 const LocationPinField = ({
   latitude,
@@ -24,6 +24,7 @@ const LocationPinField = ({
   const [finding, setFinding] = useState(false);
   const [locating, setLocating] = useState(false);
   const [ready, setReady] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const hasPin = latitude !== '' && longitude !== ''
@@ -32,41 +33,45 @@ const LocationPinField = ({
   useEffect(() => {
     let cancelled = false;
     let map;
+    const fail = () => {
+      if (!cancelled) setMapFailed(true);
+    };
     const boot = async () => {
-      const leaflet = await import('leaflet');
-      await import('leaflet/dist/leaflet.css');
-      const L = leaflet.default || leaflet;
-      if (cancelled || !mapNode.current) return;
-      const start = hasPin
-        ? [Number(latitude), Number(longitude)]
-        : [17.385, 78.4867];
-      map = L.map(mapNode.current).setView(start, hasPin ? 16 : 12);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap',
-      }).addTo(map);
-      const place = (lat, lng, zoom) => {
-        if (!mapApi.current.marker) {
-          mapApi.current.marker = L.marker([lat, lng], {
-            draggable: true,
-            icon: L.divIcon({ html: pinHtml, className: '', iconSize: [18, 18], iconAnchor: [9, 9] }),
-          }).addTo(map);
-          mapApi.current.marker.on('dragend', () => {
-            const point = mapApi.current.marker.getLatLng();
-            onChangeRef.current(Number(point.lat.toFixed(6)), Number(point.lng.toFixed(6)));
-          });
-        } else {
-          mapApi.current.marker.setLatLng([lat, lng]);
-        }
-        if (zoom) map.setView([lat, lng], zoom);
-      };
-      map.on('click', (event) => {
-        place(event.latlng.lat, event.latlng.lng, 16);
-        onChangeRef.current(Number(event.latlng.lat.toFixed(6)), Number(event.latlng.lng.toFixed(6)));
-      });
-      mapApi.current = { map, place, marker: null };
-      if (hasPin) place(Number(latitude), Number(longitude));
-      if (!cancelled) setReady(true);
+      try {
+        const { createMap, Marker } = await import('../../utils/vectorMap');
+        if (cancelled || !mapNode.current) return;
+        map = createMap({
+          container: mapNode.current,
+          center: hasPin ? [Number(longitude), Number(latitude)] : [78.4867, 17.385],
+          zoom: hasPin ? 16 : 12,
+          flat: true,
+          onLoad: () => { if (!cancelled) setMapFailed(false); },
+          onError: fail,
+        });
+        let marker = null;
+        const report = ({ lat, lng }) => onChangeRef.current(Number(lat.toFixed(6)), Number(lng.toFixed(6)));
+        const place = (lat, lng) => {
+          if (marker) {
+            marker.setLngLat([lng, lat]);
+            return;
+          }
+          const element = document.createElement('div');
+          element.style.cssText = pinCss;
+          element.setAttribute('aria-label', 'PG location pin');
+          // A press on the pin is not a click on the map under it.
+          element.addEventListener('click', (event) => event.stopPropagation());
+          marker = new Marker({ element, draggable: true }).setLngLat([lng, lat]).addTo(map);
+          marker.on('dragend', () => report(marker.getLngLat()));
+        };
+        map.on('click', (event) => {
+          place(event.lngLat.lat, event.lngLat.lng);
+          report(event.lngLat);
+        });
+        mapApi.current = { map, place };
+        setReady(true);
+      } catch {
+        fail();
+      }
     };
     boot();
     return () => {
@@ -78,7 +83,9 @@ const LocationPinField = ({
 
   useEffect(() => {
     if (!ready || !mapApi.current?.place || !hasPin) return;
-    mapApi.current.place(Number(latitude), Number(longitude), 16);
+    const { map, place } = mapApi.current;
+    place(Number(latitude), Number(longitude));
+    map.easeTo({ center: [Number(longitude), Number(latitude)], zoom: Math.max(map.getZoom(), 16) });
   }, [ready, latitude, longitude, hasPin]);
 
   const useMyLocation = () => {
@@ -137,6 +144,11 @@ const LocationPinField = ({
           </Button>
         </Box>
       </Box>
+      {mapFailed && (
+        <Typography variant="body2" role="alert" sx={{ mb: 1, color: '#9B1C1C', fontWeight: 600 }}>
+          The map could not load. Use current location or Find address to set the pin.
+        </Typography>
+      )}
       <Box
         ref={mapNode}
         sx={{

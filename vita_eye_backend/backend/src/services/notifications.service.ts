@@ -183,6 +183,19 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
   }
 }
 
+/** Tells the administrators, in the app and by email, about a privacy request. Not sent by push. */
+export async function notifyPrivacyAdmins(organizationId: string, title: string, message: string) {
+  try {
+    const admins = await User.findAll({
+      where: { organizationId, status: 'ACTIVE' },
+      include: [{ model: Role, as: 'role', where: { name: { [Op.in]: ['SUPER_ADMIN', 'SECURITY_ADMIN'] } } }],
+    });
+    await createAndDispatch(admins.map((user) => user.id), null, ['IN_APP', 'EMAIL'], title, message);
+  } catch (err) {
+    logger.error({ err, organizationId }, 'Privacy request saved, but administrators could not be notified');
+  }
+}
+
 export async function listMine(ctx: AuthContext, q: { page: number; pageSize: number; unread?: boolean }) {
   const where: WhereOptions<Notification> = { userId: ctx.userId, channel: 'IN_APP' };
   if (q.unread) Object.assign(where, { readAt: null });

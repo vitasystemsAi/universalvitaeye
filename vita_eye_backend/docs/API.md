@@ -51,7 +51,7 @@ cookies. **CSRF**: every non-GET request must send header `X-CSRF-Token` equal t
 | POST | `/persons` | `persons:manage` | `{ personName, referenceId, department?, status? }` |
 | GET | `/persons/:id` | `persons:view` | includes template metadata (never embeddings) + enrollment history |
 | PATCH | `/persons/:id` | `persons:manage` | partial update |
-| POST | `/persons/:id/enroll` | `persons:enroll` | `multipart/form-data`: `images[]` (1–5 JPEG/PNG ≤ 5 MB), `legalBasis`, `consentReference`, `consentConfirmed=true`, `replaceExisting?` → per-image quality report |
+| POST | `/persons/:id/enroll` | `persons:enroll` | `multipart/form-data`: `images[]` (1–5 JPEG/PNG ≤ 5 MB), `legalBasis`, `consentReference`, `consentConfirmed=true`, `ageBasis` (`ADULT` or `GUARDIAN`), `guardianName` (with `GUARDIAN`), `replaceExisting?` → per-image quality report |
 | POST | `/persons/:id/deactivate` | `persons:manage` | removes person from the active gallery |
 | POST | `/persons/:id/activate` | `persons:manage` | |
 | DELETE | `/persons/:id` | `persons:delete` | soft-deletes person, hard-deletes templates (transaction) |

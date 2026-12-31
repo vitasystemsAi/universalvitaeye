@@ -74,7 +74,6 @@ async function inspectRoute(page: Page, requested: string): Promise<RouteResult>
   const pageText = await page.locator('.page-container').innerText().catch(() => '');
   const hashLinks = await page.locator('a[href="#"], a[href^="javascript:"]').evaluateAll((nodes) =>
     nodes
-      .filter((node) => !(node as HTMLAnchorElement).className.includes('leaflet-control'))
       .map((node) => `${(node.textContent || '').trim()} -> ${node.getAttribute('href')}`),
   );
   const heading = await page.locator('.page-container h5, .page-container h4, .page-container h6').first().innerText().catch(() => '');
