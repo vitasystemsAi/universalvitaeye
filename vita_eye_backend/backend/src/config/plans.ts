@@ -24,6 +24,7 @@ const PROFESSIONAL: readonly FeatureKey[] = [
   'reportsExport',
   'exportDownload',
   'emailAlerts',
+  'pushAlerts',
   'settings',
   'auditLogs',
 ];

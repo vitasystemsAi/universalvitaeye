@@ -37,8 +37,8 @@ export function pushUnavailableReason(): string | null {
   return app ? null : initError;
 }
 
-/** Must match the channel id created by the APK (frontend/src/lib/push.ts). */
-export const ANDROID_CHANNEL_ID = 'vita-alerts';
+/** Must match the channel id created by the APK (frontend/src/lib/push.ts) and its AndroidManifest default. */
+export const ANDROID_CHANNEL_ID = 'vita-alerts-v2';
 
 const PERMANENT_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
@@ -50,7 +50,14 @@ const PERMANENT_TOKEN_ERRORS = new Set([
  * Sends a push message to every registered device of a user. Returns number of successful
  * deliveries; throws when nothing could be delivered due to transient errors (so the job retries).
  */
-export async function sendPushToUser(userId: string, title: string, body: string, data: Record<string, string>): Promise<number> {
+export async function sendPushToUser(
+  userId: string,
+  title: string,
+  body: string,
+  data: Record<string, string>,
+  /** On Android a new alert with the same tag replaces the previous pop-up instead of stacking. */
+  androidTag?: string,
+): Promise<number> {
   const a = init();
   if (!a) throw new Error(initError ?? 'FCM not configured');
   const devices = await UserDevice.findAll({ where: { userId } });
@@ -65,7 +72,7 @@ export async function sendPushToUser(userId: string, title: string, body: string
     // alert on the high-importance "vita-alerts" channel the app creates on first launch.
     android: {
       priority: 'high',
-      notification: { channelId: ANDROID_CHANNEL_ID, sound: 'default', tag: data.eventId || undefined },
+      notification: { channelId: ANDROID_CHANNEL_ID, sound: 'default', tag: androidTag },
     },
   });
 

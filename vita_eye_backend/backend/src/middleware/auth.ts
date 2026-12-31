@@ -19,7 +19,7 @@ export function cookieBase() {
   return { secure: env.cookieSecure, sameSite: 'strict' as const, path: '/' };
 }
 
-export function setSessionCookies(res: Response, tokens: { accessToken: string; refreshToken: string }) {
+export function setSessionCookies(res: Response, tokens: { accessToken: string; refreshToken: string; refreshExpiresAt: Date }) {
   res.cookie(COOKIE_ACCESS, tokens.accessToken, {
     ...cookieBase(),
     httpOnly: true,
@@ -29,7 +29,8 @@ export function setSessionCookies(res: Response, tokens: { accessToken: string; 
     ...cookieBase(),
     httpOnly: true,
     path: '/api/v1/auth',
-    maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
+    // Never shorter than before for browsers; long enough for the Android app's sliding session.
+    maxAge: Math.max(env.REFRESH_TOKEN_TTL_DAYS * 86400_000, tokens.refreshExpiresAt.getTime() - Date.now()),
   });
 }
 

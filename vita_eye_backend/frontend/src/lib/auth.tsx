@@ -1,14 +1,16 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { SESSION_EXPIRED_EVENT, api } from './api';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ApiError, SESSION_EXPIRED_EVENT, api } from './api';
 import { unregisterNativePush } from './push';
 import type { CurrentUser, FeatureKey, Permission } from './types';
 
 interface AuthState {
   user: CurrentUser | null;
   loading: boolean;
+  /** The session could not be checked because the server is unreachable; it is being retried. */
+  unreachable: boolean;
   can: (...perms: Permission[]) => boolean;
   /** Whether the platform enabled this feature for the user's organization. */
   hasFeature: (feature: FeatureKey) => boolean;
@@ -16,11 +18,21 @@ interface AuthState {
   logout: () => Promise<void>;
 }
 
+/** No answer, or a temporary one: says nothing about whether the session is still valid. */
+function isTemporary(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status === 429 || err.status >= 500;
+}
+
+const RETRY_MS = 4000;
+
 const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unreachable, setUnreachable] = useState(false);
+  const signedIn = useRef(false);
+  const retryTimer = useRef<number | undefined>(undefined);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -32,22 +44,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     try {
       const { data } = await api.get<{ user: CurrentUser }>('/auth/me');
+      signedIn.current = true;
       setUser(data.user);
-    } catch {
+    } catch (err) {
+      if (isTemporary(err)) {
+        // Keep whoever is signed in; on startup keep checking instead of asking for the password.
+        if (!signedIn.current) {
+          setUnreachable(true);
+          window.clearTimeout(retryTimer.current);
+          retryTimer.current = window.setTimeout(() => void reload(), RETRY_MS);
+        }
+        return;
+      }
+      signedIn.current = false;
       setUser(null);
       toLogin();
-    } finally {
-      setLoading(false);
     }
+    setUnreachable(false);
+    setLoading(false);
   }, [toLogin]);
 
   useEffect(() => {
     void reload();
+    return () => window.clearTimeout(retryTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     const onExpired = () => {
+      signedIn.current = false;
       setUser(null);
       toLogin();
     };
@@ -62,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!impersonated) await unregisterNativePush();
       await api.post('/auth/logout', {}, { noRefresh: true });
     } finally {
+      signedIn.current = false;
       setUser(null);
       router.replace(impersonated ? '/platform/clients' : '/login');
     }
@@ -70,8 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(() => {
     const perms = new Set(user?.permissions ?? []);
     const features = new Set(user?.features ?? []);
-    return { user, loading, reload, logout, can: (...p) => p.every((x) => perms.has(x)), hasFeature: (f) => features.has(f) };
-  }, [user, loading, reload, logout]);
+    return { user, loading, unreachable, reload, logout, can: (...p) => p.every((x) => perms.has(x)), hasFeature: (f) => features.has(f) };
+  }, [user, loading, unreachable, reload, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

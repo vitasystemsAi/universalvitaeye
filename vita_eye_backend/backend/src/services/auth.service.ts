@@ -7,6 +7,7 @@ import { Organization, PasswordResetRequest, PasswordResetToken, RefreshToken, U
 import type { OrganizationStatus } from '../models/Organization';
 import { AppError } from '../utils/errors';
 import { randomToken, sha256 } from '../utils/crypto';
+import { newSessionExpiry, refreshedSessionExpiry } from '../utils/sessionPolicy';
 import { hashPassword, needsRehash, verifyPassword } from '../utils/password';
 import { audit } from './audit.service';
 import { roleById } from './rbac.service';
@@ -78,16 +79,17 @@ function organizationUsable(status: OrganizationStatus | undefined, impersonated
 /** Creates a session in the current tenant database. */
 export async function issueSession(user: User, client: ClientInfo, impersonatedBy: string | null = null) {
   const refreshToken = withOrgPrefix(user.organizationId, randomToken(48));
+  const refreshExpiresAt = newSessionExpiry(client.userAgent, impersonatedBy);
   const session = await RefreshToken.create({
     userId: user.id,
     tokenHash: sha256(refreshToken),
     userAgent: client.userAgent?.slice(0, 255) ?? null,
     ipAddress: client.ip,
-    expiresAt: new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86400_000),
+    expiresAt: refreshExpiresAt,
     impersonatedBy,
   });
   const accessToken = signAccessToken({ sub: user.id, org: user.organizationId, sid: session.id, ...(impersonatedBy ? { imp: impersonatedBy } : {}) });
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken, refreshExpiresAt };
 }
 
 /** Load a fresh auth context for a user id (used by middleware and sockets). Call inside the tenant context. */
@@ -187,6 +189,12 @@ export async function refresh(refreshToken: string, client: ClientInfo) {
     if (!existing) throw new AppError(401, 'UNAUTHENTICATED', 'Session expired');
 
     if (existing.revokedAt) {
+      // Only a token that was exchanged for a newer one is evidence of theft. The replacement row is
+      // created with the same timestamp (see below). A token that was merely revoked (logout, password
+      // change, or the mass revocation here) is simply dead: revoking everything again for it would make
+      // the devices of a shared account sign each other out in a loop.
+      const rotated = await RefreshToken.count({ where: { userId: existing.userId, createdAt: existing.revokedAt } });
+      if (!rotated) throw new AppError(401, 'UNAUTHENTICATED', 'Session revoked');
       // A rotated token was replayed: assume theft and revoke every session of this user.
       await RefreshToken.update({ revokedAt: new Date() }, { where: { userId: existing.userId, revokedAt: null } });
       const u = await User.findByPk(existing.userId);
@@ -202,8 +210,10 @@ export async function refresh(refreshToken: string, client: ClientInfo) {
     }
 
     return sequelize.transaction(async (transaction) => {
+      const rotatedAt = new Date();
+      const refreshExpiresAt = refreshedSessionExpiry(existing, client.userAgent, rotatedAt);
       const [count] = await RefreshToken.update(
-        { revokedAt: new Date() },
+        { revokedAt: rotatedAt },
         { where: { id: existing.id, revokedAt: null }, transaction },
       );
       if (count !== 1) throw new AppError(401, 'UNAUTHENTICATED', 'Session already refreshed');
@@ -214,8 +224,9 @@ export async function refresh(refreshToken: string, client: ClientInfo) {
           tokenHash: sha256(next),
           userAgent: client.userAgent?.slice(0, 255) ?? null,
           ipAddress: client.ip,
-          expiresAt: existing.expiresAt,
+          expiresAt: refreshExpiresAt,
           impersonatedBy: existing.impersonatedBy,
+          createdAt: rotatedAt, // equals the old token's revokedAt: marks it as rotated
         },
         { transaction },
       );
@@ -223,6 +234,7 @@ export async function refresh(refreshToken: string, client: ClientInfo) {
       return {
         userId: user.id,
         refreshToken: next,
+        refreshExpiresAt,
         accessToken: signAccessToken({ sub: user.id, org: user.organizationId, sid: session.id, ...(imp ? { imp } : {}) }),
       };
     });

@@ -10,7 +10,7 @@ import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { playAlert } from '@/lib/alertSound';
-import { isNativeApp, showNativeAlert } from '@/lib/push';
+import { isNativeApp } from '@/lib/push';
 import { useAuth } from '@/lib/auth';
 import { ROLE_LABELS } from '@/lib/format';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
@@ -93,20 +93,8 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
       e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review',
       e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`,
     );
-    // Android app: show the same live alert as a native pop-up while the app is on screen.
-    // (In the background/closed the server's FCM push shows it, so no duplicate.)
-    if (isNativeApp()) {
-      if (!document.hidden) {
-        const body = e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`;
-        void showNativeAlert({
-          eventId: e.id,
-          title: e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review',
-          body,
-          groupKey: `${e.camera?.id ?? 'camera'}:${e.eventType}`,
-        });
-      }
-      return;
-    }
+    // Android app: Firebase push shows the system pop-up in every state (open, background, closed).
+    if (isNativeApp()) return;
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
       const body = e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : where;
       const n = new Notification('VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
@@ -232,11 +220,11 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, unreachable } = useAuth();
   if (loading && !user) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <LoadingBlock label="Verifying session…" />
+        <LoadingBlock label={unreachable ? 'Cannot reach the server. Retrying…' : 'Verifying session…'} />
       </div>
     );
   }
