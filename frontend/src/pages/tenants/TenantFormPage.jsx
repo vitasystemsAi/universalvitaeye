@@ -17,7 +17,7 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
-import { displayEmail, formatCurrency, withDemo } from '../../utils/constants';
+import { displayEmail, formatCurrency, getMediaUrl, withDemo } from '../../utils/constants';
 import { bindPhone } from '../../utils/phoneInput';
 import { printRentInvoice } from '../../utils/printRentInvoice';
 import RoomBlueprintDialog from './RoomBlueprintDialog';
@@ -557,7 +557,7 @@ const TenantFormPage = () => {
                 <Grid item xs={12} md={3}>
                   <Stack alignItems="center" spacing={1}>
                     <Avatar
-                      src={photoPreview}
+                      src={getMediaUrl(photoPreview) || undefined}
                       sx={{ width: 96, height: 96, bgcolor: 'primary.main' }}
                     >
                       <PhotoCameraIcon />

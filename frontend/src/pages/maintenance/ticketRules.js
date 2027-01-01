@@ -9,6 +9,11 @@ export const STAGE_FILTERS = [
   ['check', 'Needs a check'], ['overdue', 'Late'], ['done', 'Finished'], ['dropped', 'Not done'], ['all', 'Everything'],
 ];
 
+/** Where a ticket lands after a step, so the list can show it before the server answers. */
+export const stageAfter = (status) => ({
+  in_progress: 'working', resolved: 'check', completed: 'done', closed: 'done', rejected: 'dropped', cancelled: 'dropped',
+}[status]);
+
 const isOpen = (stage) => ['new', 'assigned', 'working'].includes(stage);
 
 /** Buttons for one ticket: { status, label, note } where note asks for words first. */

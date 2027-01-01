@@ -248,6 +248,7 @@ export const NAV_ITEMS = [
   { label: 'Tenants', path: '/tenants', icon: 'People', roles: ['super_admin', 'owner', 'supervisor'] },
   { label: 'Owner packages', path: '/super-admin/plans', icon: 'CardMembership', roles: ['super_admin'] },
   { label: 'Subscriptions', path: '/super-admin/subscriptions', icon: 'Receipt', roles: ['super_admin'] },
+  { label: 'Popup messages', path: '/super-admin/popups', icon: 'Campaign', roles: ['super_admin'] },
   { label: 'Vita Eye support', path: '/super-admin/vita-eye', icon: 'SupportAgent', roles: ['super_admin'] },
   { label: 'Application Logs', path: '/super-admin/logs', icon: 'ReportProblem', roles: ['super_admin'] },
   { label: 'Moderation & CMS', path: '/super-admin/operations', icon: 'Assessment', roles: ['super_admin'] },
@@ -291,6 +292,8 @@ export const getInitials = (firstName, lastName) => {
 export const getMediaUrl = (path) => {
   if (!path) return null;
   if (/^(https?:|blob:|data:)/i.test(path)) return path;
+  // Stand-in photos ship with this site, not with the API.
+  if (path.startsWith('/images/')) return path;
   const apiBase = import.meta.env.VITE_API_URL || '/api';
   if (apiBase.startsWith('http')) {
     try {

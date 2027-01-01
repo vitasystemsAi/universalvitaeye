@@ -208,13 +208,16 @@ const stampGateAccess = async (rows, role) => {
     byHostel.get(hid).push(row.id);
   });
   const hasFace = new Set();
+  const master = require('../models');
+  const allDevices = byHostel.size
+    ? await master.GateDevice.findAll({
+      where: { hostel_id: { [Op.in]: [...byHostel.keys()] } },
+      attributes: ['id', 'hostel_id'],
+      raw: true,
+    })
+    : [];
   await Promise.all([...byHostel.entries()].map(async ([hid, hIds]) => {
-    const master = require('../models');
-    const devices = await master.GateDevice.findAll({
-      where: { hostel_id: hid },
-      attributes: ['id'],
-    });
-    const deviceIds = devices.map((device) => device.id);
+    const deviceIds = allDevices.filter((device) => Number(device.hostel_id) === Number(hid)).map((device) => device.id);
     const [passes, faces] = await Promise.all([
       deviceIds.length
         ? master.GatePass.findAll({
@@ -435,12 +438,15 @@ const pastStays = async (userId) => {
   const hostels = await Hostel.findAll({ attributes: ['id', 'name', 'database_name'] });
   const live = [];
   let deleted = false;
-  for (const hostel of hostels) {
+  const perPg = await require('../utils/mapLimit').mapLimit(hostels, async (hostel) => {
     const ctx = await getModelsForHostel(hostel);
     const rows = await ctx.models.Tenant.findAll({
       where: { user_id: userId, ...(ctx.isolated ? {} : { hostel_id: hostel.id }) },
       paranoid: false,
     });
+    return { hostel, ctx, rows };
+  });
+  for (const { hostel, ctx, rows } of perPg) {
     rows.forEach((tenant) => {
       if (tenant.deletedAt) deleted = true;
       else live.push({ tenant, hostel, source: ctx.isolated ? 'branch' : undefined });
@@ -650,9 +656,10 @@ exports.getAll = async (req, res, next) => {
       const pageInSql = targetIds.length === 1 && !accessFilterEarly;
       const merged = [];
       let total = 0;
-      for (const id of targetIds) {
-        const ctx = await getModelsForHostel(id);
-        if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
+      const contexts = (await require('../helpers/hostelContext').getModelsForHostels(targetIds))
+        .filter((ctx) => ctx.hostel && ctx.hostel.status !== 'pending_approval');
+      const perPg = await require('../utils/mapLimit').mapLimit(contexts, async (ctx) => {
+        const id = Number(ctx.hostel.id);
         const listQuery = { ...req.query, hostelId: id };
         delete listQuery.access;
         const where = await listWhere(ctx.isolated ? {} : { hostel_id: id }, listQuery, ctx.models);
@@ -668,14 +675,17 @@ exports.getAll = async (req, res, next) => {
           subQuery: false,
           ...(pageInSql ? { limit, offset } : {}),
         });
-        const userIds = rows.map((row) => row.user_id).filter(Boolean);
-        const users = userIds.length
-          ? await master.User.findAll({
-            where: { id: userIds },
-            attributes: ['id', 'first_name', 'last_name', 'phone', 'avatar', 'email'],
-          })
-          : [];
-        const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+        return { ctx, rows };
+      });
+      const userIds = [...new Set(perPg.flatMap(({ rows }) => rows.map((row) => row.user_id)).filter(Boolean))];
+      const users = userIds.length
+        ? await master.User.findAll({
+          where: { id: userIds },
+          attributes: ['id', 'first_name', 'last_name', 'phone', 'avatar', 'email'],
+        })
+        : [];
+      const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+      for (const { ctx, rows } of perPg) {
         rows.forEach((row) => {
           const json = row.toJSON();
           json.user = userMap[row.user_id] || null;

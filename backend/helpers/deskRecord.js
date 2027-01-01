@@ -2,7 +2,8 @@
  * Find one record in the right PG. Each PG may keep its own database and ids repeat between them,
  * so a lookup always carries the PG and never falls through to another owner's row.
  */
-const { getModelsForHostel } = require('./hostelContext');
+const { getModelsForHostel, getModelsForHostels } = require('./hostelContext');
+const { mapLimit } = require('../utils/mapLimit');
 const { hostelIdsFor } = require('./hostelAccess');
 
 const fail = (statusCode, message) => {
@@ -18,21 +19,24 @@ const locateTenant = async (userId) => {
   const found = (await Tenant.findAll({ where: { user_id: userId }, order: [['id', 'DESC']] }))
     .map((tenant) => ({ tenant, main: true }));
   const branches = await Hostel.findAll({ where: { database_name: { [Op.ne]: null } } });
-  const hits = [];
-  for (const hostel of branches) {
+  const hits = (await mapLimit(branches, async (hostel) => {
     let ctx;
     try {
       ctx = await getModelsForHostel(hostel);
     } catch {
-      continue;
+      return null;
     }
     const tenant = await ctx.models.Tenant.findOne({ where: { user_id: userId, hostel_id: hostel.id }, order: [['id', 'DESC']] });
-    if (tenant) hits.push({ ctx, tenant });
-  }
+    return tenant ? { ctx, tenant } : null;
+  })).filter(Boolean);
+  const mainHostels = found.length
+    ? await Hostel.findAll({ where: { id: [...new Set(found.map((row) => row.tenant.hostel_id))] } })
+    : [];
+  const hostelById = new Map(mainHostels.map((hostel) => [Number(hostel.id), hostel]));
   for (const row of found) {
     // A PG with its own database is read from there; the main copy is only used when it has none.
     if (hits.some((hit) => Number(hit.tenant.hostel_id) === Number(row.tenant.hostel_id))) continue;
-    const hostel = await Hostel.findByPk(row.tenant.hostel_id);
+    const hostel = hostelById.get(Number(row.tenant.hostel_id)) || null;
     hits.push({ tenant: row.tenant, ctx: { hostel, models: require('../models'), sequelize: Tenant.sequelize, isolated: false } });
   }
   return hits.sort(ACTIVE_FIRST)[0] || null;
@@ -51,12 +55,7 @@ const contextsForRequest = async (req) => {
   } else if (!ids) {
     ids = (await require('../models').Hostel.findAll({ attributes: ['id'] })).map((row) => row.id);
   }
-  const list = [];
-  for (const id of ids) {
-    const ctx = await getModelsForHostel(id);
-    if (ctx.hostel) list.push(ctx);
-  }
-  return list;
+  return (await getModelsForHostels(ids)).filter((ctx) => ctx.hostel);
 };
 
 /** The PG a new record goes into. */
@@ -72,12 +71,12 @@ const requireHostel = async (req, hostelId) => {
 };
 
 const findRecord = async (req, modelName, id, { label = 'Record', build, unscoped = false } = {}) => {
-  const hits = [];
-  for (const ctx of await contextsForRequest(req)) {
+  const found = await mapLimit(await contextsForRequest(req), async (ctx) => {
     const Model = unscoped ? ctx.models[modelName].unscoped() : ctx.models[modelName];
     const row = await Model.findOne({ where: { id: Number(id) || 0, hostel_id: ctx.hostel.id }, ...(build ? build(ctx) : {}) });
-    if (row) hits.push({ ctx, row });
-  }
+    return row ? { ctx, row } : null;
+  });
+  const hits = found.filter(Boolean);
   if (!hits.length) fail(404, `${label} not found`);
   if (hits.length > 1) fail(409, 'More than one PG has this number. Choose the PG and try again.');
   return hits[0];

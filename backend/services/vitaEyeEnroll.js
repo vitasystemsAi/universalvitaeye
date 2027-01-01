@@ -3,6 +3,7 @@
  * Privacy / retention is PKG-012. Do not copy KYC (/uploads/tenants).
  */
 const fs = require('fs');
+const { Op } = require('sequelize');
 const path = require('path');
 const { FaceEnrollment, Staff, User } = require('../models');
 const { getModelsForHostel } = require('../helpers/hostelContext');
@@ -99,20 +100,52 @@ const assertNoSecrets = (payload) => {
   return payload;
 };
 
+/** Names for a gallery page. Anyone loadPerson would refuse is left out. */
+const namesOf = async (hostel, rows) => {
+  const idsOf = (type) => rows.filter((row) => row.person_type === type).map((row) => row.person_id);
+  const names = new Map();
+  try {
+    const ctx = await getModelsForHostel(hostel);
+    const residentIds = idsOf('resident');
+    const tenants = residentIds.length
+      ? await ctx.models.Tenant.findAll({
+        where: { id: residentIds, status: { [Op.ne]: 'moved_out' }, ...(ctx.isolated ? {} : { hostel_id: hostel.id }) },
+        attributes: ['id', 'full_name', 'user_id'],
+      })
+      : [];
+    const userIds = tenants.filter((tenant) => !tenant.full_name && tenant.user_id).map((tenant) => tenant.user_id);
+    const users = userIds.length
+      ? await User.findAll({ where: { id: userIds }, attributes: ['id', 'first_name', 'last_name'] })
+      : [];
+    const userById = new Map(users.map((user) => [user.id, user]));
+    tenants.forEach((tenant) => {
+      const user = userById.get(tenant.user_id);
+      names.set(`resident:${tenant.id}`, tenant.full_name
+        || [user?.first_name, user?.last_name].filter(Boolean).join(' ')
+        || `Resident ${tenant.id}`);
+    });
+  } catch {
+    // The gallery still opens without names.
+  }
+  const staffIds = idsOf('staff');
+  const staffRows = staffIds.length
+    ? await Staff.findAll({
+      where: { id: staffIds, hostel_id: hostel.id },
+      include: [{ model: User, as: 'user', attributes: ['id', 'first_name', 'last_name'] }],
+    })
+    : [];
+  staffRows.forEach((staff) => names.set(`staff:${staff.id}`, require('./staffEye').staffName(staff)));
+  return names;
+};
+
 const listEnrollments = async (hostel) => {
   const rows = await FaceEnrollment.findAll({
     where: { hostel_id: hostel.id },
     order: [['updated_at', 'DESC']],
     attributes: { exclude: ['embedding_cipher'] },
   });
-  const named = await Promise.all(rows.map(async (row) => {
-    try {
-      const person = await loadPerson(hostel, row.person_type, row.person_id);
-      return toPublic(row, person.name);
-    } catch {
-      return toPublic(row, null);
-    }
-  }));
+  const names = await namesOf(hostel, rows);
+  const named = rows.map((row) => toPublic(row, names.get(`${row.person_type}:${row.person_id}`) || null));
   return assertNoSecrets(named);
 };
 

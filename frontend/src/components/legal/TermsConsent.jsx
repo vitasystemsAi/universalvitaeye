@@ -39,7 +39,8 @@ const TermsConsent = () => {
         left: 0,
         right: 0,
         bottom: 0,
-        zIndex: 1200,
+        // Above the desk's bottom tab bar (1200), which used to cover Accept and Reject on phones.
+        zIndex: 1250,
         px: { xs: 1.5, md: 3 },
         pb: 'calc(12px + env(safe-area-inset-bottom))',
         pt: 1.5,

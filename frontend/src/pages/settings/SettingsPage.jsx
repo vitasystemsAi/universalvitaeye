@@ -4,6 +4,7 @@ import {
   CircularProgress, FormControlLabel, Switch, Autocomplete, Chip,
   Table, TableHead, TableBody, TableRow, TableCell,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import { useForm } from 'react-hook-form';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
@@ -25,12 +26,8 @@ const SettingsPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [settings, setSettings] = useState({});
   const [notifyForm, setNotifyForm] = useState({
-    email_enabled: true,
     sms_enabled: false,
-    rent_due_email: true,
-    complaint_email: true,
     rent_reminder_days: 3,
-    alert_email: '',
   });
   const [smsAvailable, setSmsAvailable] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -59,12 +56,8 @@ const SettingsPage = () => {
         setSettings(result);
         const n = result.notifications || {};
         setNotifyForm({
-          email_enabled: n.email_enabled !== 'false' && n.email_enabled !== '0',
           sms_enabled: n.sms_enabled === 'true' || n.sms_enabled === '1',
-          rent_due_email: n.rent_due_email !== 'false' && n.rent_due_email !== '0',
-          complaint_email: n.complaint_email !== 'false' && n.complaint_email !== '0',
           rent_reminder_days: Number(n.rent_reminder_days) || 3,
-          alert_email: n.alert_email || '',
         });
         setSmsAvailable(Boolean(result.delivery?.sms_available));
         const general = result.general || {};
@@ -127,12 +120,8 @@ const SettingsPage = () => {
       await api.put('/settings', {
         group: 'notifications',
         settings: {
-          email_enabled: notifyForm.email_enabled,
           sms_enabled: notifyForm.sms_enabled,
-          rent_due_email: notifyForm.rent_due_email,
-          complaint_email: notifyForm.complaint_email,
           rent_reminder_days: Number(notifyForm.rent_reminder_days) || 3,
-          alert_email: notifyForm.alert_email,
         },
       });
       enqueueSnackbar('Notification settings saved', { variant: 'success' });
@@ -147,9 +136,7 @@ const SettingsPage = () => {
     setTesting(true);
     try {
       const { data } = await api.post('/settings/notifications/test-reminder');
-      enqueueSnackbar(data.message || 'Test reminder queued', {
-        variant: data.data?.smtp_configured === false ? 'warning' : 'success',
-      });
+      enqueueSnackbar(data.message || 'Test reminder added to your notifications', { variant: 'success' });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -243,6 +230,7 @@ const SettingsPage = () => {
             {supervisors.length === 0 ? (
               <Typography color="text.secondary" sx={{ mb: 2 }}>No supervisors yet.</Typography>
             ) : (
+              <TableScroll>
               <Table size="small" sx={{ mb: 3 }}>
                 <TableHead>
                   <TableRow>
@@ -292,6 +280,7 @@ const SettingsPage = () => {
                   ))}
                 </TableBody>
               </Table>
+              </TableScroll>
             )}
             <Typography variant="h6" fontWeight={600} gutterBottom>Create Supervisor</Typography>
             <Box component="form" onSubmit={supervisorForm.handleSubmit(onCreateSupervisor)}>
@@ -341,22 +330,11 @@ const SettingsPage = () => {
           <CardContent>
             <Typography variant="h6" fontWeight={600} gutterBottom>Notification Preferences</Typography>
             <Typography color="text.secondary" paragraph>
-              These switches drive real rent-due and complaint emails. In-app bells still appear either way.
+              Rent and complaint notices appear in the app. Email is used only for one-time codes (OTP).
               {smsAvailable ? ' SMS is on when the toggle below is enabled.' : ' SMS is hidden until SMS_API_KEY is set on the server.'}
             </Typography>
             <Divider sx={{ my: 2 }} />
             <Grid container spacing={2}>
-              <Grid item xs={12} md={6}>
-                <FormControlLabel
-                  control={(
-                    <Switch
-                      checked={notifyForm.email_enabled}
-                      onChange={(e) => setNotifyForm((s) => ({ ...s, email_enabled: e.target.checked }))}
-                    />
-                  )}
-                  label="Send email (rent + complaints)"
-                />
-              </Grid>
               {smsAvailable && (
                 <Grid item xs={12} md={6}>
                   <FormControlLabel
@@ -371,45 +349,13 @@ const SettingsPage = () => {
                 </Grid>
               )}
               <Grid item xs={12} md={6}>
-                <FormControlLabel
-                  control={(
-                    <Switch
-                      checked={notifyForm.rent_due_email}
-                      onChange={(e) => setNotifyForm((s) => ({ ...s, rent_due_email: e.target.checked }))}
-                    />
-                  )}
-                  label="Rent due reminders"
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <FormControlLabel
-                  control={(
-                    <Switch
-                      checked={notifyForm.complaint_email}
-                      onChange={(e) => setNotifyForm((s) => ({ ...s, complaint_email: e.target.checked }))}
-                    />
-                  )}
-                  label="Complaint assigned / resolved"
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
                 <TextField
                   fullWidth
                   label="Rent reminder (days before due)"
                   type="number"
                   value={notifyForm.rent_reminder_days}
                   onChange={(e) => setNotifyForm((s) => ({ ...s, rent_reminder_days: e.target.value }))}
-                  helperText="Unpaid invoices in this window (and overdue) get an email"
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField
-                  fullWidth
-                  label="Complaint alert email (CC)"
-                  type="email"
-                  value={notifyForm.alert_email}
-                  onChange={(e) => setNotifyForm((s) => ({ ...s, alert_email: e.target.value }))}
-                  helperText="Optional extra inbox when a complaint is assigned"
+                  helperText="Unpaid invoices in this window (and overdue) get a reminder"
                 />
               </Grid>
             </Grid>

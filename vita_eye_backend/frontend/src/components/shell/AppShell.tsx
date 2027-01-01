@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AlertSoundToggle } from '@/components/AlertSoundToggle';
 import { LegalLinks } from '@/components/LegalLinks';
+import { LoginPopups } from '@/components/popups/LoginPopups';
 import { Logo } from '@/components/Logo';
 import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
@@ -220,6 +221,7 @@ function Shell({ children }: { children: ReactNode }) {
         <main id="main" tabIndex={-1} className="flex-1 px-4 outline-none py-6 sm:px-6 lg:px-8">{redirecting ? <LoadingBlock /> : children}</main>
       </div>
       <RealtimeAlerts />
+      {!user.impersonatedBy && <LoginPopups />}
     </div>
   );
 }

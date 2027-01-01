@@ -58,7 +58,7 @@ export function EvidenceViewer({ evidence }: { evidence: Evidence[] }) {
                   </div>
                 ) : src ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={src} alt={EVIDENCE_LABELS[v.evidenceType] ?? 'Detection evidence'} className="h-full w-full object-contain" onError={failed} />
+                  <img loading="lazy" decoding="async" src={src} alt={EVIDENCE_LABELS[v.evidenceType] ?? 'Detection evidence'} className="h-full w-full object-contain" onError={failed} />
                 ) : (
                   <div className="flex flex-col items-center gap-2 p-4 text-ink-400">
                     {error || urls ? <ImageOff className="h-6 w-6" /> : <Spinner />}

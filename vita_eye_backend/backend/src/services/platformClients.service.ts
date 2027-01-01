@@ -32,6 +32,7 @@ import { randomToken, sha256 } from '../utils/crypto';
 import { hashPassword, verifyPassword } from '../utils/password';
 import { disconnectOrg } from '../sockets/emitter';
 import { pageMeta } from '../utils/http';
+import { mapLimit } from '../utils/batch';
 import { actionBlocksAccess, canRetryProvisioning, holdPausesCleanup, impersonationAllowed, statusForAction, type AccountAction, type HoldPolicy } from '../utils/accountPolicy';
 import { nextRetentionRun, retentionCutoff, type RetentionMode } from '../utils/retentionPolicy';
 import { audit } from './audit.service';
@@ -482,16 +483,15 @@ export async function retryProvisioning(id: string, actor: Actor) {
   return provision(org, { name: org.pendingAdminName, email: org.pendingAdminEmail, passwordHash: org.pendingPasswordHash }, actor, true);
 }
 
-async function hydrateClient(org: Organization) {
+async function hydrateClient(org: Organization, activeHold: boolean) {
   const base = {
     ...presentOrganization(org),
     admin: null as null | { userId: string; name: string; email: string; status: string; lastLoginAt: Date | null },
     counts: null as null | { users: number; cameras: number; camerasOnline: number; camerasOffline: number; persons: number; events: number },
     storageUsedBytes: null as number | null,
     approachingLimit: false,
-    activeHold: false,
+    activeHold,
   };
-  base.activeHold = (await OrganizationHold.count({ where: { organizationId: org.id, active: true } })) > 0;
   if (!READABLE.has(org.status)) return base;
   try {
     const usage = await organizationStorageBytes(org.id);
@@ -545,7 +545,11 @@ export async function listClients(query: { q?: string; status?: OrganizationStat
     limit: query.pageSize,
     offset: (query.page - 1) * query.pageSize,
   });
-  return { rows: await Promise.all(orgs.map(hydrateClient)), meta: pageMeta(query.page, query.pageSize, total) };
+  const holds = orgs.length
+    ? await OrganizationHold.findAll({ where: { organizationId: { [Op.in]: orgs.map((org) => org.id) }, active: true }, attributes: ['organizationId'] })
+    : [];
+  const held = new Set(holds.map((hold) => hold.organizationId));
+  return { rows: await mapLimit(orgs, 4, (org) => hydrateClient(org, held.has(org.id))), meta: pageMeta(query.page, query.pageSize, total) };
 }
 
 export async function getClient(id: string) {

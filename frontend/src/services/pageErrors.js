@@ -23,6 +23,7 @@ const MAIN_REQUESTS = [
   [/^\/attendance$/, () => ['/staff', '/staff/attendance']],
   [/^\/notifications$/, () => ['/settings/notifications']],
   [/^\/super-admin\/users$/, () => ['/super-admin/users-by-hostel']],
+  [/^\/super-admin\/popups$/, () => ['/super-admin/login-popups']],
   [/^\/super-admin\/operations$/, () => ['/super-admin/listing-qa']],
   [/^\/(?:search|map|listings|demo)$/, () => ['/public/listings', '/public/demo/listings']],
   [/^\/listings\/([^/]+)$/, (id) => [`/public/listings/${id}`, `/public/demo/listings/${id}`]],

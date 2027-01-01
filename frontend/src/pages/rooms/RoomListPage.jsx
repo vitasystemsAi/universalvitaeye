@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Chip, Tooltip, Typography, Button, Switch, Tabs, Tab, Stack,
-  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, alpha, IconButton,
+  Dialog, DialogTitle, DialogContent, DialogActions, alpha, IconButton,
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
@@ -24,6 +24,7 @@ import { DEFAULT_PAGE_SIZE, formatCurrency } from '../../utils/constants';
 import { demoImage } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { BED_META, roomCapacity, roomPath } from './roomUtils';
+import { optimistic } from '../../utils/optimistic';
 
 const ROOM_TYPES = [
   { value: 'single', label: 'Single' },
@@ -141,7 +142,6 @@ const RoomListPage = () => {
       .catch(() => setUpcomingVacates([]));
   }, [tab]);
   const [reason, setReason] = useState('');
-  const [toggling, setToggling] = useState(false);
 
   const isInactiveTab = tab === 'inactive';
 
@@ -163,8 +163,8 @@ const RoomListPage = () => {
     return Array.from({ length: max }, (_, i) => i + 1);
   }, [selectedHostel, hostels]);
 
-  const fetchRooms = useCallback(async () => {
-    setLoading(true);
+  const fetchRooms = useCallback(async ({ quiet } = {}) => {
+    if (!quiet) setLoading(true);
     const shared = {
       search: search || undefined,
       hostelId: hostelFilter || undefined,
@@ -241,22 +241,30 @@ const RoomListPage = () => {
   const handleToggle = async () => {
     if (!toggleTarget) return;
     const makeActive = toggleTarget.is_active === false;
-    setToggling(true);
+    const room = toggleTarget;
+    const hostelId = room.hostel_id || room.hostel?.id;
+    const at = rows.findIndex((row) => row.id === room.id);
     try {
-      const hostelId = toggleTarget.hostel_id || toggleTarget.hostel?.id;
-      const { data } = await api.patch(
-        `/rooms/${toggleTarget.id}/active`,
-        { is_active: makeActive, reason: reason || undefined },
-        { params: { hostelId: hostelId || undefined } },
-      );
+      const { data } = await optimistic({
+        key: `room-${room.id}`,
+        // The room belongs on the other tab now, so it leaves this list at once.
+        apply: () => {
+          setToggleTarget(null);
+          setRows((prev) => prev.filter((row) => row.id !== room.id));
+        },
+        send: () => api.patch(
+          `/rooms/${room.id}/active`,
+          { is_active: makeActive, reason: reason || undefined },
+          { params: { hostelId: hostelId || undefined } },
+        ),
+        undo: () => setRows((prev) => (at < 0 || prev.some((row) => row.id === room.id)
+          ? prev : [...prev.slice(0, at), room, ...prev.slice(at)])),
+      });
       enqueueSnackbar(data?.message || 'Room updated', { variant: 'success' });
-      setToggleTarget(null);
-      fetchRooms();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setToggling(false);
     }
+    fetchRooms({ quiet: true });
   };
 
   const roomCell = {
@@ -267,6 +275,8 @@ const RoomListPage = () => {
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <Box
           component="img"
+          loading="lazy"
+          decoding="async"
           src={demoImage('room', row.id)}
           alt=""
           sx={{ width: 44, height: 32, objectFit: 'cover', borderRadius: 1, flexShrink: 0 }}
@@ -397,7 +407,7 @@ const RoomListPage = () => {
             minHeight: 40,
             px: 1,
             borderBottom: `1px solid ${alpha(brand.navy, 0.08)}`,
-            '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem' },
+            '& .MuiTab-root': { minHeight: { xs: 44, md: 40 }, textTransform: 'none', fontWeight: 600, fontSize: '0.85rem' },
           }}
         >
           <Tab
@@ -699,7 +709,7 @@ const RoomListPage = () => {
       />
       )}
 
-      <Dialog open={Boolean(toggleTarget)} onClose={() => !toggling && setToggleTarget(null)} maxWidth="xs" fullWidth>
+      <Dialog open={Boolean(toggleTarget)} onClose={() => setToggleTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ pb: 1 }}>
           {makingActive ? 'Activate' : 'Make inactive'} · Room {toggleTarget?.room_number}
         </DialogTitle>
@@ -727,14 +737,13 @@ const RoomListPage = () => {
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setToggleTarget(null)} disabled={toggling}>Cancel</Button>
+          <Button onClick={() => setToggleTarget(null)}>Cancel</Button>
           <Button
             variant="contained"
             color={makingActive ? 'success' : 'warning'}
             onClick={handleToggle}
-            disabled={toggling}
           >
-            {toggling ? <CircularProgress size={20} /> : makingActive ? 'Activate room' : 'Make inactive'}
+            {makingActive ? 'Activate room' : 'Make inactive'}
           </Button>
         </DialogActions>
       </Dialog>

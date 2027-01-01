@@ -101,15 +101,33 @@ const notifyUpcomingDebits = async ({ withinHours = PRE_NOTIFY_HOURS } = {}) => 
     },
   });
 
+  const unpaid = tenants.length
+    ? await RentPayment.findAll({
+      where: { tenant_id: { [Op.in]: tenants.map((tenant) => tenant.id) }, status: { [Op.in]: UNPAID_STATUSES } },
+      order: [['due_date', 'ASC']],
+    })
+    : [];
+  const firstDue = new Map();
+  unpaid.forEach((row) => { if (!firstDue.has(row.tenant_id)) firstDue.set(row.tenant_id, row); });
+  const told = unpaid.length
+    ? await RentMandateDebit.findAll({
+      where: {
+        rent_payment_id: { [Op.in]: [...firstDue.values()].map((row) => row.id) },
+        status: { [Op.in]: ['notified', 'scheduled', 'success'] },
+      },
+      attributes: ['rent_payment_id'],
+      raw: true,
+    })
+    : [];
+  const toldIds = new Set(told.map((row) => Number(row.rent_payment_id)));
+  const users = tenants.length
+    ? await User.findAll({ where: { id: tenants.map((tenant) => tenant.user_id).filter(Boolean) }, attributes: ['id'] })
+    : [];
+  const userIds = new Set(users.map((user) => Number(user.id)));
+
   let notified = 0;
   for (const tenant of tenants) {
-    const invoice = await RentPayment.findOne({
-      where: {
-        tenant_id: tenant.id,
-        status: { [Op.in]: UNPAID_STATUSES },
-      },
-      order: [['due_date', 'ASC']],
-    });
+    const invoice = firstDue.get(tenant.id);
     if (!invoice) continue;
     const due = dayjs(invoice.due_date);
     if (due.isAfter(until)) continue;
@@ -118,13 +136,7 @@ const notifyUpcomingDebits = async ({ withinHours = PRE_NOTIFY_HOURS } = {}) => 
     const max = Number(tenant.rent_mandate_max_amount) || 0;
     if (max > 0 && amount > max) continue;
 
-    const existing = await RentMandateDebit.findOne({
-      where: {
-        rent_payment_id: invoice.id,
-        status: { [Op.in]: ['notified', 'scheduled', 'success'] },
-      },
-    });
-    if (existing) continue;
+    if (toldIds.has(Number(invoice.id))) continue;
 
     await RentMandateDebit.create({
       tenant_id: tenant.id,
@@ -137,10 +149,9 @@ const notifyUpcomingDebits = async ({ withinHours = PRE_NOTIFY_HOURS } = {}) => 
       notified_at: new Date(),
     });
 
-    const user = await User.findByPk(tenant.user_id);
-    if (user) {
+    if (userIds.has(Number(tenant.user_id))) {
       await Notification.create({
-        user_id: user.id,
+        user_id: tenant.user_id,
         title: 'Rent Autopay tomorrow',
         message: `We will debit ₹${amount.toFixed(0)} for ${invoice.month_year} via your Autopay mandate. Revoke in Rent if needed.`,
         type: 'rent',

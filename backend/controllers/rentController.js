@@ -106,29 +106,33 @@ const listOwnedRent = async (req, res, ownedIds) => {
   if (hostelId && !ownedIds.includes(hostelId)) {
     return paginated(res, [], { page, limit, total: 0 });
   }
-  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const { getModelsForHostels } = require('../helpers/hostelContext');
+  const { mapLimit } = require('../utils/mapLimit');
   const master = require('../models');
   const search = String(req.query.search || '').trim().toLowerCase();
   const merged = [];
-  for (const id of (hostelId ? [hostelId] : ownedIds)) {
-    const ctx = await getModelsForHostel(id);
-    if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
-    const rows = await ctx.models.RentPayment.findAll({
-      where: rentFilters(req.query, ctx.isolated, id),
+  const contexts = (await getModelsForHostels(hostelId ? [hostelId] : ownedIds))
+    .filter((ctx) => ctx.hostel && ctx.hostel.status !== 'pending_approval');
+  const perPg = await mapLimit(contexts, async (ctx) => ({
+    ctx,
+    rows: await ctx.models.RentPayment.findAll({
+      where: rentFilters(req.query, ctx.isolated, Number(ctx.hostel.id)),
       include: [
         { model: ctx.models.Tenant, as: 'tenant', required: false },
         { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
       ],
       order: [['due_date', 'DESC'], ['id', 'DESC']],
-    });
-    const userIds = rows.map((row) => row.tenant?.user_id).filter(Boolean);
-    const users = userIds.length
-      ? await master.User.findAll({
-        where: { id: userIds },
-        attributes: ['id', 'first_name', 'last_name', 'email', 'phone'],
-      })
-      : [];
-    const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+    }),
+  }));
+  const userIds = [...new Set(perPg.flatMap(({ rows }) => rows.map((row) => row.tenant?.user_id)).filter(Boolean))];
+  const users = userIds.length
+    ? await master.User.findAll({
+      where: { id: userIds },
+      attributes: ['id', 'first_name', 'last_name', 'email', 'phone'],
+    })
+    : [];
+  const userMap = Object.fromEntries(users.map((user) => [user.id, user]));
+  for (const { ctx, rows } of perPg) {
     rows.forEach((row) => {
       const json = row.toJSON();
       if (json.tenant) json.tenant.user = userMap[json.tenant.user_id] || null;
@@ -247,7 +251,8 @@ exports.getAll = async (req, res, next) => {
 };
 
 const locateRentPayment = async (req, paymentId) => {
-  const { getModelsForHostel } = require('../helpers/hostelContext');
+  const { getModelsForHostel, getModelsForHostels } = require('../helpers/hostelContext');
+  const { mapLimit } = require('../utils/mapLimit');
   const access = require('../helpers/hostelAccess');
   const id = Number(paymentId);
   if (!Number.isInteger(id) || id <= 0) return null;
@@ -256,24 +261,20 @@ const locateRentPayment = async (req, paymentId) => {
   const owned = await access.hostelIdsFor(req);
   if (requested && owned && !owned.includes(requested)) return null;
 
-  const search = async (hostelId) => {
-    const ctx = await getModelsForHostel(hostelId);
+  const search = async (hostelId) => searchIn(await getModelsForHostel(hostelId));
+  const searchIn = async (ctx) => {
     if (!ctx.hostel) return null;
     const payment = await ctx.models.RentPayment.findByPk(id);
     if (!payment) return null;
     if (!ctx.isolated && Number(payment.hostel_id) !== Number(ctx.hostel.id)) return null;
-    if (!ctx.isolated && await access.foreignHostel(req, payment.hostel_id)) return null;
+    if (!ctx.isolated && owned && !owned.includes(Number(payment.hostel_id))) return null;
     return { ...ctx, payment };
   };
 
   if (requested) return search(requested);
 
   if (owned) {
-    const hits = [];
-    for (const hostelId of owned) {
-      const hit = await search(hostelId);
-      if (hit) hits.push(hit);
-    }
+    const hits = (await mapLimit(await getModelsForHostels(owned), searchIn)).filter(Boolean);
     return hits.length === 1 ? hits[0] : null;
   }
 
@@ -292,13 +293,9 @@ const locateRentPayment = async (req, paymentId) => {
 
   const branches = await Hostel.findAll({
     where: { database_name: { [Op.ne]: null } },
-    attributes: ['id'],
   });
-  const hits = [];
-  for (const hostel of branches) {
-    const hit = await search(hostel.id);
-    if (hit?.isolated) hits.push(hit);
-  }
+  const hits = (await mapLimit(branches, async (hostel) => searchIn(await getModelsForHostel(hostel))))
+    .filter((hit) => hit?.isolated);
   return hits.length === 1 ? hits[0] : null;
 };
 
@@ -984,16 +981,7 @@ exports.getHistory = async (req, res, next) => {
     const { liveHostelsFor, listRent } = require('../services/liveScope');
     const scope = await liveHostelsFor(req);
     if (scope) {
-      const listed = [];
-      let page = 1;
-      let total = Infinity;
-      while (listed.length < total) {
-        const chunk = await listRent(scope, { hostelId: req.query.hostelId, page, limit: 1000 });
-        listed.push(...chunk.rows);
-        total = chunk.total;
-        if (!chunk.rows.length) break;
-        page += 1;
-      }
+      const { rows: listed } = await listRent(scope, { hostelId: req.query.hostelId }, { all: true });
       const entries = listed
         .filter((row) => row.paid_date && row.paid_date >= range[0] && row.paid_date <= range[1] && Number(row.paid_amount) > 0)
         .map((row) => ({
@@ -1016,15 +1004,12 @@ exports.getHistory = async (req, res, next) => {
     }
     const owned = await require('../helpers/hostelAccess').listableHostelIds(req);
     if (owned) {
-      const { getModelsForHostel } = require('../helpers/hostelContext');
+      const { getModelsForHostels } = require('../helpers/hostelContext');
+      const { mapLimit } = require('../utils/mapLimit');
       const requested = req.query.hostelId ? Number(req.query.hostelId) : null;
       const ids = requested ? (owned.includes(requested) ? [requested] : []) : owned;
-      const entries = [];
-      for (const hostelId of ids) {
-        const ctx = await getModelsForHostel(hostelId);
-        if (!ctx.hostel) continue;
-        entries.push(...await historyEntriesForHostel(ctx, range));
-      }
+      const contexts = (await getModelsForHostels(ids)).filter((ctx) => ctx.hostel);
+      const entries = (await mapLimit(contexts, (ctx) => historyEntriesForHostel(ctx, range))).flat();
       entries.sort((a, b) => String(b.date).localeCompare(String(a.date)));
       return historyResponse(res, range, entries);
     }
@@ -1096,21 +1081,7 @@ exports.getDueTracker = async (req, res, next) => {
     const scope = await liveHostelsFor(req);
     let rows;
     if (scope) {
-      rows = [];
-      let page = 1;
-      let total = Infinity;
-      while (rows.length < total) {
-        const listed = await listRent(scope, {
-          hostelId: req.query.hostelId,
-          status: 'unpaid',
-          page,
-          limit: 1000,
-        });
-        rows.push(...listed.rows);
-        total = listed.total;
-        if (!listed.rows.length) break;
-        page += 1;
-      }
+      ({ rows } = await listRent(scope, { hostelId: req.query.hostelId, status: 'unpaid' }, { all: true }));
     } else {
     const where = { status: { [Op.in]: UNPAID_STATUSES } };
     if (req.query.hostelId) where.hostel_id = Number(req.query.hostelId);

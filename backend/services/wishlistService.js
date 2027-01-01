@@ -67,6 +67,9 @@ const listForUser = async (userId) => {
     })
     : [];
   const byId = new Map(projections.map((row) => [row.hostel_id, row]));
+  const wantsLive = rows.some((row) => !row.hostel_id && String(catalogKey(row.listing_key) || '').toLowerCase().startsWith('rds-'));
+  const liveCards = wantsLive ? await require('./rdsListings').listRdsPublicCards({}) : [];
+  const cardByKey = new Map(liveCards.map((card) => [String(card.id), card]));
   const items = [];
   const liveIds = [];
   const keys = [];
@@ -81,7 +84,7 @@ const listForUser = async (userId) => {
     }
     const key = catalogKey(row.listing_key);
     if (!key) continue;
-    const card = await cardForCatalogKey(key);
+    const card = cardByKey.get(key);
     if (!card) continue;
     items.push(card);
     keys.push(key);

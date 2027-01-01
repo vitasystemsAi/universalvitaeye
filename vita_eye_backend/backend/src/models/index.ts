@@ -12,6 +12,7 @@ import { AppSetting, AuditLog } from './AuditLog';
 import { ClientCredential, OrganizationHold, PasswordResetRequest, PlatformAdmin, PlatformAuditLog, ProvisioningJob, RetentionCleanupRun, TenantUserDirectory } from './Platform';
 import { RetentionCleanupLog } from './RetentionLog';
 import { Bed, Department, EmployeeType, Floor, Room } from './Premises';
+import { LoginPopup } from './LoginPopup';
 
 Role.belongsToMany(Permission, { through: RolePermission, foreignKey: 'roleId', otherKey: 'permissionId', as: 'permissions' });
 Permission.belongsToMany(Role, { through: RolePermission, foreignKey: 'permissionId', otherKey: 'roleId', as: 'roles' });
@@ -107,6 +108,7 @@ export {
   OrganizationHold,
   PasswordResetRequest,
   RetentionCleanupRun,
+  LoginPopup,
   RetentionCleanupLog,
   Floor,
   Room,

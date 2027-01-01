@@ -96,6 +96,23 @@ const generateForDatabase = async (db, today = dayjs(), only = {}) => {
     where: { ...only, status: 'active', monthly_rent: { [Op.gt]: 0 }, move_in_date: { [Op.ne]: null } },
   });
 
+  const due = tenants.filter((tenant) => billingDayOf(tenant)
+    && !(tenant.next_rent_due_date && dayjs(tenant.next_rent_due_date).isAfter(horizon)));
+  // One read for every tenant with a bill to raise, so months already billed need no query each.
+  const raised = due.length
+    ? await db.RentPayment.findAll({
+      where: { tenant_id: { [Op.in]: due.map((tenant) => tenant.id) }, status: { [Op.ne]: 'cancelled' } },
+      attributes: ['tenant_id', 'month_year', 'due_date', 'notes'],
+      raw: true,
+    })
+    : [];
+  const latestDue = new Map();
+  const billedMonths = new Set();
+  raised.forEach((row) => {
+    if (row.due_date && String(row.due_date) > String(latestDue.get(row.tenant_id) || '')) latestDue.set(row.tenant_id, row.due_date);
+    if (!/^extra_charge/i.test(row.notes || '')) billedMonths.add(`${row.tenant_id}:${row.month_year}`);
+  });
+
   let created = 0;
   for (const tenant of tenants) {
     const day = billingDayOf(tenant);
@@ -103,16 +120,15 @@ const generateForDatabase = async (db, today = dayjs(), only = {}) => {
 
     let next = tenant.next_rent_due_date ? dayjs(tenant.next_rent_due_date) : null;
     if (!next) {
-      const latest = await db.RentPayment.max('due_date', {
-        where: { tenant_id: tenant.id, status: { [Op.ne]: 'cancelled' } },
-      });
+      const latest = latestDue.get(tenant.id);
       next = latest ? nextCycleAfter(latest, day) : alignToDay(tenant.move_in_date, day);
     }
     while (next.isBefore(backfillLimit)) next = nextCycleAfter(next, day);
 
     while (!next.isAfter(horizon)) {
       const monthYear = next.format('YYYY-MM');
-      const exists = await db.RentPayment.count({
+      // Ask again just before billing: staff may have raised this month since the read above.
+      const exists = billedMonths.has(`${tenant.id}:${monthYear}`) || await db.RentPayment.count({
         where: {
           tenant_id: tenant.id,
           month_year: monthYear,

@@ -117,10 +117,10 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
 
   return (
     <Dialog open onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <DialogTitle component="div" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <EditCalendarIcon color="primary" />
         <Box>
-          <Typography variant="h6" fontWeight={700} lineHeight={1.2}>Change Due Date</Typography>
+          <Typography component="h2" variant="h6" fontWeight={700} lineHeight={1.2}>Change Due Date</Typography>
           <Typography variant="caption" color="text.secondary">
             {invoice.tenant_name} · {invoice.invoice_number || `#${invoice.id}`}
             {invoice.month_year ? ` · ${invoiceName(invoice)}` : ''}
@@ -209,7 +209,7 @@ const ChangeDueDateDialog = ({ invoice, onClose, onDone }) => {
                 }
               />
               <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                <Button size="small" onClick={() => { setChargeEdited(false); setCharge(String(quote?.suggested || 0)); }}>
+                <Button size="small" disabled={!chargeEdited} onClick={() => { setChargeEdited(false); setCharge(String(quote?.suggested || 0)); }}>
                   Use calculated
                 </Button>
                 <Button size="small" color="warning" onClick={() => { setChargeEdited(true); setCharge('0'); }}>

@@ -1,6 +1,7 @@
 /**
- * In-process mail/SMS queue. HTTP handlers enqueue and return.
- * Failed SMTP retries with backoff; jobs are dropped after max attempts.
+ * In-process SMS queue. HTTP handlers enqueue and return.
+ * Failed sends retry with backoff; jobs are dropped after max attempts.
+ * Email is not queued: it is only used for OTPs, which emailService sends directly.
  */
 const logger = require('../config/logger');
 
@@ -19,27 +20,15 @@ const setSender = (fn) => {
 };
 
 const defaultSender = async (job) => {
-  if (job.channel === 'sms') {
-    const { sendSms } = require('./smsService');
-    const result = await sendSms({ to: job.to, text: job.text || job.subject });
-    if (result.skipped) return result;
-    if (!result.success) throw new Error(result.message || 'SMS send failed');
-    return result;
-  }
-  const { sendEmail } = require('./emailService');
-  const result = await sendEmail({
-    to: job.to,
-    subject: job.subject,
-    html: job.html,
-    text: job.text,
-  });
-  if (!result.success && result.message === 'SMTP not configured') return result;
-  if (!result.success) throw new Error(result.message || 'Email send failed');
+  const { sendSms } = require('./smsService');
+  const result = await sendSms({ to: job.to, text: job.text || job.subject });
+  if (result.skipped) return result;
+  if (!result.success) throw new Error(result.message || 'SMS send failed');
   return result;
 };
 
 const enqueue = (job) => {
-  if (!job || !job.to) return;
+  if (!job || !job.to || job.channel !== 'sms') return;
   jobs.push({
     ...job,
     attempts: 0,
@@ -63,7 +52,7 @@ const pump = async () => {
         await runOne(job);
       } catch (err) {
         job.attempts += 1;
-        logger.warn(`Outbound ${job.channel || 'email'} failed (${job.attempts}/${job.maxAttempts}) ${job.subject || ''}: ${err.message}`);
+        logger.warn(`Outbound ${job.channel} failed (${job.attempts}/${job.maxAttempts}) ${job.subject || ''}: ${err.message}`);
         if (job.attempts < job.maxAttempts) {
           const wait = retryDelayMs() * (2 ** (job.attempts - 1));
           await new Promise((resolve) => {
@@ -72,7 +61,7 @@ const pump = async () => {
           });
           jobs.push(job);
         } else {
-          logger.error(`Outbound ${job.channel || 'email'} dropped after ${job.maxAttempts} attempts: ${job.subject} -> ${job.to}`);
+          logger.error(`Outbound ${job.channel} dropped after ${job.maxAttempts} attempts: ${job.subject} -> ${job.to}`);
         }
       }
     }

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { nextRentDueDate, rentDueLabel } from '../../utils/rentDue';
 import {
-  Avatar, Box, Button, Checkbox, Chip, IconButton, MenuItem, Paper, Table, TableBody, TableCell,
+  Box, Button, Checkbox, Chip, IconButton, MenuItem, Paper, Table, TableBody, TableCell,
   TableHead, TablePagination, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -29,6 +29,7 @@ import { useTableSort, SortableCell } from '../../utils/tableSort';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import useAuth from '../../hooks/useAuth';
 import { tenantDisplayName } from '../../utils/tenantDisplayName';
+import LazyAvatar from '../../components/common/LazyAvatar';
 
 const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
 
@@ -462,9 +463,9 @@ const TenantListPage = () => {
                   )}
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                      <Avatar src={personPhotoSrc(row.photo || row.user?.avatar, row.id)} sx={{ width: 36, height: 36, bgcolor: AVATAR_COLORS[row.id % AVATAR_COLORS.length], fontSize: 14, fontWeight: 700 }}>
+                      <LazyAvatar src={personPhotoSrc(row.photo || row.user?.avatar, row.id)} sx={{ width: 36, height: 36, bgcolor: AVATAR_COLORS[row.id % AVATAR_COLORS.length], fontSize: 14, fontWeight: 700 }}>
                         {name.charAt(0)}
-                      </Avatar>
+                      </LazyAvatar>
                       <Box sx={{ minWidth: 0 }}>
                         <Typography sx={{ fontWeight: 700, fontSize: 14, lineHeight: 1.35, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{name}</Typography>
                         <Typography sx={subText}>#{row.id} · {phone || 'No mobile'}</Typography>

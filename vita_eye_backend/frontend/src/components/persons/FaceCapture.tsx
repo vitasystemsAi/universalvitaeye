@@ -1074,7 +1074,7 @@ export function FaceCapture({
             return (
             <li key={img.id} className={`group relative overflow-hidden rounded-lg border bg-ink-850 ${img.check?.state === 'failed' ? (optional ? 'border-amber-500/70' : 'border-red-500') : img.check?.state === 'passed' ? 'border-emerald-500/70' : 'border-ink-700'}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={img.url} alt="Enrollment sample" className={`aspect-square w-full object-cover ${img.mirror ? 'scale-x-[-1]' : ''}`} />
+              <img loading="lazy" decoding="async" src={img.url} alt="Enrollment sample" className={`aspect-square w-full object-cover ${img.mirror ? 'scale-x-[-1]' : ''}`} />
               <button type="button" onClick={() => remove(img.id)} className="absolute top-1.5 right-1.5 rounded-md bg-black/70 p-1.5 text-ink-100 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100" aria-label="Remove image">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>

@@ -35,7 +35,6 @@ body {
   color: var(--vs-text-on-light);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
   overscroll-behavior-y: none;
   text-rendering: optimizeLegibility;
 }
@@ -85,6 +84,35 @@ a:focus-visible {
 .page-container {
   position: relative;
   z-index: 1;
+}
+
+/* Stand-alone text links and map buttons get a finger-sized area on touch screens. */
+@media (max-width: 899.95px), (pointer: coarse) {
+  a.tap-link,
+  button.tap-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .maplibregl-map .maplibregl-ctrl-group button {
+    width: 44px;
+    height: 44px;
+  }
+
+  button.maplibregl-marker::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+/* Toasts sit above the phone tab bar instead of covering it. */
+@media (max-width: 899.95px) {
+  .notistack-SnackbarContainer {
+    bottom: calc(68px + env(safe-area-inset-bottom)) !important;
+  }
 }
 
 @keyframes shimmer {

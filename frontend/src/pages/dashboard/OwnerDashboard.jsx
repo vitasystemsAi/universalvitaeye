@@ -46,6 +46,7 @@ const AttentionRow = ({ icon: Icon, label, value, to, tone, alert }) => (
       gap: 1,
       px: 1.1,
       py: 0.85,
+      minHeight: { xs: 44, md: 0 },
       borderRadius: 1.5,
       textDecoration: 'none',
       color: 'inherit',
@@ -232,7 +233,7 @@ const OwnerDashboard = () => {
             fontWeight: 800,
             borderRadius: '12px',
             px: 2,
-            minHeight: 40,
+            minHeight: { xs: 44, md: 40 },
             boxShadow: '0 4px 12px rgba(15, 23, 42, 0.12)',
             '&:hover': { bgcolor: '#EFF6FF' },
           }}

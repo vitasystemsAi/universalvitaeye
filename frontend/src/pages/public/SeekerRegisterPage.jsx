@@ -11,8 +11,6 @@ import Visibility from '@mui/icons-material/Visibility';
 import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import { useSnackbar } from 'notistack';
 import authService from '../../services/authService';
-import { auth } from '../../services/firebase';
-import { createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 import { setCredentials } from '../../redux/slices/authSlice';
 import { brand } from '../../styles/theme';
 import { MOBILE_REGEX } from '../../utils/constants';
@@ -60,14 +58,6 @@ const SeekerRegisterPage = () => {
     }
     setBusy(true);
     try {
-      try {
-        if (auth) {
-          const cred = await createUserWithEmailAndPassword(auth, form.email, form.password);
-          await sendEmailVerification(cred.user);
-        }
-      } catch {
-        // Ignore if already registered in Firebase or network restricted
-      }
       const result = await authService.requestSeekerOtp({ email: form.email, phone: form.phone });
       if (result?.dev_codes) {
         setForm((prev) => ({
@@ -75,10 +65,10 @@ const SeekerRegisterPage = () => {
           email_otp: result.dev_codes.email,
           phone_otp: result.dev_codes.phone,
         }));
-        setDevNote('Mail and SMS are not configured, so the codes are filled in. Press Create account.');
+        setDevNote('The codes could not be sent from this server, so they are filled in. Press Create account.');
       } else {
         setDevNote('');
-        enqueueSnackbar('Codes sent to email and mobile', { variant: 'success' });
+        enqueueSnackbar(result?.message || 'Code sent', { variant: 'success' });
       }
       setStep(2);
     } catch (err) {

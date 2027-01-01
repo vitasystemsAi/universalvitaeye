@@ -4,6 +4,7 @@ import {
   IconButton, MenuItem, Switch, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
   TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
@@ -589,6 +590,7 @@ const GatePage = () => {
               No face scans yet. Each tenant and staff scan from a reader will appear here.
             </Typography>
           )}
+      <TableScroll minWidth={640}>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -609,6 +611,7 @@ const GatePage = () => {
           ))}
         </TableBody>
       </Table>
+      </TableScroll>
         </Box>
       )}
 

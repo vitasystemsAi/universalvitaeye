@@ -154,7 +154,7 @@ const TenantViewDialog = ({ tenant, onClose, onEdit, onCheckedIn }) => {
           </Box>
           <IconButton onClick={onClose}><CloseIcon /></IconButton>
         </Stack>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mt: 1.5, minHeight: 40, '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600 } }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mt: 1.5, minHeight: 44, '& .MuiTab-root': { minHeight: 44, textTransform: 'none', fontWeight: 600 } }}>
           <Tab value="details" label="Details" />
           <Tab
             value="payments"

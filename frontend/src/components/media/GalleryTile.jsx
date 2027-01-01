@@ -56,6 +56,8 @@ const GalleryTile = ({
       {thumb ? (
         <Box
           component="img"
+          loading="lazy"
+          decoding="async"
           src={getMediaUrl(thumb)}
           alt={alt}
           onError={(event) => {

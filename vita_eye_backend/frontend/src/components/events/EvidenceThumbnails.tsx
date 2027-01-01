@@ -87,7 +87,7 @@ export function EvidenceThumb({ event, image, onOpen }: { event: EventSummary; i
   return (
     <button type="button" onClick={onOpen} className={`${box} transition hover:border-brand-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400`} title="View evidence">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={image} alt="Detection evidence thumbnail" className="h-full w-full object-cover" />
+      <img loading="lazy" decoding="async" src={image} alt="Detection evidence thumbnail" className="h-full w-full object-cover" />
     </button>
   );
 }

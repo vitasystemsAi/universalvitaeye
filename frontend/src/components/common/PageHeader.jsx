@@ -41,7 +41,7 @@ const PageHeader = ({
           variant={dense ? 'h5' : 'h4'}
           fontWeight={800}
           gutterBottom={!!subtitle}
-          sx={{ color: brand.navy, lineHeight: 1.15, letterSpacing: '-0.03em', fontFamily: '"Syne", "DM Sans", sans-serif' }}
+          sx={{ fontSize: dense ? undefined : { xs: '1.6rem', sm: '2.125rem' }, overflowWrap: 'anywhere', color: brand.navy, lineHeight: 1.15, letterSpacing: '-0.03em', fontFamily: '"Syne", "DM Sans", sans-serif' }}
         >
           {title}
         </Typography>

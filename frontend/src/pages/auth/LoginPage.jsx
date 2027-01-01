@@ -19,7 +19,7 @@ const fieldSx = {
   '& .MuiOutlinedInput-root': {
     borderRadius: 2,
     bgcolor: alpha(brand.navy, 0.02),
-    transition: 'background-color 180ms ease, outline-color 180ms ease',
+    transition: 'background-color 180ms ease',
     '&:hover': { bgcolor: alpha(brand.navy, 0.035) },
     '&.Mui-focused': {
       bgcolor: brand.cream,
@@ -191,7 +191,7 @@ const LoginPage = () => {
             </Typography>
           }
         />
-        <Link
+        <Link className="tap-link"
           component={RouterLink}
           to="/auth/forgot-password"
           underline="hover"

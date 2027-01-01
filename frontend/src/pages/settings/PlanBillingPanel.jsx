@@ -9,6 +9,7 @@ import {
   DialogContent, DialogTitle, Grid, MenuItem, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import { useSnackbar } from 'notistack';
 import useAuth from '../../hooks/useAuth';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
@@ -319,6 +320,7 @@ const PlanBillingPanel = () => {
       )}
 
       <Typography fontWeight={700} sx={{ mb: 1 }}>GST invoices</Typography>
+      <TableScroll>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -345,8 +347,10 @@ const PlanBillingPanel = () => {
           ))}
         </TableBody>
       </Table>
+      </TableScroll>
 
       <Typography fontWeight={700} sx={{ mt: 3, mb: 1 }}>Subscription history</Typography>
+      <TableScroll>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -377,6 +381,7 @@ const PlanBillingPanel = () => {
           ))}
         </TableBody>
       </Table>
+      </TableScroll>
 
       <Dialog open={confirm === 'unpublish'} onClose={() => setConfirm(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Unpublish this listing?</DialogTitle>

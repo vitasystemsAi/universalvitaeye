@@ -126,6 +126,7 @@ const HomePage = () => {
             ].map(([label, to]) => (
               <Typography
                 key={label}
+                className="tap-link"
                 component={RouterLink}
                 to={to}
                 sx={{ color: brand.cream, fontWeight: 700, textDecoration: 'none', borderBottom: `1px solid ${alpha(brand.cream, 0.35)}`, '&:hover': { borderColor: brand.parrot } }}
@@ -147,6 +148,7 @@ const HomePage = () => {
             {total > items.length && (
               <Typography
                 component={RouterLink}
+                className="tap-link"
                 to="/search"
                 sx={{ fontWeight: 700, color: brand.greenText, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
               >
@@ -197,7 +199,7 @@ const HomePage = () => {
                   </Box>
                   <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', flex: 1 }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
-                      <Typography component={RouterLink} to={to} sx={{ fontFamily: '"Syne", "DM Sans", sans-serif', fontWeight: 800, fontSize: '1.1rem', lineHeight: 1.25, color: brand.navy, textDecoration: 'none' }}>
+                      <Typography className="tap-link" component={RouterLink} to={to} sx={{ fontFamily: '"Syne", "DM Sans", sans-serif', fontWeight: 800, fontSize: '1.1rem', lineHeight: 1.25, color: brand.navy, textDecoration: 'none' }}>
                         {item.name}
                       </Typography>
                       <Box sx={{ mt: -0.75, mr: -0.75 }}>

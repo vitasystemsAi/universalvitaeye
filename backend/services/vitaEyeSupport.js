@@ -47,15 +47,17 @@ const enrolledResidentCount = async (hostelId) => FaceEnrollment.count({
 
 const healthOf = async (hostel) => {
   const flags = entitlementsOf(hostel);
-  const residents = await activeResidentCount(hostel.id);
-  const enrolledResidents = await enrolledResidentCount(hostel.id);
-  const enrolledCount = await FaceEnrollment.count({ where: { hostel_id: hostel.id } });
-  const watchlistCount = await FaceWatchlist.count({ where: { hostel_id: hostel.id } });
-  const lastEvent = await FaceEvent.findOne({
-    where: { hostel_id: hostel.id },
-    order: [['id', 'DESC']],
-    attributes: ['id', 'label', 'notified_at', 'createdAt'],
-  });
+  const [residents, enrolledResidents, enrolledCount, watchlistCount, lastEvent] = await Promise.all([
+    activeResidentCount(hostel.id),
+    enrolledResidentCount(hostel.id),
+    FaceEnrollment.count({ where: { hostel_id: hostel.id } }),
+    FaceWatchlist.count({ where: { hostel_id: hostel.id } }),
+    FaceEvent.findOne({
+      where: { hostel_id: hostel.id },
+      order: [['id', 'DESC']],
+      attributes: ['id', 'label', 'notified_at', 'createdAt'],
+    }),
+  ]);
   const lastCapturedAt = lastEvent?.createdAt || lastEvent?.created_at || null;
   const hours = staleCaptureHours();
   const stale = Boolean(lastCapturedAt)
@@ -142,7 +144,7 @@ const supportQueue = async () => {
     attributes: ['id', 'name', 'code', 'plan', 'plan_status', 'owner_id'],
   });
   const rows = [];
-  await Promise.all(hostels.map(async (hostel) => {
+  await require('../utils/mapLimit').mapLimit(hostels, async (hostel) => {
     const health = await healthOf(hostel);
     if (!health.issues.length) return;
     rows.push({
@@ -158,7 +160,7 @@ const supportQueue = async () => {
       last_label: health.last_label,
       stale_hours: health.stale_hours,
     });
-  }));
+  }, 2);
   rows.sort((a, b) => a.name.localeCompare(b.name));
   return {
     sku: 'gold',

@@ -13,7 +13,6 @@ const { encryptEmbedding, decryptEmbedding } = require('./faceCrypto');
 const { embedStillMeta, stillJpeg, cosine } = require('./faceEmbed');
 const { httpError } = require('./ownerPlan');
 const { notifyUser } = require('./notifyService');
-const { getNotificationSettings } = require('./notifySettings');
 
 const STILL_ROOT = path.join(__dirname, '..', 'uploads', 'vita-eye');
 const LABELS = {
@@ -142,16 +141,14 @@ const recipientUsers = async (hostel) => {
     if (row.user) users.set(row.user.id, row.user);
   });
   const assigned = await SupervisorHostel.findAll({ where: { hostel_id: hostel.id } });
-  await Promise.all(assigned.map(async (row) => {
-    const user = await User.findByPk(row.supervisor_id);
-    if (user) users.set(user.id, user);
-  }));
+  if (assigned.length) {
+    const supervisors = await User.findAll({ where: { id: assigned.map((row) => row.supervisor_id) } });
+    supervisors.forEach((user) => users.set(user.id, user));
+  }
   return [...users.values()];
 };
 
 const notifyMatch = async (hostel, event) => {
-  const settings = await getNotificationSettings(hostel.id).catch(() => ({ email_enabled: true }));
-  const emailOn = settings.email_enabled !== false;
   const labelText = LABELS[event.label] || event.label;
   const title = event.label === 'blocked'
     ? `Blocked person at ${hostel.name}`
@@ -163,20 +160,11 @@ const notifyMatch = async (hostel, event) => {
   const recipients = await recipientUsers(hostel);
   await Promise.all(recipients.map((user) => notifyUser({
     userId: user.id,
-    email: emailOn ? user.email : null,
-    name: `${user.first_name || ''} ${user.last_name || ''}`.trim(),
     title,
     message,
     type,
     kind: 'vita_eye_match',
     entityId: event.id,
-    template: emailOn ? 'vitaEyeAlert' : null,
-    vars: {
-      hostel: hostel.name,
-      label: labelText,
-      gate: event.gate || 'gate',
-      confidence: round6(event.confidence).toFixed(2),
-    },
     hours: 1,
     extraData: { hostel_id: hostel.id, label: event.label },
   })));

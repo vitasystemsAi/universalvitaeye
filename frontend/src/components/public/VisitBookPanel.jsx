@@ -18,7 +18,8 @@ const VisitBookPanel = ({ idOrSlug, listingPath, preview }) => {
   const [bookingId, setBookingId] = useState(null);
 
   useEffect(() => {
-    if (!idOrSlug || preview) {
+    // rds- listings come from another database, where the API has no visit slots.
+    if (!idOrSlug || preview || String(idOrSlug).startsWith('rds-')) {
       setSlots([]);
       setLoading(false);
       return undefined;

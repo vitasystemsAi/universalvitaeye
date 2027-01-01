@@ -2,6 +2,7 @@ const { DataTypes } = require('sequelize');
 const logger = require('../config/logger');
 const { ensurePropertyMediaTable } = require('../database/migrate-property-media');
 const { ensureApplicationLogsTable } = require('../database/migrate-application-logs');
+const { ensureLoginPopupsTable } = require('../database/migrate-login-popups');
 const { ensurePaymentOrderTables } = require('../database/migrate-payment-orders');
 const { ensureOccupancySnapshotTable } = require('../database/migrate-occupancy-snapshots');
 const { remapLegacyBrandEmails } = require('../database/migrate-brand-emails');
@@ -55,6 +56,7 @@ const { ensureDailyStaySchema } = require('../database/migrate-daily-stay');
 const { ensureOwnerPayoutSchema } = require('../database/migrate-owner-payout');
 const { ensureVitaEyeOutboxTable } = require('../database/migrate-vita-eye-outbox');
 const { ensureGateVitaEyeSchema } = require('../database/migrate-gate-vita-eye');
+const { ensurePerformanceIndexes } = require('../database/migrate-performance-indexes');
 
 /**
  * Columns added after the initial schema. New branch databases get them from
@@ -423,6 +425,11 @@ const runSchemaUpgrades = async () => {
     logger.warn(`application_logs schema upgrade skipped: ${err.message}`);
   }
   try {
+    await ensureLoginPopupsTable(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
+  } catch (err) {
+    logger.warn(`login popups schema upgrade skipped: ${err.message}`);
+  }
+  try {
     await ensureVitaEyeOutboxTable(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
   } catch (err) {
     logger.warn(`vita_eye_outbox schema upgrade skipped: ${err.message}`);
@@ -431,6 +438,11 @@ const runSchemaUpgrades = async () => {
     await ensureOwnerPayoutSchema(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
   } catch (err) {
     logger.warn(`owner payout schema upgrade skipped: ${err.message}`);
+  }
+  try {
+    await ensurePerformanceIndexes(sequelize, (msg) => logger.info(`Schema upgrade: ${msg}`));
+  } catch (err) {
+    logger.warn(`performance indexes skipped: ${err.message}`);
   }
 
   const { getHostelConnection } = require('./hostelDatabase');
@@ -450,6 +462,7 @@ const runSchemaUpgrades = async () => {
       } catch (branchErr) {
         logger.warn(`listing filter schema skipped for ${hostel.database_name}: ${branchErr.message}`);
       }
+      await ensurePerformanceIndexes(conn.sequelize, (msg) => logger.info(`Schema upgrade: ${msg} (${hostel.database_name})`));
     } catch (err) {
       logger.warn(`Schema upgrade skipped for ${hostel.database_name}: ${err.message}`);
     }

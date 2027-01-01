@@ -1,6 +1,6 @@
 /**
- * BKG-014 / TC-B-17 — email + in-app to seeker and owner on request,
- * confirm, reject, expire, refund. Templates include hostel, room, amount, support.
+ * BKG-014 / TC-B-17 — in-app notice to seeker and owner on request,
+ * confirm, reject, expire, refund. No email: that is for OTPs only.
  */
 const crypto = require('crypto');
 const { request, app, login, auth } = require('./helpers/http');
@@ -139,7 +139,7 @@ describe('BKG-014 booking status comms', () => {
     return { seeker, booking: created.body.data };
   };
 
-  test('request emails + in-app both sides include hostel, room, amount, support', async () => {
+  test('request notifies both sides in-app', async () => {
     const { seeker, booking } = await createHeld(1);
     await waitForKind(seeker.user.id, 'booking_requested');
     await waitForKind(fx().owner.id, 'booking_requested');
@@ -156,20 +156,7 @@ describe('BKG-014 booking status comms', () => {
     expect(inbox.status).toBe(200);
     expect((inbox.body.data || []).some((row) => asData(row.data).kind === 'booking_requested')).toBe(true);
 
-    const ownerMail = sent.find((job) => job.to === fx().owner.email && /New booking request/i.test(job.subject));
-    const seekerMail = sent.find((job) => job.to === seeker.user.email && /received your request/i.test(job.subject));
-    expect(ownerMail).toBeTruthy();
-    expect(seekerMail).toBeTruthy();
-    [ownerMail, seekerMail].forEach((job) => {
-      expect(job.html).toContain('Test Garden Hostel');
-      expect(job.html).toContain('Double');
-      expect(job.html).toMatch(/₹18000/);
-      expect(job.html).toContain('08012345678');
-      expect(job.html).toContain('garden@test.vitastay.local');
-      expect(job.html).toContain(booking.code);
-    });
-    expect(ownerMail.html).toContain('/booking-requests');
-    expect(seekerMail.html).toContain('/account');
+    expect(sent).toHaveLength(0);
   });
 
   test('confirm notifies seeker and owner', async () => {
@@ -182,8 +169,7 @@ describe('BKG-014 booking status comms', () => {
     await waitForKind(seeker.user.id, 'booking_confirmed');
     await waitForKind(fx().owner.id, 'booking_confirmed');
     await flush();
-    expect(sent.some((job) => job.to === seeker.user.email && /accepted/i.test(job.subject))).toBe(true);
-    expect(sent.some((job) => job.to === fx().owner.email && /accepted/i.test(job.subject))).toBe(true);
+    expect(sent).toHaveLength(0);
   });
 
   test('reject notifies seeker and owner', async () => {
@@ -197,10 +183,7 @@ describe('BKG-014 booking status comms', () => {
     await waitForKind(seeker.user.id, 'booking_rejected');
     await waitForKind(fx().owner.id, 'booking_rejected');
     await flush();
-    const seekerMail = sent.find((job) => job.to === seeker.user.email && /declined/i.test(job.subject));
-    expect(seekerMail).toBeTruthy();
-    expect(seekerMail.html).toContain('Beds full this week');
-    expect(seekerMail.html).toContain('Support');
+    expect(sent).toHaveLength(0);
   });
 
   test('hold expiry notifies seeker and owner once', async () => {
@@ -228,11 +211,10 @@ describe('BKG-014 booking status comms', () => {
     expect(await countKind(seeker.user.id)).toBe(1);
     expect(await countKind(fx().owner.id)).toBe(1);
     await flush();
-    expect(sent.some((job) => job.to === seeker.user.email && /Hold ended/i.test(job.subject))).toBe(true);
-    expect(sent.some((job) => job.to === fx().owner.email && /Hold ended/i.test(job.subject))).toBe(true);
+    expect(sent).toHaveLength(0);
   });
 
-  test('refund emails seeker and owner with amount', async () => {
+  test('refund notifies seeker and owner with amount', async () => {
     const { seeker, booking } = await createHeld(5);
     await waitForKind(fx().owner.id, 'booking_requested');
     const pay = await request(app)
@@ -267,12 +249,12 @@ describe('BKG-014 booking status comms', () => {
     await waitForKind(seeker.user.id, 'booking_refunded');
     await waitForKind(fx().owner.id, 'booking_refunded');
     await flush();
-    const seekerMail = sent.find((job) => job.to === seeker.user.email && /Refund/i.test(job.subject));
-    const ownerMail = sent.find((job) => job.to === fx().owner.email && /Refund/i.test(job.subject));
-    expect(seekerMail).toBeTruthy();
-    expect(ownerMail).toBeTruthy();
-    expect(seekerMail.html).toMatch(/₹18000/);
-    expect(ownerMail.html).toMatch(/₹18000/);
-    expect(ownerMail.html).toMatch(/payout/i);
+    expect(sent).toHaveLength(0);
+    const { Notification } = require('../models');
+    for (const userId of [seeker.user.id, fx().owner.id]) {
+      const rows = await Notification.findAll({ where: { user_id: userId } });
+      const row = rows.find((r) => asData(r.data).kind === 'booking_refunded');
+      expect(row.message).toMatch(/₹18000/);
+    }
   });
 });

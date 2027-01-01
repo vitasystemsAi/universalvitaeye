@@ -8,6 +8,7 @@ import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUS_LABELS, getMediaUrl } from '../../utils/constants';
+import { optimistic, patchRow, unpatchRow } from '../../utils/optimistic';
 
 const COLORS = { open: 'error', assigned: 'info', in_progress: 'warning', resolved: 'secondary', closed: 'success', rejected: 'default' };
 const MAX_PHOTOS = 5;
@@ -60,10 +61,22 @@ const ComplaintListPage = () => {
     photos.forEach((file) => form.append('images', file));
     return api.post('/complaints', form, { headers: { 'Content-Type': 'multipart/form-data' } });
   }, 'Sent to the PG');
-  const answer = (row, status, notes) => run(
-    () => api.post(`/complaints/${row.id}/status`, { status, notes }),
-    status === 'closed' ? 'Thank you. The issue is closed.' : 'The PG has been told it is not fixed',
-  );
+  const answer = async (row, status, notes) => {
+    setNotFixed(null);
+    try {
+      await optimistic({
+        key: `complaint-${row.id}`,
+        apply: () => setRows((prev) => patchRow(prev, row.id, { status })),
+        send: () => api.post(`/complaints/${row.id}/status`, { status, notes }),
+        undo: () => setRows((prev) => unpatchRow(prev, row, { status })),
+      });
+      enqueueSnackbar(status === 'closed' ? 'Thank you. The issue is closed.' : 'The PG has been told it is not fixed', { variant: 'success' });
+      await load();
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+      if (status !== 'closed') setNotFixed(row); // the words typed are still there to send again
+    }
+  };
 
   if (loading) return <LoadingSkeleton variant="dashboard" />;
 
@@ -83,7 +96,7 @@ const ComplaintListPage = () => {
               <Typography variant="caption" color="text.secondary">Sent {dayjs(row.created_at).format('DD/MM/YYYY HH:mm')}</Typography>
               {row.images?.length > 0 && (
                 <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-                  {row.images.map((path) => <Box key={path} component="img" src={getMediaUrl(path)} alt="Your photo" sx={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 1.5 }} />)}
+                  {row.images.map((path) => <Box key={path} component="img" loading="lazy" decoding="async" src={getMediaUrl(path)} alt="Your photo" sx={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 1.5 }} />)}
                 </Stack>
               )}
               {row.resolution && ['resolved', 'closed', 'rejected'].includes(row.status) && <Typography variant="body2" sx={{ mt: 1 }}>PG: {row.resolution}</Typography>}

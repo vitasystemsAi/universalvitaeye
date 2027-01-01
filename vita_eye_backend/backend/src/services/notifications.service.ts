@@ -44,17 +44,23 @@ async function recipientsFor(organizationId: string, roles: string[], site: stri
 }
 
 /** Initial state for non-in-app channels; unavailable providers are recorded honestly as SKIPPED. */
-async function channelState(channel: NotificationChannel, userId: string): Promise<{ status: 'PENDING' | 'SKIPPED'; reason?: string }> {
+function channelState(channel: NotificationChannel, userId: string, withDevices: ReadonlySet<string>): { status: 'PENDING' | 'SKIPPED'; reason?: string } {
   if (channel === 'EMAIL') {
     return emailConfigured() ? { status: 'PENDING' } : { status: 'SKIPPED', reason: 'SMTP not configured' };
   }
   if (channel === 'PUSH') {
     const reason = pushUnavailableReason();
     if (reason) return { status: 'SKIPPED', reason };
-    const devices = await UserDevice.count({ where: { userId } });
-    return devices ? { status: 'PENDING' } : { status: 'SKIPPED', reason: 'No registered push devices' };
+    return withDevices.has(userId) ? { status: 'PENDING' } : { status: 'SKIPPED', reason: 'No registered push devices' };
   }
   return { status: 'PENDING' };
+}
+
+/** Which of these people have a device registered for push, in one query. */
+async function usersWithDevices(userIds: string[], channels: NotificationChannel[]): Promise<Set<string>> {
+  if (!userIds.length || !channels.includes('PUSH') || pushUnavailableReason()) return new Set();
+  const rows = await UserDevice.findAll({ where: { userId: { [Op.in]: userIds } }, attributes: ['userId'] });
+  return new Set(rows.map((row) => row.userId));
 }
 
 async function createAndDispatch(
@@ -65,9 +71,10 @@ async function createAndDispatch(
   message: string,
 ) {
   let created = 0;
+  const withDevices = await usersWithDevices(userIds, channels);
   for (const userId of userIds) {
     for (const channel of channels) {
-      const state = channel === 'IN_APP' ? { status: 'SENT' as const } : await channelState(channel, userId);
+      const state = channel === 'IN_APP' ? { status: 'SENT' as const } : channelState(channel, userId, withDevices);
       let row: Notification;
       try {
         row = await Notification.create({

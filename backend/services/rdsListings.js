@@ -6,6 +6,7 @@ const logger = require('../config/logger');
 const { connectRds } = require('./rdsConnection');
 const { planIsLive } = require('./ownerPlan');
 const { localCoverUrl } = require('./mediaStorage');
+const { createTtlCache } = require('../utils/ttlCache');
 
 /** RDS ids and numeric codes overlap local ones, so RDS links carry this prefix. */
 const RDS_PREFIX = 'rds-';
@@ -72,7 +73,16 @@ const matchesQuery = (card, query) => {
   return true;
 };
 
+/** Every live card, before the search filter. Owners see an edit here within a minute. */
+const cardCache = createTtlCache({ ttlMs: 60 * 1000 });
+
 const listRdsPublicCards = async (query = {}) => {
+  const cards = await cardCache.get('live', readPublicCards);
+  if (!cards.length) cardCache.clear();
+  return cards.filter((card) => matchesQuery(card, query)).map((card) => ({ ...card }));
+};
+
+const readPublicCards = async () => {
   let remote;
   try {
     remote = await connectRds();
@@ -109,7 +119,6 @@ const listRdsPublicCards = async (query = {}) => {
         monthly_rent: card.monthly_rent != null ? card.monthly_rent : summary.monthly_rent_from,
       };
     })
-    .filter((card) => matchesQuery(card, query))
     .filter((card) => !require('./demoCatalog').isDemoListing(card.rds_code || card.code, card.name));
 };
 

@@ -5,6 +5,7 @@ import { runInTenant } from './tenancy.service';
 import { organizationStorageBytes } from './storageUsage.service';
 import { Camera, DetectionEvent } from '../models';
 import { nextRetentionRun } from '../utils/retentionPolicy';
+import { mapLimit } from '../utils/batch';
 import { logger } from '../config/logger';
 
 const READABLE: OrganizationStatus[] = ['ACTIVE', 'SUSPENDED', 'ON_HOLD', 'DEACTIVATED', 'ARCHIVED'];
@@ -20,8 +21,9 @@ export async function platformDashboard(range: { from: Date; to: Date }) {
   let detectionsInRange = 0;
   const storage: Array<{ id: string; name: string; usedBytes: number; limitBytes: number | null; cameraCount: number; cameraLimit: number | null; approaching: boolean }> = [];
 
-  for (const org of orgs) {
-    if (!READABLE.includes(org.status)) continue;
+  // Each organization may live in its own database, so read a few at a time instead of one by one.
+  await mapLimit(orgs, 4, async (org) => {
+    if (!READABLE.includes(org.status)) return;
     try {
       const usedBytes = await organizationStorageBytes(org.id);
       const counts = await runInTenant(org.id, async () => {
@@ -51,7 +53,7 @@ export async function platformDashboard(range: { from: Date; to: Date }) {
     } catch (err) {
       logger.warn({ err: (err as Error).message, organizationId: org.id }, 'Dashboard could not read organization');
     }
-  }
+  });
 
   const recentActivity = await PlatformAuditLog.findAll({
     where: { createdAt: { [Op.gte]: range.from, [Op.lte]: range.to } },

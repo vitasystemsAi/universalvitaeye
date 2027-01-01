@@ -30,12 +30,16 @@ const runDue = async (today = dayjs(require('./gateSync').indiaDate())) => {
   const { PreventivePlan, Hostel } = require('../models');
   const { getModelsForHostel } = require('../helpers/hostelContext');
   const plans = await PreventivePlan.findAll({ where: { active: true } });
+  const hostels = plans.length
+    ? await Hostel.findAll({ where: { id: [...new Set(plans.map((plan) => plan.hostel_id))] } })
+    : [];
+  const hostelById = new Map(hostels.map((hostel) => [Number(hostel.id), hostel]));
   let created = 0;
   for (const plan of plans) {
     try {
       const openFrom = dayjs(today).add(plan.lead_days, 'day');
       if (dayjs(plan.next_on).isAfter(openFrom, 'day')) continue;
-      const hostel = await Hostel.findByPk(plan.hostel_id);
+      const hostel = hostelById.get(Number(plan.hostel_id));
       if (!hostel) continue;
       const servicedOn = plan.next_on;
       // Catch up to a future date, so a plan that slept for months raises one job and not many.

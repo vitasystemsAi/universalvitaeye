@@ -7,6 +7,7 @@ import {
   FormControlLabel, List, ListItem, ListItemIcon, ListItemText, MenuItem, Stack, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import SingleBedIcon from '@mui/icons-material/SingleBed';
@@ -154,6 +155,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
 
             {hasDues ? (
               <>
+                <TableScroll minWidth={0}>
                 <Table size="small" sx={{ mt: 1 }}>
                   <TableHead>
                     <TableRow>
@@ -174,6 +176,7 @@ const InactivateTenantDialog = ({ tenant, onClose, onDone }) => {
                     ))}
                   </TableBody>
                 </Table>
+                </TableScroll>
                 <Alert severity="error" sx={{ mt: 2 }}>
                   Collect {formatCurrency(dues.pending_amount)} from the tenant first, or waive it below. Money already paid stays in their history.
                 </Alert>

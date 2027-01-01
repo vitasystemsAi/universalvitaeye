@@ -111,7 +111,7 @@ describe('BIC-028 waitlist', () => {
     expect(res.status).toBe(422);
   });
 
-  test('vacancy notify marks waitlist notified (email opt-in)', async () => {
+  test('vacancy notify marks waitlist notified and writes in-app', async () => {
     const inventory = {
       roomTypes: [{ room_type: fullType, vacantBeds: 2, beds_available: 2 }],
     };
@@ -129,6 +129,11 @@ describe('BIC-028 waitlist', () => {
       (r) => r.hostel_id === hostelId && r.room_type === fullType
     );
     expect(row.status).toBe('notified');
+
+    const { Notification, User } = require('../models');
+    const user = await User.findOne({ where: { email: 'waitseeker@test.vitastay.local' } });
+    const bells = await Notification.findAll({ where: { user_id: user.id } });
+    expect(bells.some((b) => /^Bed open/.test(b.title))).toBe(true);
   });
 
   test('expireStale flips past-due active rows', async () => {

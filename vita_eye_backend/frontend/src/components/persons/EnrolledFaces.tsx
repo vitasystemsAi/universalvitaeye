@@ -85,7 +85,7 @@ export function EnrolledFaces({
           return (
             <li key={template.id} className="h-12 w-10 overflow-hidden rounded-md border border-ink-700 bg-ink-900" title={template.hasPhoto ? `Face ${index + 1}` : 'No photo stored'}>
               {src ? (
-                <img src={src} alt={`Enrolled face ${index + 1}`} className="h-full w-full object-cover" />
+                <img loading="lazy" decoding="async" src={src} alt={`Enrolled face ${index + 1}`} className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full items-center justify-center px-0.5 text-center text-[9px] leading-tight text-ink-500">
                   {template.hasPhoto && !ready ? '…' : '—'}
@@ -107,7 +107,7 @@ export function EnrolledFaces({
           <li key={template.id} className={`overflow-hidden rounded-lg border bg-ink-900 ${highlighted ? 'border-red-400 ring-2 ring-red-400/60' : 'border-ink-700'}`}>
             <div className="aspect-[3/4] bg-ink-850">
               {src ? (
-                <img src={src} alt={`Enrolled face ${index + 1}`} className="h-full w-full object-cover" />
+                <img loading="lazy" decoding="async" src={src} alt={`Enrolled face ${index + 1}`} className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full items-center justify-center px-2 text-center text-xs text-ink-500">
                   {template.hasPhoto && !ready ? 'Loading photo…' : template.hasPhoto ? 'Photo unavailable' : 'No photo stored'}

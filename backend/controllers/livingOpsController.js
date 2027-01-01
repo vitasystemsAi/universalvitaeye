@@ -165,16 +165,17 @@ exports.saveHandover = guard(async (req, res) => {
   const nextShift = shift === 'morning' ? 'night' : 'morning';
   const today = dayjs().format('YYYY-MM-DD');
   const roster = await DutyRoster.findAll({ where: { hostel_id: hostelId, on_date: today, shift: nextShift } });
-  for (const duty of roster) {
-    const staff = await Staff.findByPk(duty.staff_id);
-    if (!staff) continue;
-    await Notification.create({
-      user_id: staff.user_id,
-      title: 'Shift handover',
-      message: note,
-      type: 'info',
-    });
-  }
+  const onDuty = roster.length
+    ? await Staff.findAll({ where: { id: { [Op.in]: roster.map((duty) => duty.staff_id) } }, attributes: ['id', 'user_id'] })
+    : [];
+  const userOf = new Map(onDuty.map((staff) => [Number(staff.id), staff.user_id]));
+  const notices = roster.filter((duty) => userOf.has(Number(duty.staff_id))).map((duty) => ({
+    user_id: userOf.get(Number(duty.staff_id)),
+    title: 'Shift handover',
+    message: note,
+    type: 'info',
+  }));
+  if (notices.length) await Notification.bulkCreate(notices, { validate: true });
   return created(res, { id: row.id, notified: roster.length });
 });
 
@@ -356,10 +357,13 @@ const isoDay = (value) => {
 };
 const today = () => require('../services/gateSync').indiaDate();
 
-const noticeMoney = async (db, tenant) => {
-  const invoices = await db.RentPayment.findAll({
-    where: { tenant_id: tenant.id, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
-  });
+const openInvoicesOf = (db, tenantIds) => db.RentPayment.findAll({
+  where: { tenant_id: { [Op.in]: tenantIds }, status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
+});
+
+const noticeMoney = async (db, tenant) => moneyOf(tenant, await openInvoicesOf(db, [tenant.id]));
+
+const moneyOf = (tenant, invoices) => {
   const outstanding = round2(invoices.reduce((sum, inv) => (
     sum + Number(inv.total_amount) - Number(inv.paid_amount || 0)
   ), 0));
@@ -407,13 +411,29 @@ exports.listNotices = guard(async (req, res) => {
   const { NoticeRequest } = require('../models');
   await deskRecord.requireManager(req.user, 'vacate_intimations');
   const rows = [];
-  for (const ctx of await deskRecord.contextsForRequest(req)) {
-    const pending = await NoticeRequest.findAll({ where: { hostel_id: ctx.hostel.id, status: 'pending' }, order: [['id', 'ASC']] });
-    for (const row of pending) {
-      const tenant = await ctx.models.Tenant.findOne({
-        where: { id: row.tenant_id, hostel_id: ctx.hostel.id },
+  const contexts = await deskRecord.contextsForRequest(req);
+  const allPending = contexts.length
+    ? await NoticeRequest.findAll({
+      where: { hostel_id: { [Op.in]: contexts.map((ctx) => ctx.hostel.id) }, status: 'pending' },
+      order: [['id', 'ASC']],
+    })
+    : [];
+  const perPg = await require('../utils/mapLimit').mapLimit(contexts, async (ctx) => {
+    const pending = allPending.filter((row) => Number(row.hostel_id) === Number(ctx.hostel.id));
+    if (!pending.length) return { ctx, pending, tenants: [], invoices: [] };
+    const ids = [...new Set(pending.map((row) => row.tenant_id))];
+    const [tenants, invoices] = await Promise.all([
+      ctx.models.Tenant.findAll({
+        where: { id: { [Op.in]: ids }, hostel_id: ctx.hostel.id },
         include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
-      });
+      }),
+      openInvoicesOf(ctx.models, ids),
+    ]);
+    return { ctx, pending, tenants, invoices };
+  });
+  for (const { ctx, pending, tenants, invoices } of perPg) {
+    for (const row of pending) {
+      const tenant = tenants.find((item) => Number(item.id) === Number(row.tenant_id));
       if (!tenant || tenant.status !== 'active') continue;
       rows.push({
         id: row.id,
@@ -422,7 +442,7 @@ exports.listNotices = guard(async (req, res) => {
         asked_on: row.created_at || row.createdAt,
         last_day: row.last_day,
         notice: noticeDay(ctx.hostel),
-        ...(await noticeMoney(ctx.models, tenant)),
+        ...moneyOf(tenant, invoices.filter((inv) => Number(inv.tenant_id) === Number(tenant.id))),
       });
     }
   }

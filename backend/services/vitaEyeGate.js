@@ -75,14 +75,26 @@ const isVitaEyeEnrollmentComplete = async (hostelId, tenantId) => {
   return Boolean(row) && faceCountComplete(row.vita_eye_face_count);
 };
 
-const enrollmentStatusOf = async (hostelId, tenantId) => {
-  const row = await enrollmentRow(hostelId, tenantId);
+const statusOfRow = (row) => {
   const count = Number(row?.vita_eye_face_count) || 0;
   return {
     enrolled: Boolean(row) && faceCountComplete(count),
     face_count: count,
     enrolled_at: row?.vita_eye_enrolled_at || null,
   };
+};
+
+const enrollmentStatusOf = async (hostelId, tenantId) => statusOfRow(await enrollmentRow(hostelId, tenantId));
+
+/** Status of every resident of one PG in one query. Read it with `statusOf(tenantId)`. */
+const enrollmentStatusesOf = async (hostelId) => {
+  const { FaceEnrollment } = master();
+  const rows = await FaceEnrollment.findAll({
+    where: { hostel_id: hostelId, person_type: 'resident' },
+    attributes: ['id', 'person_id', 'vita_eye_face_count', 'vita_eye_enrolled_at'],
+  });
+  const byPerson = new Map(rows.map((row) => [Number(row.person_id), row]));
+  return (tenantId) => statusOfRow(byPerson.get(Number(tenantId)));
 };
 
 const persistEnrollmentProgress = async (row, faceCount) => {
@@ -252,10 +264,10 @@ const previewEnable = async (hostel) => {
   const withPass = new Set(passes.map((row) => Number(row.person_id)));
   let held = 0;
   let allowed = 0;
+  const statusOf = await enrollmentStatusesOf(hostel.id);
   for (const tenant of tenants) {
     if (!withPass.has(Number(tenant.id))) continue;
-    const complete = await isVitaEyeEnrollmentComplete(hostel.id, tenant.id);
-    if (complete) allowed += 1;
+    if (statusOf(tenant.id).enrolled) allowed += 1;
     else held += 1;
   }
   return { held, allowed, total: held + allowed };
@@ -323,6 +335,7 @@ module.exports = {
   enableBlockReason,
   isVitaEyeEnrollmentComplete,
   enrollmentStatusOf,
+  enrollmentStatusesOf,
   persistEnrollmentProgress,
   decideResidentAccess,
   residentSyncOrder,

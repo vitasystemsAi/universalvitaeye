@@ -93,10 +93,7 @@ exports.sendTestReminder = async (req, res, next) => {
   try {
     const { sendTestRentReminder } = require('../services/notifyService');
     const result = await sendTestRentReminder(req.user);
-    const message = result.smtp_configured
-      ? `Test rent reminder queued to ${result.to}`
-      : `Queued a test to ${result.to}, but SMTP is not configured so it will not leave the server`;
-    return success(res, result, message);
+    return success(res, result, 'Test rent reminder added to your notifications');
   } catch (err) {
     next(err);
   }

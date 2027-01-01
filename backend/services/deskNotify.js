@@ -4,13 +4,25 @@ const logger = require('../config/logger');
 
 const push = async (userIds, { title, message, type = 'info', data = {} }, { onceHours = 0 } = {}) => {
   const { Notification } = require('../models');
-  for (const userId of [...new Set(userIds.map(Number).filter(Boolean))]) {
+  const ids = [...new Set(userIds.map(Number).filter(Boolean))];
+  let told = new Set();
+  if (onceHours && ids.length) {
+    const since = new Date(Date.now() - onceHours * 3600 * 1000);
     try {
-      if (onceHours) {
-        const since = new Date(Date.now() - onceHours * 3600 * 1000);
-        const sent = await Notification.count({ where: { user_id: userId, title, message, created_at: { [Op.gte]: since } } });
-        if (sent) continue;
-      }
+      const sent = await Notification.findAll({
+        where: { user_id: { [Op.in]: ids }, title, message, created_at: { [Op.gte]: since } },
+        attributes: ['user_id'],
+        raw: true,
+      });
+      told = new Set(sent.map((row) => Number(row.user_id)));
+    } catch (err) {
+      logger.warn(`Message skipped: ${err.message}`);
+      return;
+    }
+  }
+  for (const userId of ids) {
+    if (told.has(userId)) continue;
+    try {
       await Notification.create({ user_id: userId, title: String(title).slice(0, 255), message, type, channel: 'in_app', data });
     } catch (err) {
       logger.warn(`Message to user ${userId} skipped: ${err.message}`);

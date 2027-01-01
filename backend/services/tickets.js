@@ -103,16 +103,15 @@ const visibleWhere = async (req) => {
 const listRows = async (req, kind, where = {}) => {
   const seen = await visibleWhere(req);
   const model = kind === 'issue' ? 'Complaint' : 'Maintenance';
-  const rows = [];
-  for (const ctx of await contextsForRequest(req)) {
+  const perPg = await require('../utils/mapLimit').mapLimit(await contextsForRequest(req), async (ctx) => {
     const found = await ctx.models[model].findAll({
       where: { ...where, ...seen.where, hostel_id: ctx.hostel.id },
       include: includesFor(ctx, kind),
       order: [['id', 'DESC']],
     });
-    found.forEach((row) => rows.push(kind === 'issue' ? issueRow(row, ctx) : jobRow(row, ctx)));
-  }
-  return rows.sort((a, b) => new Date(b.created_at || b.createdAt) - new Date(a.created_at || a.createdAt));
+    return found.map((row) => (kind === 'issue' ? issueRow(row, ctx) : jobRow(row, ctx)));
+  });
+  return perPg.flat().sort((a, b) => new Date(b.created_at || b.createdAt) - new Date(a.created_at || a.createdAt));
 };
 
 const liveRows = async (req) => {

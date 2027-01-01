@@ -1,15 +1,14 @@
 /**
  * BIC-028 — notify me when a sharing type opens. One row per user+hostel+type.
- * Auto-expire 30 days. Opt-in email (default) / WhatsApp stub.
+ * Auto-expire 30 days. The alert is an in-app notification; email is for OTPs only.
  */
 const dayjs = require('dayjs');
 const { Op } = require('sequelize');
 const logger = require('../config/logger');
-const config = require('../config');
 const {
   ListingWaitlist, Hostel, ListingProjection, ListingAvailability, User,
 } = require('../models');
-const { sendEmail, wrapHtml, esc } = require('./emailService');
+const { notifyUser } = require('./notifyService');
 
 const ROOM_TYPES = new Set(['single', 'double', 'triple', 'dormitory']);
 const TTL_DAYS = 30;
@@ -86,7 +85,6 @@ const join = async (userId, { hostel_id, code, room_type, notify_email, notify_w
 
   const emailOn = notify_email === false || notify_email === 'false' ? false : true;
   const waOn = notify_whatsapp === true || notify_whatsapp === 'true' || notify_whatsapp === 1;
-  if (!emailOn && !waOn) httpError(422, 'Enable email or WhatsApp notifications');
 
   const expiresAt = dayjs().add(TTL_DAYS, 'day').toDate();
   const existing = await ListingWaitlist.findOne({
@@ -180,42 +178,16 @@ const sendWaitlistNotice = async (entry, hostel, roomType, vacantBeds) => {
   const user = entry.user || await User.findByPk(entry.user_id);
   if (!user) return;
   const label = String(roomType).replace(/^\w/, (c) => c.toUpperCase());
-  const listingUrl = `${config.appUrl}/listings/${encodeURIComponent(hostel.code || hostel.id)}`;
-
-  if (entry.notify_email && user.email) {
-    await sendEmail({
-      to: user.email,
-      subject: `Bed open · ${hostel.name} (${label})`,
-      html: wrapHtml('A bed opened', `
-        <p>Hi ${esc(user.first_name) || 'there'},</p>
-        <p><strong>${esc(label)}</strong> at <strong>${esc(hostel.name)}</strong> now has
-        <strong>${esc(vacantBeds)}</strong> bed${vacantBeds === 1 ? '' : 's'} available.</p>
-        <p><a href="${esc(listingUrl)}">Open listing and book</a></p>
-        <p style="color:#6B7C8F;font-size:12px;">You asked to be notified. This alert expires after one send.</p>
-      `),
-    });
-  }
-
-  if (entry.notify_whatsapp) {
-    const phone = entry.phone || user.phone;
-    if (config.sms?.apiKey && phone) {
-      logger.info(`Waitlist WhatsApp/SMS stub to ${phone}: ${label} open at ${hostel.code}`);
-    } else if (user.email) {
-      await sendEmail({
-        to: user.email,
-        subject: `Bed open · ${hostel.name} (${label})`,
-        html: wrapHtml('A bed opened', `
-          <p>Hi ${esc(user.first_name) || 'there'},</p>
-          <p><strong>${esc(label)}</strong> at <strong>${esc(hostel.name)}</strong> now has
-          <strong>${esc(vacantBeds)}</strong> bed${vacantBeds === 1 ? '' : 's'} available.</p>
-          <p><a href="${esc(listingUrl)}">Open listing and book</a></p>
-          <p style="color:#6B7C8F;font-size:12px;">WhatsApp is not connected, so this alert was sent by email.</p>
-        `),
-      });
-    } else {
-      logger.info(`Waitlist WhatsApp skipped (no SMS_API_KEY or phone): user ${user.id} ${hostel.code}/${roomType}`);
-    }
-  }
+  await notifyUser({
+    userId: user.id,
+    title: `Bed open · ${hostel.name} (${label})`,
+    message: `${label} at ${hostel.name} now has ${vacantBeds} bed${vacantBeds === 1 ? '' : 's'} available. Open the listing to book.`,
+    type: 'info',
+    kind: 'waitlist_open',
+    entityId: entry.id,
+    hours: 0,
+    extraData: { hostel_id: hostel.id, code: hostel.code, room_type: roomType },
+  });
 };
 
 /**

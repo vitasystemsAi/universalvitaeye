@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as c from '../controllers/platform.controller';
+import * as popups from '../controllers/loginPopups.controller';
 import { authenticatePlatform } from '../middleware/platformAuth';
 import { authLimiter, sensitiveLimiter } from '../middleware/rateLimit';
 
@@ -28,5 +29,11 @@ r.post('/organizations/:id/holds/:holdId/release', sensitiveLimiter, c.releaseHo
 r.post('/organizations/:id/credentials/reset', sensitiveLimiter, c.resetPasswordForClient);
 r.post('/organizations/:id/impersonate', sensitiveLimiter, c.impersonate);
 r.get('/audit-logs', c.auditLog);
+r.get('/login-popups', popups.list);
+r.post('/login-popups', popups.create);
+r.get('/login-popups/:id', popups.get);
+r.patch('/login-popups/:id', popups.update);
+r.post('/login-popups/:id/active', popups.setActive);
+r.delete('/login-popups/:id', popups.remove);
 
 export default r;

@@ -73,7 +73,11 @@ const requestRegisterOtp = async ({ email: rawEmail, phone: rawPhone }) => {
     expires_at: expiresAt,
   });
 
-  const emailResult = await sendOtpEmail(email, emailOtp, 'email_verify');
+  // A mail server error must not stop the SMS code from going out.
+  const emailResult = await sendOtpEmail(email, emailOtp, 'email_verify').catch((err) => {
+    logger.warn(`Sign-up code email failed: ${err.message}`);
+    return null;
+  });
   const smsResult = await sendSms({
     to: phone,
     text: `Vita Stay code ${phoneOtp}. Expires in ${config.otpExpiresMinutes} minutes. Do not share it.`,
@@ -86,7 +90,11 @@ const requestRegisterOtp = async ({ email: rawEmail, phone: rawPhone }) => {
     logger.info(`Seeker OTP for ${email} / ${phone}: email ${emailOtp} phone ${phoneOtp}`);
   }
 
-  let message = 'Email and SMS are not set up on this server. The codes are on the form.';
+  if (!delivered && config.nodeEnv === 'production') {
+    throw fail('We could not send your code. Please try again in a few minutes.', 503);
+  }
+
+  let message = 'The email and SMS could not be sent from this server. The codes are on the form.';
   if (emailSent && smsSent) message = 'We sent a code to your email and mobile. Enter either one to verify.';
   else if (emailSent) message = 'We sent a code to your email. Enter it to verify.';
   else if (smsSent) message = 'We sent a code to your mobile. Enter it to verify.';

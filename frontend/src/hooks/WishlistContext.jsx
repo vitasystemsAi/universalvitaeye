@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useSnackbar } from 'notistack';
 import useAuth from './useAuth';
 import { ROLES } from '../utils/constants';
+import { isSettled, optimistic } from '../utils/optimistic';
 import api, { extractData, getErrorMessage } from '../services/api';
 
 const WishlistContext = createContext(null);
@@ -42,16 +43,30 @@ export const WishlistProvider = ({ children }) => {
 
   const isSaved = useCallback((hostelId) => ids.has(String(hostelId)), [ids]);
 
-  const toggle = useCallback(async (hostelIdOrCode, { currentlySaved } = {}) => {
+  const toggle = useCallback(async (hostelIdOrCode, { currentlySaved, aliases = [] } = {}) => {
     if (!isSeeker) return { ok: false, needLogin: true };
     const key = hostelIdOrCode;
     const saved = currentlySaved != null ? currentlySaved : ids.has(String(key));
     const dropKey = (next, value) => {
       if (value != null && value !== '') next.delete(String(value));
     };
+    // The heart changes on the click. Only the keys this click changed are put back if it fails.
+    const names = [key, ...aliases].filter((value) => value != null && value !== '').map(String);
+    const addNames = (list) => setIds((prev) => new Set([...prev, ...list]));
+    const dropNames = (list) => setIds((prev) => {
+      const next = new Set(prev);
+      list.forEach((value) => next.delete(value));
+      return next;
+    });
     try {
       if (saved) {
-        const { data } = await api.delete(`/wishlists/${encodeURIComponent(key)}`);
+        const had = names.filter((value) => ids.has(value));
+        const { data } = await optimistic({
+          key: 'wishlist',
+          apply: () => dropNames(names),
+          send: () => api.delete(`/wishlists/${encodeURIComponent(key)}`),
+          undo: () => addNames(had),
+        });
         const pack = extractData(data);
         setIds((prev) => {
           const next = new Set(prev);
@@ -68,7 +83,13 @@ export const WishlistProvider = ({ children }) => {
       const body = /^\d+$/.test(String(key))
         ? { hostel_id: Number(key) }
         : { code: String(key) };
-      const { data } = await api.post('/wishlists', body);
+      const { data } = await optimistic({
+        key: 'wishlist',
+        apply: () => addNames([String(key)]),
+        send: () => api.post('/wishlists', body),
+        undo: () => dropNames([String(key)]),
+      });
+      if (!isSettled('wishlist')) return { ok: true, saved: true };
       const pack = extractData(data);
       setIds((prev) => {
         const next = new Set(prev);

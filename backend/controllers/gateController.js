@@ -75,6 +75,8 @@ const assertHostel = async (req, res, hostelId) => {
   return hostel;
 };
 
+const { mapLimit } = require('../utils/mapLimit');
+
 const rosterFor = async (hostel) => {
   const ops = await opsFor(hostel);
   const tenants = await ops.Tenant.findAll({
@@ -174,11 +176,12 @@ exports.overview = async (req, res, next) => {
     const preview = eligibility.can_enable || eligibility.stored
       ? await eyeGate.previewEnable(hostel)
       : { held: 0, allowed: 0, total: 0 };
-    const peopleWithEye = await Promise.all(people.map(async (person) => {
+    const statusOf = await eyeGate.enrollmentStatusesOf(hostel.id);
+    const peopleWithEye = people.map((person) => {
       if (person.person_type !== 'resident') {
         return { ...person, vita_eye: { required: false, enrolled: true, staff_exempt: true } };
       }
-      const status = await eyeGate.enrollmentStatusOf(hostel.id, person.person_id);
+      const status = statusOf(person.person_id);
       const pass = passes.find((row) => row.person_type === 'resident' && Number(row.person_id) === Number(person.person_id) && row.access !== 'removed');
       const flags = eyeGate.flagsOf(pass);
       return {
@@ -194,7 +197,7 @@ exports.overview = async (req, res, next) => {
           ? 'Manual Hold'
           : (person.standing?.state === 'hold' ? 'Rent Hold' : (eligibility.active && !status.enrolled ? 'Vita Eye Pending (Gate Blocked)' : (eligibility.active && status.enrolled ? 'Vita Eye Ready' : null))),
       };
-    }));
+    });
     return success(res, {
       hostel_id: hostel.id,
       hostels: hostelRows,
@@ -328,9 +331,12 @@ exports.faceLogs = async (req, res, next) => {
     });
 
     const people = new Map();
-    for (const [hostelId, rows] of byHostel.entries()) {
-      const hostel = await Hostel.findByPk(hostelId);
-      if (!hostel) continue;
+    const scanHostels = byHostel.size
+      ? await Hostel.findAll({ where: { id: { [Op.in]: [...byHostel.keys()] } } })
+      : [];
+    await mapLimit(scanHostels, async (hostel) => {
+      const hostelId = hostel.id;
+      const rows = byHostel.get(hostelId) || [];
       const ops = await opsFor(hostel);
       const residentIds = rows.filter((row) => row.person_type === 'resident' && row.person_id).map((row) => row.person_id);
       const staffIds = rows.filter((row) => row.person_type === 'staff' && row.person_id).map((row) => row.person_id);
@@ -360,7 +366,7 @@ exports.faceLogs = async (req, res, next) => {
           admin: Boolean(user && ['super_admin', 'owner', 'supervisor'].includes(user.role)),
         });
       });
-    }
+    });
 
     const logs = scans.map((scan) => {
       const key = `${scan.hostel_id}:${scan.person_type}:${scan.person_id}`;
@@ -648,7 +654,7 @@ exports.myStanding = async (req, res, next) => {
 
 exports.readerActivity = async (req, res, next) => {
   try {
-    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { getModelsForHostels } = require('../helpers/hostelContext');
     const { hostelIdsFor } = require('../helpers/hostelAccess');
     const owned = await hostelIdsFor(req);
     const hostelIds = owned || [];
@@ -666,8 +672,10 @@ exports.readerActivity = async (req, res, next) => {
       list.push(scan);
       byHostel.set(scan.hostel_id, list);
     });
-    for (const [hostelId, rows] of byHostel.entries()) {
-      const ctx = await getModelsForHostel(hostelId);
+    const scanEntries = [...byHostel.entries()];
+    const contexts = await getModelsForHostels(scanEntries.map(([hostelId]) => hostelId));
+    await mapLimit(scanEntries, async ([, rows], index) => {
+      const ctx = contexts[index];
       const pins = [...new Set(rows.map((scan) => Number(scan.pin)).filter((pin) => pin > 0))];
       const tenants = pins.length && ctx.models.Tenant
         ? await ctx.models.Tenant.findAll({
@@ -704,7 +712,7 @@ exports.readerActivity = async (req, res, next) => {
           created_at: scan.scanned_at,
         });
       });
-    }
+    });
     logs.sort((a, b) => b.id - a.id);
     return success(res, { logs: logs.slice(0, 30) });
   } catch (err) {

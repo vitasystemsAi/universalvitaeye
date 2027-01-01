@@ -2,7 +2,7 @@
  * BIC-029 — schedule physical or video visit. Never holds a bed.
  */
 const dayjs = require('dayjs');
-const { Op } = require('sequelize');
+const { Op, fn, col } = require('sequelize');
 const {
   Hostel, ListingVisitSlot, ListingVisit, ListingProjection, User, SupervisorHostel,
 } = require('../models');
@@ -50,8 +50,25 @@ const bookedCount = async (slotId) => ListingVisit.count({
   where: { slot_id: slotId, status: { [Op.in]: ACTIVE_BOOKING } },
 });
 
-const serializeSlot = async (slot, { withRemaining = true } = {}) => {
-  const booked = withRemaining ? await bookedCount(slot.id) : 0;
+/** Bookings per slot, in one query. */
+const bookedCounts = async (slots) => {
+  if (!slots.length) return new Map();
+  const rows = await ListingVisit.findAll({
+    where: { slot_id: { [Op.in]: slots.map((slot) => slot.id) }, status: { [Op.in]: ACTIVE_BOOKING } },
+    attributes: ['slot_id', [fn('COUNT', col('id')), 'n']],
+    group: ['slot_id'],
+    raw: true,
+  });
+  return new Map(rows.map((row) => [Number(row.slot_id), Number(row.n)]));
+};
+
+const serializeSlots = async (slots) => {
+  const counts = await bookedCounts(slots);
+  return Promise.all(slots.map((slot) => serializeSlot(slot, { bookedKnown: counts.get(Number(slot.id)) || 0 })));
+};
+
+const serializeSlot = async (slot, { withRemaining = true, bookedKnown } = {}) => {
+  const booked = bookedKnown ?? (withRemaining ? await bookedCount(slot.id) : 0);
   const capacity = Number(slot.capacity) || 1;
   return {
     id: slot.id,
@@ -127,7 +144,7 @@ const listOwnerSlots = async (user, hostelId) => {
     order: [['starts_at', 'ASC']],
   });
   return {
-    items: await Promise.all(slots.map((slot) => serializeSlot(slot))),
+    items: await serializeSlots(slots),
     holds_bed: false,
   };
 };
@@ -214,11 +231,7 @@ const listPublicSlots = async (idOrCode) => {
     order: [['starts_at', 'ASC']],
     limit: 40,
   });
-  const items = [];
-  for (const slot of slots) {
-    const row = await serializeSlot(slot);
-    if (row.remaining > 0) items.push(row);
-  }
+  const items = (await serializeSlots(slots)).filter((row) => row.remaining > 0);
   return { hostel_id: hostel.id, code: hostel.code, items, holds_bed: false };
 };
 

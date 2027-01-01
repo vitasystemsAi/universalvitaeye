@@ -16,6 +16,7 @@ import VitaEyeLinkStatus, { linkIsLive } from '../../components/vitaeye/VitaEyeL
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
+import { optimistic, patchRow } from '../../utils/optimistic';
 
 const HostelVitaEyePage = () => {
   const { id } = useParams();
@@ -42,7 +43,6 @@ const HostelVitaEyePage = () => {
   const [watchReason, setWatchReason] = useState('');
   const [watchLabel, setWatchLabel] = useState('');
   const [savingWatch, setSavingWatch] = useState(false);
-  const [acking, setAcking] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [erasing, setErasing] = useState(false);
   const [linkHealth, setLinkHealth] = useState(null);
@@ -179,15 +179,18 @@ const HostelVitaEyePage = () => {
   };
 
   const ackEvent = async (eventId) => {
-    setAcking(eventId);
+    const show = (value) => setStatus((prev) => (prev
+      ? { ...prev, events: patchRow(prev.events || [], eventId, { acked_at: value }) } : prev));
     try {
-      await api.post(`/hostels/${id}/vita-eye/events/${eventId}/ack`, { note: 'not a match' });
+      await optimistic({
+        key: `eye-event-${eventId}`,
+        apply: () => show(new Date().toISOString()),
+        send: () => api.post(`/hostels/${id}/vita-eye/events/${eventId}/ack`, { note: 'not a match' }),
+        undo: () => show(null),
+      });
       enqueueSnackbar('Marked not a match', { variant: 'info' });
-      await load();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setAcking(null);
     }
   };
 
@@ -448,6 +451,8 @@ const HostelVitaEyePage = () => {
                     {row.still_url ? (
                       <Box
                         component="img"
+                        loading="lazy"
+                        decoding="async"
                         src={getMediaUrl(row.still_url)}
                         alt=""
                         sx={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 1, bgcolor: 'action.hover' }}
@@ -562,7 +567,7 @@ const HostelVitaEyePage = () => {
               ) : watchlist.map((row) => (
                 <Box key={row.id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
                   {row.still_url ? (
-                    <Box component="img" src={getMediaUrl(row.still_url)} alt="" sx={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 1 }} />
+                    <Box component="img" loading="lazy" decoding="async" src={getMediaUrl(row.still_url)} alt="" sx={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 1 }} />
                   ) : null}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography fontWeight={650} noWrap>{row.label || 'Blocked'}</Typography>
@@ -594,7 +599,7 @@ const HostelVitaEyePage = () => {
               ) : events.map((row) => (
                 <Box key={row.id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
                   {row.still_url ? (
-                    <Box component="img" src={getMediaUrl(row.still_url)} alt="" sx={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 1 }} />
+                    <Box component="img" loading="lazy" decoding="async" src={getMediaUrl(row.still_url)} alt="" sx={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 1 }} />
                   ) : null}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Chip size="small" color={eventColor(row.label)} label={row.label_text} sx={{ mr: 1 }} />
@@ -604,7 +609,7 @@ const HostelVitaEyePage = () => {
                     </Typography>
                   </Box>
                   {!row.acked_at && (
-                    <Button size="small" disabled={acking === row.id} onClick={() => ackEvent(row.id)}>
+                    <Button size="small" onClick={() => ackEvent(row.id)}>
                       Not a match
                     </Button>
                   )}

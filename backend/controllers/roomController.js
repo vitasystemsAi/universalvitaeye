@@ -52,8 +52,10 @@ const resolveRoom = async (req, roomId, include = () => []) => {
   }
   const { contextsFor } = require('../helpers/deskDb');
   const contexts = await contextsFor(req);
-  for (const ctx of contexts) {
-    const branchRoom = await ctx.models.Room.findByPk(roomId, { include: include(ctx.models) });
+  const { mapLimit } = require('../utils/mapLimit');
+  const found = await mapLimit(contexts, (ctx) => ctx.models.Room.findByPk(roomId, { include: include(ctx.models) }));
+  for (const [index, ctx] of contexts.entries()) {
+    const branchRoom = found[index];
     if (branchRoom) {
       const hostel = ctx.hostel || await Hostel.findByPk(branchRoom.hostel_id);
       if (!(await canAccessHostel(req, hostel))) return { status: 403, message: 'Forbidden' };
@@ -286,9 +288,11 @@ exports.getAll = async (req, res, next) => {
       }
       const merged = [];
       let occupancy = { rooms: 0, beds: 0, occupied: 0, vacant: 0, staying: 0 };
-      for (const id of targetIds) {
-        const ctx = await getModelsForHostel(id);
-        if (!ctx.hostel || ctx.hostel.status === 'pending_approval') continue;
+      const { mapLimit } = require('../utils/mapLimit');
+      const contexts = (await require('../helpers/hostelContext').getModelsForHostels(targetIds))
+        .filter((ctx) => ctx.hostel && ctx.hostel.status !== 'pending_approval');
+      const perPg = await mapLimit(contexts, async (ctx) => {
+        const id = Number(ctx.hostel.id);
         const where = applyRoomFilters(ctx.isolated ? {} : { hostel_id: id }, req.query);
         const rows = await ctx.models.Room.findAll({
           where,
@@ -299,13 +303,16 @@ exports.getAll = async (req, res, next) => {
           ],
           order: roomOrder(req.query),
         });
+        return { ctx, rows, live: await liveOccupancy(ctx, id) };
+      });
+      perPg.forEach(({ ctx, rows, live }) => {
         rows.forEach((row) => {
           const json = row.toJSON();
           json.hostel = { id: ctx.hostel.id, name: ctx.hostel.name, database_name: ctx.databaseName };
           merged.push(json);
         });
-        occupancy = addOccupancy(occupancy, await liveOccupancy(ctx, id));
-      }
+        occupancy = addOccupancy(occupancy, live);
+      });
       merged.sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
       const pageRows = merged.slice(offset, offset + limit);
       return paginated(res, await withDeactivatedBy(pageRows), {

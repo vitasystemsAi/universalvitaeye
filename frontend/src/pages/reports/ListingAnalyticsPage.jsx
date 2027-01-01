@@ -7,6 +7,7 @@ import {
   Box, Card, CardContent, Chip, MenuItem, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import ThreeSixtyIcon from '@mui/icons-material/ThreeSixty';
@@ -154,6 +155,7 @@ const ListingAnalyticsPage = () => {
               {hostels.length === 0 ? (
                 <Typography color="text.secondary">No hostels in this account.</Typography>
               ) : (
+                <TableScroll>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -182,6 +184,7 @@ const ListingAnalyticsPage = () => {
                     ))}
                   </TableBody>
                 </Table>
+                </TableScroll>
               )}
             </CardContent>
           </Card>

@@ -20,7 +20,7 @@ import MoveInKycDialog from '../../components/tenants/MoveInKycDialog';
 import { formatCurrency, getMediaUrl } from '../../utils/constants';
 import { noticePeriodLabel } from '../../utils/noticePeriod';
 import DateField from '../../components/common/DateField';
-import { hostelLogoSrc, demoImage, personPhotoSrc } from '../../utils/demoImages';
+import { hostelLogoSrc, demoImage, personPhotoSrc, useStandIn } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { seekerListingState } from '../../utils/seekerListing';
 import useAuth from '../../hooks/useAuth';
@@ -73,7 +73,7 @@ const Fact = ({ label, value }) => (
     <Typography variant="caption" color="text.secondary" display="block">
       {label}
     </Typography>
-    <Typography fontWeight={650} fontSize="0.92rem">
+    <Typography fontWeight={650} fontSize="0.92rem" sx={{ overflowWrap: 'anywhere' }}>
       {value || '—'}
     </Typography>
   </Box>
@@ -402,6 +402,7 @@ const HostelViewPage = () => {
               component="img"
               src={getMediaUrl(hostel.logo) || demoImage('exterior', hostel.id)}
               alt={hostel.name}
+              onError={(event) => useStandIn(event, 'exterior', hostel.id)}
               sx={{ width: '100%', height: 140, objectFit: 'cover', display: 'block' }}
             />
             <CardContent sx={{ p: 2 }}>
@@ -444,7 +445,7 @@ const HostelViewPage = () => {
                 {address || 'Address not added'}
               </Typography>
 
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 2 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1, mb: 2 }}>
                 <Stat label="Floors" value={summary.floors || 0} />
                 <Stat label="Rooms" value={summary.rooms || 0} hint={`${summary.occupiedRooms || 0} occupied`} />
                 <Stat label="Beds" value={summary.beds || 0} hint={`${occupancy}% filled`} />
@@ -452,7 +453,7 @@ const HostelViewPage = () => {
                 <Stat label="Tenants" value={tenantCount} />
               </Box>
 
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
                 <Fact label="Area" value={hostel.area} />
                 <Fact label="Guest gender" value={hostel.gender_policy === 'male' ? 'Men' : hostel.gender_policy === 'female' ? 'Women' : 'Unisex / co-ed'} />
                 <Fact label="Capacity" value={hostel.capacity} />
@@ -859,7 +860,7 @@ const HostelViewPage = () => {
                   <Typography variant="body2" color="text.secondary">
                     Bed {bedAction.bed.bed_number} leaves Room {bedAction.room.room_number} and is added to the room you pick.
                   </Typography>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: '1.2fr 0.7fr 1fr', gap: 1 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1.2fr 0.7fr 1fr' }, gap: 1 }}>
                     <TextField
                       select
                       size="small"
@@ -999,7 +1000,7 @@ const HostelViewPage = () => {
                   </Typography>
                 )}
                 {!bedDialog.loading && occupant && (
-                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
                     <Fact label="Phone" value={occupantUser?.phone || occupant.alternate_phone} />
                     <Fact label="Email" value={occupantUser?.email} />
                     <Fact label="Gender" value={occupant.gender} />

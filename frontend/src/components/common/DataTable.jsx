@@ -38,6 +38,7 @@ const DataTable = ({
     return <LoadingSkeleton variant="table" rows={rowsPerPage} />;
   }
 
+  // Actions stay pinned on wide screens only. On a phone the pinned column covered the data under it.
   const hasActions = showActions && (onView || onEdit || onDelete || customActions || endActions || primaryAction);
 
   return (
@@ -101,7 +102,7 @@ const DataTable = ({
                   sx={{
                     fontWeight: 700,
                     whiteSpace: 'nowrap',
-                    ...(stickyActions ? { position: 'sticky', right: 0, zIndex: 3 } : {}),
+                    ...(stickyActions ? { right: { xs: 'auto', md: 0 }, zIndex: { md: 3 } } : {}),
                     minWidth: actionsMinWidth,
                     bgcolor: alpha(brand.navy, 0.06),
                     color: brand.ink,
@@ -148,7 +149,7 @@ const DataTable = ({
                     </TableCell>
                   ))}
                   {hasActions && (
-                    <TableCell align="right" sx={{ whiteSpace: 'normal', minWidth: actionsMinWidth, ...(stickyActions ? { position: 'sticky', right: 0, bgcolor: '#fff', zIndex: 1 } : {}) }}>
+                    <TableCell align="right" sx={{ whiteSpace: 'normal', minWidth: actionsMinWidth, ...(stickyActions ? { position: { md: 'sticky' }, right: { md: 0 }, bgcolor: '#fff', zIndex: { md: 1 } } : {}) }}>
                       {row.read_only ? (
                         <Typography variant="caption" sx={{ color: alpha(brand.navy, 0.62), fontWeight: 650 }}>
                           Live database

@@ -18,6 +18,7 @@ import { hostelLogoSrc } from '../../utils/demoImages';
 import { seekerListingState } from '../../utils/seekerListing';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 import DateField from '../../components/common/DateField';
+import { optimistic, patchRow, unpatchRow } from '../../utils/optimistic';
 
 const HostelListPage = () => {
   const navigate = useNavigate();
@@ -42,7 +43,6 @@ const HostelListPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlStatus]);
   const [statusTarget, setStatusTarget] = useState(null);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [holdTarget, setHoldTarget] = useState(null);
   const [featuresTarget, setFeaturesTarget] = useState(null);
   const [featuresDraft, setFeaturesDraft] = useState({ ...DEFAULT_HOSTEL_FEATURES });
@@ -60,8 +60,8 @@ const HostelListPage = () => {
 
   const canManage = isOwner || isSuperAdmin;
 
-  const fetchHostels = useCallback(async () => {
-    setLoading(true);
+  const fetchHostels = useCallback(async ({ quiet } = {}) => {
+    if (!quiet) setLoading(true);
     try {
       const endpoint = isSuperAdmin ? '/super-admin/hostels' : '/hostels';
       const { data } = await api.get(endpoint, {
@@ -84,16 +84,21 @@ const HostelListPage = () => {
   const handleSetActive = async () => {
     if (!statusTarget) return;
     const nextStatus = statusTarget.status === 'active' ? 'inactive' : 'active';
-    setUpdatingStatus(true);
+    const hostel = statusTarget;
     try {
-      await api.put(`/hostels/${statusTarget.id}`, { status: nextStatus });
+      await optimistic({
+        key: `hostel-${hostel.id}`,
+        apply: () => {
+          setStatusTarget(null);
+          setRows((prev) => patchRow(prev, hostel.id, { status: nextStatus }));
+        },
+        send: () => api.put(`/hostels/${hostel.id}`, { status: nextStatus }),
+        undo: () => setRows((prev) => unpatchRow(prev, hostel, { status: nextStatus })),
+      });
       enqueueSnackbar(nextStatus === 'active' ? 'Hostel set to active' : 'Hostel set to inactive', { variant: 'success' });
-      setStatusTarget(null);
-      fetchHostels();
+      fetchHostels({ quiet: true });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setUpdatingStatus(false);
     }
   };
 
@@ -467,7 +472,6 @@ const HostelListPage = () => {
         }
         confirmLabel={statusTarget?.status === 'active' ? 'Deactivate' : 'Set active'}
         severity={statusTarget?.status === 'active' ? 'warning' : 'info'}
-        loading={updatingStatus}
         onConfirm={handleSetActive}
         onCancel={() => setStatusTarget(null)}
       />

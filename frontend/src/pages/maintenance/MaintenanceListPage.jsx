@@ -16,6 +16,7 @@ import TicketDialog from './TicketDialog';
 import NewTicketDialog from './NewTicketDialog';
 import ServicePlansDialog from './ServicePlansDialog';
 import { STAGE_COLORS, STAGE_FILTERS, STAGE_LABELS } from './ticketRules';
+import { optimistic, patchRow, unpatchRow } from '../../utils/optimistic';
 
 const MaintenanceListPage = () => {
   const { enqueueSnackbar } = useSnackbar();
@@ -40,8 +41,8 @@ const MaintenanceListPage = () => {
     api.get('/hostels', { params: { limit: 100 } }).then(({ data }) => setHostels(extractPaginated(data).data || [])).catch(() => {});
   }, [canManage]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ quiet } = {}) => {
+    if (!quiet) setLoading(true);
     try {
       const { data } = await api.get('/maintenance/tickets', {
         params: { page: page + 1, limit: rowsPerPage, stage, kind: kind || undefined, search: search || undefined },
@@ -61,6 +62,23 @@ const MaintenanceListPage = () => {
 
   const choose = (setter) => (value) => { setter(value); setPage(0); };
   const onSearch = useCallback((value) => { setSearch(value); setPage(0); }, [setPage]);
+  const quickChange = async (ticket, patch, send) => {
+    try {
+      const { data } = await optimistic({
+        key: `ticket-${ticket.key}`,
+        apply: () => {
+          setSelected(null);
+          setRows((prev) => patchRow(prev, ticket.key, patch, 'key'));
+        },
+        send,
+        undo: () => setRows((prev) => unpatchRow(prev, ticket, patch, 'key')),
+      });
+      enqueueSnackbar(data?.message || 'Saved', { variant: 'success' });
+      load({ quiet: true });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    }
+  };
   const saved = () => { setSelected(null); setAdding(false); load(); };
 
   const columns = [
@@ -130,7 +148,7 @@ const MaintenanceListPage = () => {
         onPageChange={setPage} onRowsPerPageChange={choose(setRowsPerPage)} showActions={false} emptyMessage="No tickets here"
       />
 
-      <TicketDialog ticket={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={saved} />
+      <TicketDialog ticket={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={saved} onQuickChange={quickChange} />
       <NewTicketDialog open={adding} hostels={hostels} onClose={() => setAdding(false)} onSaved={saved} />
       <ServicePlansDialog open={plansOpen} hostels={hostels} onClose={() => { setPlansOpen(false); load(); }} />
     </Box>
