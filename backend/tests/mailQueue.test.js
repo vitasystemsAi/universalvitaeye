@@ -1,7 +1,7 @@
 const { enqueue, flush, pendingCount, resetQueue, setSender } = require('../services/mailQueue');
 const { sendSms, isConfigured } = require('../services/smsService');
 
-describe('mail queue', () => {
+describe('SMS queue', () => {
   afterEach(async () => {
     resetQueue();
     setSender(null);
@@ -11,10 +11,10 @@ describe('mail queue', () => {
     let n = 0;
     setSender(async () => {
       n += 1;
-      if (n < 3) throw new Error('smtp down');
+      if (n < 3) throw new Error('provider down');
       return { success: true };
     });
-    enqueue({ channel: 'email', to: 'a@test.local', subject: 'Rent due', html: '<p>x</p>' });
+    enqueue({ channel: 'sms', to: '9876500002', subject: 'Rent due' });
     await flush();
     expect(n).toBe(3);
     expect(pendingCount()).toBe(0);
@@ -24,18 +24,26 @@ describe('mail queue', () => {
     let n = 0;
     setSender(async () => {
       n += 1;
-      throw new Error('smtp down');
+      throw new Error('provider down');
     });
     enqueue({
-      channel: 'email',
-      to: 'a@test.local',
+      channel: 'sms',
+      to: '9876500002',
       subject: 'Complaint assigned',
-      html: '<p>x</p>',
       maxAttempts: 2,
     });
     await flush();
     expect(n).toBe(2);
     expect(pendingCount()).toBe(0);
+  });
+
+  test('never queues email: email is for OTPs only', async () => {
+    const sent = [];
+    setSender(async (job) => { sent.push(job); });
+    enqueue({ channel: 'email', to: 'a@test.local', subject: 'Rent due' });
+    enqueue({ to: 'a@test.local', subject: 'Rent due' });
+    await flush();
+    expect(sent).toHaveLength(0);
   });
 
   test('skips SMS until a provider key is set', async () => {

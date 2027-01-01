@@ -6,18 +6,18 @@ exports.getByRoom = async (req, res, next) => {
   try {
     const { contextsFor } = require('../helpers/deskDb');
     const contexts = await contextsFor(req);
-    for (const ctx of contexts) {
-      if (!ctx.models.Bed) continue;
-      const beds = await ctx.models.Bed.findAll({
+    const { mapLimit } = require('../utils/mapLimit');
+    const found = await mapLimit(contexts, async (ctx) => {
+      if (!ctx.models.Bed) return [];
+      return ctx.models.Bed.findAll({
         where: { room_id: req.params.roomId },
         include: [
           { model: ctx.models.Room, as: 'room', attributes: ['id', 'room_number'], required: false },
           { model: ctx.models.Tenant, as: 'currentTenant', attributes: ['id', 'full_name'], required: false },
         ],
       });
-      if (beds.length) return success(res, beds);
-    }
-    return success(res, []);
+    });
+    return success(res, found.find((beds) => beds.length) || []);
   } catch (err) {
     next(err);
   }

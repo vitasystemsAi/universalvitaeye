@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Avatar, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent,
   DialogTitle, LinearProgress, TextField, Typography,
 } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
@@ -13,6 +13,7 @@ import api, { extractData, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
 import { visibleOverrideReason } from '../../utils/displayCopy';
+import LazyAvatar from '../common/LazyAvatar';
 
 const RULES = [
   { key: 'exterior', label: 'Outside' },
@@ -185,7 +186,7 @@ const PublishChecklist = ({ hostelId, reloadToken, variant = 'hostel' }) => {
                 label={label}
                 color={color}
                 variant={row.ok ? 'filled' : 'outlined'}
-                avatar={thumb ? <Avatar src={getMediaUrl(thumb)} alt="" /> : undefined}
+                avatar={thumb ? <LazyAvatar src={getMediaUrl(thumb)} alt="" /> : undefined}
                 {...(href ? { component: RouterLink, to: href, clickable: true } : {})}
               />
             );

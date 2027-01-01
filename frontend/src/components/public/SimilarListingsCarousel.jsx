@@ -13,7 +13,8 @@ const SimilarListingsCarousel = ({ idOrSlug, preview }) => {
   const [items, setItems] = useState([]);
 
   useEffect(() => {
-    if (!idOrSlug || preview) {
+    // rds- listings come from another database, where the API has no similar list.
+    if (!idOrSlug || preview || String(idOrSlug).startsWith('rds-')) {
       setItems([]);
       return undefined;
     }
@@ -72,6 +73,8 @@ const SimilarListingsCarousel = ({ idOrSlug, preview }) => {
             >
               <Box
                 component="img"
+                loading="lazy"
+                decoding="async"
                 src={cover}
                 alt=""
                 onError={(event) => { event.currentTarget.src = demoImage('exterior', item.id); }}

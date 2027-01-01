@@ -14,10 +14,13 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import dayjs from 'dayjs';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { setNotifications, markNotificationRead, markAllNotificationsRead } from '../../redux/slices/uiSlice';
+import {
+  setNotifications, markNotificationRead, markAllNotificationsRead, restoreUnread,
+} from '../../redux/slices/uiSlice';
 import useAuth from '../../hooks/useAuth';
 import { brand } from '../../styles/theme';
 import { withDemo } from '../../utils/constants';
+import { optimistic } from '../../utils/optimistic';
 
 const noticeData = (row) => {
   const raw = row?.data;
@@ -167,25 +170,32 @@ const NotificationBell = ({
 
   const markRead = async (row) => {
     if (row.is_read) return;
-    try {
-      await api.patch(`/settings/notifications/${row.id}/read`);
-      dispatch(markNotificationRead(row.id));
-    } catch {
-      /* the row stays unread if the request fails */
-    }
+    await optimistic({
+      key: 'notifications',
+      apply: () => dispatch(markNotificationRead(row.id)),
+      send: () => api.patch(`/settings/notifications/${row.id}/read`),
+      undo: () => dispatch(restoreUnread({ ids: [row.id], count: 1 })),
+    }).catch(() => { /* the row goes back to unread */ });
   };
 
   const markAll = async () => {
+    const ids = items.filter((row) => !row.is_read).map((row) => row.id);
+    const count = unreadCount;
+    setError('');
     try {
-      await api.patch('/settings/notifications/read-all');
-      dispatch(markAllNotificationsRead());
+      await optimistic({
+        key: 'notifications',
+        apply: () => dispatch(markAllNotificationsRead()),
+        send: () => api.patch('/settings/notifications/read-all'),
+        undo: () => dispatch(restoreUnread({ ids, count })),
+      });
     } catch (err) {
       setError(getErrorMessage(err));
     }
   };
 
-  const openRow = async (row) => {
-    await markRead(row);
+  const openRow = (row) => {
+    markRead(row);
     const to = actionHref(row, user?.role);
     setAnchor(null);
     if (to) navigate(withDemo(to));
@@ -236,7 +246,7 @@ const NotificationBell = ({
         <Tabs
           value={tab}
           onChange={(_, value) => setTab(value)}
-          sx={{ px: 1, minHeight: 40, '& .MuiTab-root': { minHeight: 40, fontWeight: 700, color: alpha(brand.navy, 0.55) }, '& .Mui-selected': { color: `${brand.navy} !important` }, '& .MuiTabs-indicator': { bgcolor: brand.greenText } }}
+          sx={{ px: 1, minHeight: 44, '& .MuiTab-root': { minHeight: 44, fontWeight: 700, color: alpha(brand.navy, 0.55) }, '& .Mui-selected': { color: `${brand.navy} !important` }, '& .MuiTabs-indicator': { bgcolor: brand.greenText } }}
         >
           <Tab value="all" label="All" />
           <Tab value="unread" label={unreadCount ? `Unread ${unreadCount}` : 'Unread'} />

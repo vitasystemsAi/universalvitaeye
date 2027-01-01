@@ -22,13 +22,20 @@ const run = async () => {
     limit: 500,
   });
 
+  const byId = async (Model, ids) => {
+    const wanted = [...new Set(ids.filter(Boolean))];
+    const rows = wanted.length ? await Model.findAll({ where: { id: wanted } }) : [];
+    return new Map(rows.map((row) => [Number(row.id), row]));
+  };
+  const tenants = await byId(Tenant, docs.map((doc) => doc.tenant_id));
+  const hostels = await byId(Hostel, [...tenants.values()].map((tenant) => tenant.hostel_id));
+  const owners = await byId(User, [...hostels.values()].map((hostel) => hostel.owner_id));
+
   let alerts = 0;
   for (const doc of docs) {
-    const tenant = await Tenant.findByPk(doc.tenant_id);
-    if (!tenant) continue;
-    const hostel = await Hostel.findByPk(tenant.hostel_id);
-    if (!hostel) continue;
-    const owner = await User.findByPk(hostel.owner_id);
+    const tenant = tenants.get(Number(doc.tenant_id));
+    const hostel = tenant && hostels.get(Number(tenant.hostel_id));
+    const owner = hostel && owners.get(Number(hostel.owner_id));
     if (!owner) continue;
     const expired = String(doc.expiry_date) < today;
     const title = expired

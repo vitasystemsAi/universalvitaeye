@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import {
   Box, TextField, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, Autocomplete, Avatar, Button, Grid, CircularProgress, Stack, Typography,
+  Alert, Autocomplete, Button, Grid, CircularProgress, Stack, Typography,
 } from '@mui/material';
 import { useForm, Controller } from 'react-hook-form';
 import { useSnackbar } from 'notistack';
@@ -16,6 +16,7 @@ import api, { extractData, extractPaginated, getErrorMessage } from '../../servi
 import { DEFAULT_PAGE_SIZE, getMediaUrl } from '../../utils/constants';
 import { bindPhone } from '../../utils/phoneInput';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
+import LazyAvatar from '../../components/common/LazyAvatar';
 
 const STATUS_LABELS = { pending: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', checked_in: 'Inside', checked_out: 'Left' };
 
@@ -163,7 +164,7 @@ const VisitorListPage = () => {
       headerName: 'Name',
       renderCell: ({ row }) => (
         <Stack direction="row" spacing={1} alignItems="center">
-          {row.photo && <Avatar src={getMediaUrl(row.photo)} alt="" sx={{ width: 32, height: 32 }} />}
+          {row.photo && <LazyAvatar src={getMediaUrl(row.photo)} alt="" sx={{ width: 32, height: 32 }} />}
           <span>{row.name || '—'}</span>
         </Stack>
       ),

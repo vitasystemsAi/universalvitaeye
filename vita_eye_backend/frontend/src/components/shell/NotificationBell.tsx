@@ -4,7 +4,8 @@ import { Bell, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/components/ui/cn';
-import { api } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { api, errorMessage } from '@/lib/api';
 import { fmtRelative } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useSocketEvent } from '@/lib/socket';
@@ -15,6 +16,7 @@ export function NotificationBell() {
   const ref = useRef<HTMLDivElement>(null);
   const { data, raw, reload, setData } = useApi<AppNotification[]>('/notifications', { pageSize: 8 });
   const [unread, setUnread] = useState(0);
+  const notify = useToast();
 
   useEffect(() => {
     if (typeof raw?.unread === 'number') setUnread(raw.unread);
@@ -38,16 +40,32 @@ export function NotificationBell() {
   }, [open]);
 
   async function markAll() {
-    await api.post('/notifications/read-all');
+    const ids = new Set((data ?? []).filter((n) => !n.readAt).map((n) => n.id));
+    const count = unread;
+    const now = new Date().toISOString();
     setUnread(0);
-    void reload();
+    setData((prev) => (prev ?? []).map((n) => (n.readAt ? n : { ...n, readAt: now })));
+    try {
+      await api.post('/notifications/read-all');
+      void reload();
+    } catch (err) {
+      setUnread((u) => u + count);
+      setData((prev) => (prev ?? []).map((n) => (ids.has(n.id) ? { ...n, readAt: null } : n)));
+      notify('error', 'Could not mark as read', errorMessage(err));
+    }
   }
 
   async function markOne(n: AppNotification) {
     if (n.readAt) return;
-    await api.post(`/notifications/${n.id}/read`).catch(() => undefined);
+    const show = (readAt: string | null) => setData((prev) => (prev ?? []).map((x) => (x.id === n.id ? { ...x, readAt } : x)));
     setUnread((u) => Math.max(0, u - 1));
-    setData((prev) => (prev ?? []).map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
+    show(new Date().toISOString());
+    try {
+      await api.post(`/notifications/${n.id}/read`);
+    } catch {
+      setUnread((u) => u + 1);
+      show(null);
+    }
   }
 
   return (

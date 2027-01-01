@@ -178,6 +178,7 @@ app.use('/api/visitors', visitorRoutes);
 app.use('/api/complaints', complaintRoutes);
 app.use('/api/maintenance', maintenanceRoutes);
 app.use('/api/notices', noticeRoutes);
+app.use('/api/login-popups', require('./routes/loginPopupRoutes'));
 app.use('/api/staff', staffRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/beds', bedRoutes);

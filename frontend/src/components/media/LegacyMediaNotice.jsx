@@ -24,6 +24,8 @@ const LegacyMediaNotice = ({ images, kind = 'hostel' }) => {
           <Box
             key={src}
             component="img"
+            loading="lazy"
+            decoding="async"
             src={getMediaUrl(src)}
             alt="Uncategorised property photo"
             sx={{ width: 88, height: 64, objectFit: 'cover', borderRadius: 1, flexShrink: 0 }}

@@ -10,6 +10,7 @@ import AppThemeProvider from './providers/AppThemeProvider';
 import ScrollToTop from './components/layout/ScrollToTop';
 import TermsConsent from './components/legal/TermsConsent';
 import IdleLogout from './components/auth/IdleLogout';
+import LoginPopups from './components/popups/LoginPopups';
 import authStorage from './utils/authStorage';
 import { isStaffSession } from './utils/staffSession';
 
@@ -52,6 +53,7 @@ const SuperAdminPlansPage = lazy(() => import('./pages/super-admin/PlansPage'));
 const SuperAdminSubscriptionsPage = lazy(() => import('./pages/super-admin/SubscriptionsPage'));
 const SuperAdminVitaEyePage = lazy(() => import('./pages/super-admin/VitaEyeQueuePage'));
 const SuperAdminLogsPage = lazy(() => import('./pages/super-admin/ApplicationLogsPage'));
+const SuperAdminPopupsPage = lazy(() => import('./pages/super-admin/PopupMessagesPage'));
 const SuperAdminOperationsPage = lazy(() => import('./pages/super-admin/OperationsPage'));
 const RoomListPage = lazy(() => import('./pages/rooms/RoomListPage'));
 const RoomFormPage = lazy(() => import('./pages/rooms/RoomFormPage'));
@@ -166,7 +168,7 @@ const deskRoutes = (prefix) => [
   <Route key={`${prefix}/dashboard/super-admin`} path={`${prefix}/dashboard/super-admin`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminDashboard /></ProtectedRoute>} />,
   <Route key={`${prefix}/dashboard/owner/today`} path={`${prefix}/dashboard/owner/today`} element={<ProtectedRoute roles={['owner']}><OwnerToday /></ProtectedRoute>} />,
   <Route key={`${prefix}/dashboard/owner`} path={`${prefix}/dashboard/owner`} element={<ProtectedRoute roles={['owner']}><OwnerDashboard /></ProtectedRoute>} />,
-  <Route key={`${prefix}/dashboard/supervisor`} path={`${prefix}/dashboard/supervisor`} element={<ProtectedRoute roles={['owner', 'supervisor']}><SupervisorDashboard /></ProtectedRoute>} />,
+  <Route key={`${prefix}/dashboard/supervisor`} path={`${prefix}/dashboard/supervisor`} element={<ProtectedRoute roles={['supervisor']}><SupervisorDashboard /></ProtectedRoute>} />,
   <Route key={`${prefix}/dashboard/tenant`} path={`${prefix}/dashboard/tenant`} element={<ProtectedRoute roles={['tenant']}><TenantDashboard /></ProtectedRoute>} />,
   <Route key={`${prefix}/dashboard/staff`} path={`${prefix}/dashboard/staff`} element={<ProtectedRoute roles={['staff']}><StaffDashboard /></ProtectedRoute>} />,
   <Route key={`${prefix}/booking-requests`} path={`${prefix}/booking-requests`} element={<ProtectedRoute roles={['super_admin', 'owner', 'supervisor']}><BookingInboxPage /></ProtectedRoute>} />,
@@ -184,6 +186,7 @@ const deskRoutes = (prefix) => [
   <Route key={`${prefix}/super-admin/vita-eye`} path={`${prefix}/super-admin/vita-eye`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminVitaEyePage /></ProtectedRoute>} />,
   <Route key={`${prefix}/super-admin/logs`} path={`${prefix}/super-admin/logs`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminLogsPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/super-admin/operations`} path={`${prefix}/super-admin/operations`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminOperationsPage /></ProtectedRoute>} />,
+  <Route key={`${prefix}/super-admin/popups`} path={`${prefix}/super-admin/popups`} element={<ProtectedRoute roles={['super_admin']}><SuperAdminPopupsPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms`} path={`${prefix}/rooms`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomListPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms/new`} path={`${prefix}/rooms/new`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomFormPage /></ProtectedRoute>} />,
   <Route key={`${prefix}/rooms/:id/edit`} path={`${prefix}/rooms/:id/edit`} element={<ProtectedRoute roles={['owner', 'supervisor']}><RoomFormPage /></ProtectedRoute>} />,
@@ -217,6 +220,7 @@ const App = () => (
     <ScrollToTop />
     <TermsConsent />
     <IdleLogout />
+    <LoginPopups />
     <Suspense fallback={<PageLoader />}>
       <Routes>
           <Route path="/auth" element={<AuthLayout />}>

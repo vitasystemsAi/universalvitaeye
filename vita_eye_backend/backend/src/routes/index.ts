@@ -14,6 +14,7 @@ import dataExchangeRoutes from './dataExchange.routes';
 import * as dashboard from '../controllers/dashboard.controller';
 import * as settings from '../controllers/settings.controller';
 import * as internal from '../controllers/internal.controller';
+import * as popups from '../controllers/loginPopups.controller';
 import { authenticate, requirePermission } from '../middleware/auth';
 import { requireInternalToken } from '../middleware/internal';
 
@@ -31,6 +32,12 @@ api.use('/evidence', evidenceRouter);
 api.use('/notifications', notificationsRoutes);
 api.use('/premises', premisesRoutes);
 api.use('/data', dataExchangeRoutes);
+
+const popupsRouter = Router();
+popupsRouter.use(authenticate);
+popupsRouter.get('/active', popups.active);
+popupsRouter.get('/:id/image', popups.activeImage);
+api.use('/login-popups', popupsRouter);
 
 const dash = Router();
 dash.use(authenticate, requirePermission('dashboard:view'));

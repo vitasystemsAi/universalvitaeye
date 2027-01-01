@@ -19,36 +19,36 @@ const touchListing = (hostelId) => {
   require('../services/listingProjection').scheduleListingRefresh(hostelId);
 };
 
+const { mapLimit } = require('../utils/mapLimit');
+
+const sumOf = (values) => values.reduce((sum, value) => sum + value, 0);
+
 const countActiveTenants = async (req) => {
   const { liveHostelsFor } = require('../services/liveScope');
   const scope = await liveHostelsFor(req);
   if (scope) {
     const { QueryTypes } = require('sequelize');
-    let total = 0;
-    for (const hostel of scope.hostels) {
+    const counts = await mapLimit(scope.hostels, async (hostel) => {
       const db = String(hostel.database_name || '');
-      if (!/^[A-Za-z0-9_]+$/.test(db)) continue;
+      if (!/^[A-Za-z0-9_]+$/.test(db)) return 0;
       const [row] = await scope.remote.sequelize.query(
         `SELECT COUNT(*) AS n FROM \`${db}\`.tenants WHERE deleted_at IS NULL AND status = 'active'`,
         { type: QueryTypes.SELECT },
       ).catch(() => [{ n: 0 }]);
-      total += Number(row?.n) || 0;
-    }
-    return total;
+      return Number(row?.n) || 0;
+    });
+    return sumOf(counts);
   }
 
   const { listableHostelIds } = require('../helpers/hostelAccess');
-  const { getModelsForHostel } = require('../helpers/hostelContext');
-  const ids = await listableHostelIds(req);
-  let total = 0;
-  for (const id of ids) {
-    const ctx = await getModelsForHostel(id);
-    if (!ctx.hostel || ctx.hostel.status === 'pending_approval' || !ctx.models.Tenant) continue;
-    total += await ctx.models.Tenant.count({
-      where: ctx.isolated ? { status: 'active' } : { hostel_id: id, status: 'active' },
+  const { getModelsForHostels } = require('../helpers/hostelContext');
+  const counts = await mapLimit(await getModelsForHostels(await listableHostelIds(req)), (ctx) => {
+    if (!ctx.hostel || ctx.hostel.status === 'pending_approval' || !ctx.models.Tenant) return 0;
+    return ctx.models.Tenant.count({
+      where: ctx.isolated ? { status: 'active' } : { hostel_id: ctx.hostel.id, status: 'active' },
     });
-  }
-  return total;
+  });
+  return sumOf(counts);
 };
 
 const sumPendingRent = async (req) => {
@@ -56,40 +56,34 @@ const sumPendingRent = async (req) => {
   const scope = await liveHostelsFor(req);
   if (scope) {
     const { QueryTypes } = require('sequelize');
-    let total = 0;
-    for (const hostel of scope.hostels) {
+    const dues = await mapLimit(scope.hostels, async (hostel) => {
       const db = String(hostel.database_name || '');
-      if (!/^[A-Za-z0-9_]+$/.test(db)) continue;
+      if (!/^[A-Za-z0-9_]+$/.test(db)) return 0;
       const [row] = await scope.remote.sequelize.query(
         `SELECT COALESCE(SUM(GREATEST(COALESCE(total_amount, 0) - COALESCE(paid_amount, 0), 0)), 0) AS due
          FROM \`${db}\`.rent_payments
          WHERE deleted_at IS NULL AND status IN ('pending', 'partial', 'overdue')`,
         { type: QueryTypes.SELECT },
       ).catch(() => [{ due: 0 }]);
-      total += Number(row?.due) || 0;
-    }
-    return total;
+      return Number(row?.due) || 0;
+    });
+    return sumOf(dues);
   }
 
   const { listableHostelIds } = require('../helpers/hostelAccess');
-  const { getModelsForHostel } = require('../helpers/hostelContext');
-  const ids = await listableHostelIds(req);
-  let total = 0;
-  for (const id of ids) {
-    const ctx = await getModelsForHostel(id);
-    if (!ctx.hostel || ctx.hostel.status === 'pending_approval' || !ctx.models.RentPayment) continue;
+  const { getModelsForHostels } = require('../helpers/hostelContext');
+  const dues = await mapLimit(await getModelsForHostels(await listableHostelIds(req)), async (ctx) => {
+    if (!ctx.hostel || ctx.hostel.status === 'pending_approval' || !ctx.models.RentPayment) return 0;
     const rows = await ctx.models.RentPayment.findAll({
       where: {
-        ...(ctx.isolated ? {} : { hostel_id: id }),
+        ...(ctx.isolated ? {} : { hostel_id: ctx.hostel.id }),
         status: { [Op.in]: ['pending', 'partial', 'overdue'] },
       },
       attributes: ['total_amount', 'paid_amount'],
     });
-    rows.forEach((row) => {
-      total += Math.max(0, (Number(row.total_amount) || 0) - (Number(row.paid_amount) || 0));
-    });
-  }
-  return total;
+    return sumOf(rows.map((row) => Math.max(0, (Number(row.total_amount) || 0) - (Number(row.paid_amount) || 0))));
+  });
+  return sumOf(dues);
 };
 
 const userPublicAttrs = [
@@ -576,6 +570,39 @@ exports.getUsersByHostel = async (req, res, next) => {
     const listedOwnerIds = new Set();
     const listedUserIds = new Set();
 
+    const hostelIds = hostels.map((hostel) => hostel.id);
+    const allLinks = hostelIds.length ? await SupervisorHostel.findAll({
+      where: { hostel_id: { [Op.in]: hostelIds } },
+      include: [{ model: User, as: 'supervisor', attributes: userPublicAttrs }],
+    }) : [];
+    const peopleByHostel = new Map(await mapLimit(hostels, async (hostel) => {
+      try {
+        const ctx = await getModelsForHostel(hostel);
+        const tenantModel = ctx.models?.Tenant || Tenant;
+        const staffModel = ctx.models?.Staff || Staff;
+        const [tenants, staffRows] = await Promise.all([
+          tenantModel.findAll({
+            where: ctx.isolated ? { status: 'active' } : { hostel_id: hostel.id, status: 'active' },
+            attributes: ['id', 'user_id', 'full_name', 'alternate_phone', 'status'],
+          }),
+          staffModel.findAll({
+            where: ctx.isolated ? {} : { hostel_id: hostel.id },
+            attributes: ['id', 'user_id', 'first_name', 'last_name', 'phone', 'email', 'staff_role', 'status'],
+          }),
+        ]);
+        return [hostel.id, { tenants, staffRows }];
+      } catch {
+        return [hostel.id, { tenants: [], staffRows: [] }];
+      }
+    }));
+    const linkedUserIds = [...new Set([...peopleByHostel.values()]
+      .flatMap(({ tenants, staffRows }) => [...tenants, ...staffRows].map((row) => row.user_id))
+      .filter(Boolean))];
+    const linkedUsers = linkedUserIds.length
+      ? await User.findAll({ where: { id: linkedUserIds }, attributes: userPublicAttrs })
+      : [];
+    const userById = new Map(linkedUsers.map((row) => [row.id, row]));
+
     for (const hostel of hostels) {
       const usersMap = new Map();
 
@@ -585,10 +612,7 @@ exports.getUsersByHostel = async (req, res, next) => {
         usersMap.set(`user-${hostel.owner.id}`, mapUserRow(hostel.owner, { link_role: 'owner' }));
       }
 
-      const supervisorLinks = await SupervisorHostel.findAll({
-        where: { hostel_id: hostel.id },
-        include: [{ model: User, as: 'supervisor', attributes: userPublicAttrs }],
-      });
+      const supervisorLinks = allLinks.filter((link) => Number(link.hostel_id) === Number(hostel.id));
       supervisorLinks.forEach((link) => {
         if (link.supervisor && !usersMap.has(`user-${link.supervisor.id}`)) {
           listedUserIds.add(link.supervisor.id);
@@ -596,31 +620,9 @@ exports.getUsersByHostel = async (req, res, next) => {
         }
       });
 
-      let tenants = [];
-      let staffRows = [];
-      try {
-        const ctx = await getModelsForHostel(hostel);
-        const tenantModel = ctx.models?.Tenant || Tenant;
-        const staffModel = ctx.models?.Staff || Staff;
-        tenants = await tenantModel.findAll({
-          where: ctx.isolated ? { status: 'active' } : { hostel_id: hostel.id, status: 'active' },
-          attributes: ['id', 'user_id', 'full_name', 'alternate_phone', 'status'],
-        });
-        staffRows = await staffModel.findAll({
-          where: ctx.isolated ? {} : { hostel_id: hostel.id },
-          attributes: ['id', 'user_id', 'first_name', 'last_name', 'phone', 'email', 'staff_role', 'status'],
-        });
-      } catch {
-        tenants = [];
-        staffRows = [];
-      }
-      const tenantUserIds = [...new Set(tenants.map((row) => row.user_id).filter(Boolean))];
-      const tenantUsers = tenantUserIds.length
-        ? await User.findAll({ where: { id: tenantUserIds }, attributes: userPublicAttrs })
-        : [];
-      const tenantUserById = new Map(tenantUsers.map((row) => [row.id, row]));
+      const { tenants, staffRows } = peopleByHostel.get(hostel.id);
       tenants.forEach((tenant) => {
-        const account = tenant.user_id ? tenantUserById.get(tenant.user_id) : null;
+        const account = tenant.user_id ? userById.get(tenant.user_id) : null;
         if (account) {
           if (usersMap.has(`user-${account.id}`)) return;
           listedUserIds.add(account.id);
@@ -649,13 +651,8 @@ exports.getUsersByHostel = async (req, res, next) => {
         });
       });
 
-      const staffUserIds = [...new Set(staffRows.map((row) => row.user_id).filter(Boolean))];
-      const staffUsers = staffUserIds.length
-        ? await User.findAll({ where: { id: staffUserIds }, attributes: userPublicAttrs })
-        : [];
-      const staffUserById = new Map(staffUsers.map((row) => [row.id, row]));
       staffRows.forEach((staff) => {
-        const account = staff.user_id ? staffUserById.get(staff.user_id) : null;
+        const account = staff.user_id ? userById.get(staff.user_id) : null;
         if (account) {
           if (usersMap.has(`user-${account.id}`)) return;
           listedUserIds.add(account.id);

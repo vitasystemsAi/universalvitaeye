@@ -352,23 +352,25 @@ const syncHostel = async (hostelId) => {
     const staff = ops.Staff
       ? await ops.Staff.findAll({ where: { status: 'active', bio_id: { [Op.ne]: null } }, attributes: ['id'] })
       : [];
+    const known = devices.length
+      ? await GatePass.findAll({
+        where: { device_id: { [Op.in]: devices.map((device) => device.id) } },
+        attributes: ['device_id', 'person_type', 'person_id'],
+        raw: true,
+      })
+      : [];
+    const hasPass = new Set(known.map((row) => `${row.device_id}:${row.person_type}:${row.person_id}`));
     for (const device of devices) {
       await allowRepeatScans(device);
       for (const tenant of tenants) {
-        const existing = await GatePass.findOne({
-          where: { device_id: device.id, person_type: 'resident', person_id: tenant.id },
-        });
-        if (!existing) {
+        if (!hasPass.has(`${device.id}:resident:${tenant.id}`)) {
           await issuePass({ hostelId, deviceId: device.id, personType: 'resident', personId: tenant.id }).catch((err) => {
             logger.warn(`Gate pass for tenant ${tenant.id} on ${device.serial} skipped: ${err.message}`);
           });
         }
       }
       for (const member of staff) {
-        const existing = await GatePass.findOne({
-          where: { device_id: device.id, person_type: 'staff', person_id: member.id },
-        });
-        if (!existing) {
+        if (!hasPass.has(`${device.id}:staff:${member.id}`)) {
           await issuePass({ hostelId, deviceId: device.id, personType: 'staff', personId: member.id }).catch((err) => {
             logger.warn(`Gate pass for staff ${member.id} on ${device.serial} skipped: ${err.message}`);
           });

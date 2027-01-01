@@ -34,6 +34,7 @@ import { storageErrorForFiles } from '../../utils/mediaUploadErrors';
 import { getMediaUrl } from '../../utils/constants';
 import { brand } from '../../styles/theme';
 import useAuth from '../../hooks/useAuth';
+import { isSettled, optimistic, patchRow, unpatchRow } from '../../utils/optimistic';
 
 const TABS = {
   outside: {
@@ -447,13 +448,60 @@ const HostelMediaPage = () => {
     }
   };
 
+  // Every change here is already on screen, so reload quietly and only after the last one is saved.
+  const mediaKey = `media-${id}`;
+  const refreshMedia = () => {
+    if (isSettled(mediaKey)) load().catch(() => {});
+  };
+
+  /** Shows `next` order now. Both lists hold the same photos; only moved ones are sent. */
+  const reorder = async (next) => {
+    const before = visibleItems;
+    const show = (order) => setItems((prev) => {
+      const ids = new Set(order.map((row) => row.id));
+      const queue = order.map((row, idx) => ({ id: row.id, sort_order: before[idx].sort_order }));
+      const byId = new Map(prev.map((row) => [row.id, row]));
+      if (!queue.every((row) => byId.has(row.id))) return prev;
+      return prev.map((row) => {
+        if (!ids.has(row.id)) return row;
+        const slot = queue.shift();
+        return { ...byId.get(slot.id), sort_order: slot.sort_order };
+      });
+    });
+    const moved = next
+      .map((row, idx) => ({ id: row.id, sort_order: before[idx].sort_order }))
+      .filter((row, idx) => row.id !== before[idx].id);
+    if (!moved.length) return;
+    try {
+      await optimistic({
+        key: mediaKey,
+        apply: () => show(next),
+        send: () => api.put(`/hostels/${id}/media/reorder`, { items: moved }),
+        undo: () => show(before),
+      });
+    } catch (err) {
+      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
+    }
+    refreshMedia();
+  };
+
   const setCover = async (item) => {
     if (cover?.id === item.id) {
       enqueueSnackbar('This is already the listing cover', { variant: 'info' });
       return;
     }
+    const before = cover;
+    const showCover = (next) => {
+      setCoverMeta(next);
+      setItems((prev) => prev.map((row) => ({ ...row, is_cover: row.id === next?.id })));
+    };
     try {
-      await api.patch(`/hostels/${id}/media/${item.id}`, { is_cover: true });
+      await optimistic({
+        key: mediaKey,
+        apply: () => showCover(item),
+        send: () => api.patch(`/hostels/${id}/media/${item.id}`, { is_cover: true }),
+        undo: () => showCover(before),
+      });
       if (item.category === 'exterior') {
         enqueueSnackbar('Cover updated — seekers see this on search cards', { variant: 'success' });
       } else {
@@ -462,7 +510,7 @@ const HostelMediaPage = () => {
           { variant: 'warning' }
         );
       }
-      await load();
+      refreshMedia();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     }
@@ -472,8 +520,13 @@ const HostelMediaPage = () => {
     const next = String(caption || '').slice(0, 200);
     if (next === (item.caption || '')) return;
     try {
-      await api.patch(`/hostels/${id}/media/${item.id}`, { caption: next });
-      await load();
+      await optimistic({
+        key: mediaKey,
+        apply: () => setItems((prev) => patchRow(prev, item.id, { caption: next })),
+        send: () => api.patch(`/hostels/${id}/media/${item.id}`, { caption: next }),
+        undo: () => setItems((prev) => unpatchRow(prev, item, { caption: next })),
+      });
+      refreshMedia();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     }
@@ -482,19 +535,9 @@ const HostelMediaPage = () => {
   const moveItem = async (index, dir) => {
     const swap = index + dir;
     if (swap < 0 || swap >= visibleItems.length) return;
-    const a = visibleItems[index];
-    const b = visibleItems[swap];
-    try {
-      await api.put(`/hostels/${id}/media/reorder`, {
-        items: [
-          { id: a.id, sort_order: b.sort_order },
-          { id: b.id, sort_order: a.sort_order },
-        ],
-      });
-      await load();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    }
+    const next = [...visibleItems];
+    [next[index], next[swap]] = [next[swap], next[index]];
+    await reorder(next);
   };
 
   const prepareUploadFile = async (file, category = tab.category) => {
@@ -544,9 +587,14 @@ const HostelMediaPage = () => {
 
   const restoreItem = async (item) => {
     try {
-      await api.post(`/hostels/${id}/media/${item.id}/restore`);
+      await optimistic({
+        key: mediaKey,
+        apply: () => setItems((prev) => patchRow(prev, item.id, { deleted_at: null })),
+        send: () => api.post(`/hostels/${id}/media/${item.id}/restore`),
+        undo: () => setItems((prev) => unpatchRow(prev, item, { deleted_at: null })),
+      });
       enqueueSnackbar('Photo restored', { variant: 'success' });
-      await load();
+      refreshMedia();
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     }
@@ -562,18 +610,8 @@ const HostelMediaPage = () => {
     const next = [...visibleItems];
     const [moved] = next.splice(dragIndex, 1);
     next.splice(toIndex, 0, moved);
-    const payload = next.map((item, idx) => ({
-      id: item.id,
-      sort_order: visibleItems[idx].sort_order,
-    }));
-    try {
-      await api.put(`/hostels/${id}/media/reorder`, { items: payload });
-      await load();
-    } catch (err) {
-      enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setDragIndex(null);
-    }
+    setDragIndex(null);
+    await reorder(next);
   };
 
   const confirmDelete = async () => {
@@ -1065,6 +1103,8 @@ const HostelMediaPage = () => {
                   <Box sx={{ position: 'relative' }}>
                     <Box
                       component="img"
+                      loading="lazy"
+                      decoding="async"
                       src={getMediaUrl(item.thumb_url || item.url)}
                       alt={item.caption || tab.heading}
                       onClick={() => tabKey === '360' && setViewing(item)}
@@ -1254,6 +1294,8 @@ const HostelMediaPage = () => {
                     >
                       <Box
                         component="img"
+                        loading="lazy"
+                        decoding="async"
                         src={getMediaUrl(item.thumb_url || item.url)}
                         alt={item.caption || 'Removed'}
                         sx={{ width: '100%', height: 90, objectFit: 'cover', display: 'block', opacity: 0.7 }}

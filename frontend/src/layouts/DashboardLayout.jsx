@@ -342,7 +342,7 @@ const DashboardLayout = () => {
                     sx={{
                       borderRadius: 2,
                       mb: 0.25,
-                      minHeight: 40,
+                      minHeight: { xs: 44, md: 40 },
                       py: 0.75,
                       justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
                       px: sidebarCollapsed ? 0 : 1.25,
@@ -410,7 +410,7 @@ const DashboardLayout = () => {
       >
         <Toolbar sx={{ gap: 1, minHeight: '52px !important', px: { xs: 1.5, sm: 2 } }}>
           {isMobile && (
-            <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', color: brand.ink, flexShrink: 0 }}>
+            <Typography noWrap sx={{ fontWeight: 800, fontSize: '1.05rem', color: brand.ink, minWidth: 0 }}>
               {mobileTitle}
             </Typography>
           )}
@@ -435,7 +435,7 @@ const DashboardLayout = () => {
           {demoOn && (
             <Button
               onClick={(event) => setQuickEl(event.currentTarget)}
-              sx={{ display: { xs: 'none', sm: 'inline-flex' }, bgcolor: brand.parrot, color: brand.ink, borderRadius: '10px', px: 1.5, minHeight: 36, '&:hover': { bgcolor: brand.parrotHover } }}
+              sx={{ display: { xs: 'none', sm: 'inline-flex' }, bgcolor: brand.parrot, color: brand.ink, borderRadius: '10px', px: 1.5, minHeight: { xs: 44, md: 36 }, '&:hover': { bgcolor: brand.parrotHover } }}
             >
               Quick action
             </Button>

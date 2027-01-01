@@ -1,0 +1,250 @@
+/* Popup messages shown after login. Colours come from the message through --lp-* variables. */
+
+.lp-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+.lp-dialog::backdrop {
+  background: rgb(5 8 15 / 0.62);
+}
+
+.lp-stage {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 20px 16px;
+  overflow: hidden;
+  perspective: 1100px;
+}
+
+.lp-preview {
+  height: auto;
+  min-height: 560px;
+  border-radius: 16px;
+  background: #10131c;
+}
+
+.lp-card {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  border-radius: 26px;
+  overflow: hidden;
+  color: var(--lp-text);
+  background: linear-gradient(165deg, var(--lp-from), var(--lp-to));
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.5);
+}
+
+.lp-scroll {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.lp-close {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #ffffff;
+  background: rgb(10 12 20 / 0.55);
+  cursor: pointer;
+}
+
+.lp-close:hover {
+  background: rgb(10 12 20 / 0.8);
+}
+
+.lp-close svg {
+  width: 20px;
+  height: 20px;
+}
+
+.lp-art {
+  display: grid;
+  place-items: center;
+  padding: 34px 24px 6px;
+}
+
+.lp-art svg {
+  width: min(210px, 52vw);
+  height: auto;
+  overflow: visible;
+}
+
+.lp-image {
+  position: relative;
+  overflow: hidden;
+}
+
+.lp-image img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: 46dvh;
+  object-fit: cover;
+}
+
+.lp-poster .lp-image img {
+  max-height: calc(100dvh - 130px);
+  object-fit: contain;
+}
+
+.lp-body {
+  padding: 20px 28px 28px;
+  text-align: center;
+}
+
+.lp-poster .lp-body {
+  padding: 14px 20px 18px;
+}
+
+.lp-title {
+  margin: 0;
+  font-size: clamp(1.7rem, 7vw, 2.3rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.lp-word {
+  display: inline-block;
+  white-space: pre;
+  max-width: 100%;
+}
+
+.lp-message {
+  margin: 12px 0 0;
+  font-size: 1rem;
+  line-height: 1.55;
+  white-space: pre-line;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.lp-button {
+  min-height: 46px;
+  margin-top: 22px;
+  padding: 10px 30px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--lp-on-accent);
+  background: var(--lp-accent);
+  cursor: pointer;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.lp-poster .lp-button {
+  margin-top: 0;
+}
+
+.lp-button:hover {
+  filter: brightness(1.08);
+}
+
+.lp-button:active {
+  transform: scale(0.97);
+}
+
+.lp-close:focus-visible,
+.lp-button:focus-visible {
+  outline: 3px solid var(--lp-text);
+  outline-offset: 3px;
+}
+
+.lp-effect {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lp-dialog::backdrop {
+    animation: lp-fade 0.3s ease both;
+  }
+
+  /* The effect is strongest at the start, then steps back so the words are easy to read. */
+  .lp-effect {
+    animation: lp-settle 2s ease 4s forwards;
+  }
+
+  .lp-in-pop { animation: lp-pop 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+  .lp-in-zoom { animation: lp-zoom 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .lp-in-drop { animation: lp-drop 0.75s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+  .lp-in-rise { animation: lp-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .lp-in-flip { animation: lp-flip 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+  .lp-text-bounce .lp-word { animation: lp-word-pop 0.6s cubic-bezier(0.34, 1.8, 0.64, 1) calc(0.35s + var(--lp-i) * 0.13s) both; }
+  .lp-text-reveal .lp-word { animation: lp-word-in 0.5s ease calc(0.35s + var(--lp-i) * 0.16s) both; }
+  .lp-text-glow { animation: lp-glow 2.4s ease-in-out infinite alternate; }
+
+  .lp-text-shimmer .lp-word:not(.lp-emoji) {
+    color: transparent;
+    background: linear-gradient(100deg, var(--lp-text) 35%, var(--lp-accent) 50%, var(--lp-text) 65%) 0 0 / 300% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: lp-shimmer 2.8s linear infinite;
+  }
+
+  .lp-image-float svg,
+  .lp-image-float img { animation: lp-float 4s ease-in-out infinite alternate; }
+  .lp-image-zoom svg,
+  .lp-image-zoom img { animation: lp-slow-zoom 9s ease-in-out infinite alternate; }
+
+  .lp-image-shine { position: relative; overflow: hidden; }
+  .lp-image-shine::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 0.5) 50%, transparent 60%);
+    transform: translateX(-100%);
+    animation: lp-shine 3.4s ease-in-out 0.8s infinite;
+  }
+
+  .lp-flicker { transform-origin: 100px 110px; animation: lp-flicker 1.1s ease-in-out infinite alternate; }
+  .lp-turn { transform-origin: 100px 100px; animation: lp-turn 14s linear infinite; }
+}
+
+@keyframes lp-fade { from { opacity: 0; } }
+@keyframes lp-settle { to { opacity: 0.4; } }
+@keyframes lp-pop { from { opacity: 0; transform: scale(0.5); } }
+@keyframes lp-zoom { from { opacity: 0; transform: scale(1.35); } }
+@keyframes lp-drop { from { opacity: 0; transform: translateY(-70vh) rotate(-5deg); } }
+@keyframes lp-rise { from { opacity: 0; transform: translateY(90px); } }
+@keyframes lp-flip { from { opacity: 0; transform: rotateY(-95deg); } }
+@keyframes lp-word-pop { from { opacity: 0; transform: translateY(26px) scale(0.5); } }
+@keyframes lp-word-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes lp-glow { to { text-shadow: 0 0 22px var(--lp-accent), 0 0 6px var(--lp-accent); } }
+@keyframes lp-shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+@keyframes lp-float { from { transform: translateY(5px) scale(1.04); } to { transform: translateY(-5px) scale(1.04); } }
+@keyframes lp-slow-zoom { to { transform: scale(1.1); } }
+@keyframes lp-shine { 55%, 100% { transform: translateX(100%); } }
+@keyframes lp-flicker { from { transform: scale(0.96, 0.94) rotate(-2deg); } to { transform: scale(1.03, 1.06) rotate(2deg); } }
+@keyframes lp-turn { to { transform: rotate(360deg); } }

@@ -139,21 +139,36 @@ const purgeUnknownCaptures = async (now = new Date()) => {
   const rows = await FaceEvent.findAll({
     where: { label: 'unknown', createdAt: { [Op.lt]: cutoff } },
   });
-  await Promise.all(rows.map(async (row) => {
-    removeRelStill(row.still_path);
-    await row.destroy();
-  }));
+  rows.forEach((row) => removeRelStill(row.still_path));
+  if (rows.length) await FaceEvent.destroy({ where: { id: rows.map((row) => row.id) } });
   return rows.length;
 };
+
+const { mapLimit } = require('../utils/mapLimit');
 
 const revokeEndedStays = async () => {
   const enrols = await FaceEnrollment.findAll();
   let revoked = 0;
-  await Promise.all(enrols.map(async (row) => {
+  const residents = enrols.filter((row) => row.person_type === 'resident');
+  const staffIds = enrols.filter((row) => row.person_type !== 'resident').map((row) => row.person_id);
+  const hostels = residents.length
+    ? await Hostel.findAll({ where: { id: [...new Set(residents.map((row) => row.hostel_id))] } })
+    : [];
+  // A PG that cannot be read stops the run here, before any face is removed.
+  const perPg = new Map(await mapLimit(hostels, async (hostel) => {
+    const ctx = await getModelsForHostel(hostel);
+    const ids = residents.filter((row) => Number(row.hostel_id) === Number(hostel.id)).map((row) => row.person_id);
+    const tenants = await ctx.models.Tenant.findAll({ where: { id: ids }, attributes: ['id', 'status', 'hostel_id'] });
+    return [Number(hostel.id), { ctx, tenants: new Map(tenants.map((tenant) => [Number(tenant.id), tenant])) }];
+  }));
+  const staffRows = staffIds.length
+    ? await Staff.findAll({ where: { id: staffIds }, attributes: ['id', 'status', 'hostel_id'] })
+    : [];
+  const staffById = new Map(staffRows.map((staff) => [Number(staff.id), staff]));
+  await mapLimit(enrols, async (row) => {
     if (row.person_type === 'resident') {
-      const hostel = await Hostel.findByPk(row.hostel_id);
-      const ctx = hostel ? await getModelsForHostel(hostel) : null;
-      const tenant = ctx ? await ctx.models.Tenant.findByPk(row.person_id) : null;
+      const { ctx, tenants } = perPg.get(Number(row.hostel_id)) || {};
+      const tenant = tenants?.get(Number(row.person_id)) || null;
       if (!tenant || tenant.status === 'moved_out' || tenant.status === 'inactive'
         || (!ctx?.isolated && Number(tenant.hostel_id) !== Number(row.hostel_id))) {
         const ok = await revokeEnrollmentRow(row);
@@ -161,13 +176,13 @@ const revokeEndedStays = async () => {
       }
       return;
     }
-    const staff = await Staff.findByPk(row.person_id);
+    const staff = staffById.get(Number(row.person_id));
     if (!staff || staff.status === 'inactive' || staff.status === 'terminated'
       || Number(staff.hostel_id) !== Number(row.hostel_id)) {
       const ok = await revokeEnrollmentRow(row);
       if (ok) revoked += 1;
     }
-  }));
+  });
   return revoked;
 };
 

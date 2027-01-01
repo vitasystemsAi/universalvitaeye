@@ -1,22 +1,14 @@
 /**
- * In-app row always (unless skipped). Email/SMS go through mailQueue so HTTP never waits on SMTP.
+ * In-app row always (unless skipped). SMS goes through mailQueue so HTTP never waits on it.
+ * Nothing here sends email: email is for OTPs only.
  */
 const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 const logger = require('../config/logger');
-const config = require('../config');
 const { getNotificationSettings } = require('./notifySettings');
 const { enqueue } = require('./mailQueue');
-const { renderTemplate } = require('./emailService');
 const { isConfigured: smsConfigured } = require('./smsService');
 const { dueName, isOldDue } = require('./oldDues');
-
-const appUrl = () => (config.appUrl || 'http://localhost:3000').replace(/\/$/, '');
-
-const displayName = (user) => {
-  if (!user) return '';
-  return `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email || '';
-};
 
 const asData = (raw) => {
   if (!raw) return {};
@@ -38,7 +30,10 @@ const asData = (raw) => {
   return {};
 };
 
-const alreadySent = async ({ userId, type, kind, entityId, hours = 20 }) => {
+const sentKey = (userId, kind, entityId) => `${Number(userId)}:${kind}:${Number(entityId)}`;
+
+const alreadySent = async ({ userId, type, kind, entityId, hours = 20, sentKeys }) => {
+  if (sentKeys) return sentKeys.has(sentKey(userId, kind, entityId));
   const { Notification } = require('../models');
   const rows = await Notification.findAll({
     where: {
@@ -65,18 +60,6 @@ const insertInApp = async ({ userId, title, message, type, data }) => {
     type: type || 'info',
     channel: 'in_app',
     data: data || null,
-  });
-};
-
-const queueEmail = ({ to, template, vars, cc }) => {
-  if (!to) return;
-  const rendered = renderTemplate(template, { appUrl: appUrl(), ...vars });
-  enqueue({
-    channel: 'email',
-    to,
-    cc,
-    subject: rendered.subject,
-    html: rendered.html,
   });
 };
 
@@ -117,13 +100,6 @@ const notifyComplaintAssigned = async (complaint) => {
         type: 'complaint',
         data,
       });
-      if (prefs.email_enabled && prefs.complaint_email && tenantUser.email) {
-        queueEmail({
-          to: tenantUser.email,
-          template: 'complaintAssigned',
-          vars: { name: displayName(tenantUser), title, hostel: hostelName },
-        });
-      }
       if (prefs.sms_enabled) {
         queueSms({
           to: tenantUser.phone,
@@ -139,22 +115,6 @@ const notifyComplaintAssigned = async (complaint) => {
         message: `"${title}"${hostelName ? ` at ${hostelName}` : ''} needs your attention.`,
         type: 'complaint',
         data,
-      });
-      if (prefs.email_enabled && prefs.complaint_email && assignee.email) {
-        queueEmail({
-          to: assignee.email,
-          template: 'complaintAssignedStaff',
-          vars: { name: displayName(assignee), title, hostel: hostelName },
-        });
-      }
-    }
-
-    const alert = prefs.alert_email;
-    if (prefs.email_enabled && prefs.complaint_email && alert && alert !== tenantUser?.email) {
-      queueEmail({
-        to: alert,
-        template: 'complaintAssignedStaff',
-        vars: { name: 'Team', title, hostel: hostelName },
       });
     }
   } catch (err) {
@@ -180,18 +140,6 @@ const notifyComplaintResolved = async (complaint) => {
       type: 'complaint',
       data,
     });
-    if (prefs.email_enabled && prefs.complaint_email && tenantUser.email) {
-      queueEmail({
-        to: tenantUser.email,
-        template: 'complaintResolved',
-        vars: {
-          name: displayName(tenantUser),
-          title,
-          resolution: complaint.resolution || '',
-          hostel: hostel?.name || '',
-        },
-      });
-    }
     if (prefs.sms_enabled) {
       queueSms({
         to: tenantUser.phone,
@@ -209,11 +157,11 @@ const rentNoticeKind = (daysPastDue, graceDays = 3) => {
   return 'rent_due';
 };
 
-const notifyGateGrace = async ({ user, invoice, hostelName, prefs, payBy }) => {
+const notifyGateGrace = async ({ user, invoice, hostelName, prefs, payBy, sentKeys }) => {
   if (!user?.id) return false;
   const kind = 'gate_grace';
   if (await alreadySent({
-    userId: user.id, type: 'rent', kind, entityId: invoice.id,
+    userId: user.id, type: 'rent', kind, entityId: invoice.id, sentKeys,
   })) return false;
 
   const dueDate = dayjs(invoice.due_date).format('DD MMM YYYY');
@@ -229,13 +177,6 @@ const notifyGateGrace = async ({ user, invoice, hostelName, prefs, payBy }) => {
     type: 'rent',
     data,
   });
-  if (prefs.email_enabled && prefs.rent_due_email && user.email) {
-    queueEmail({
-      to: user.email,
-      template: 'gateGrace',
-      vars: { name: displayName(user), hostel: hostelName, amount, dueDate, payBy: payByLabel, invoiceNumber: invoice.invoice_number },
-    });
-  }
   if (prefs.sms_enabled) {
     queueSms({
       to: user.phone,
@@ -274,13 +215,6 @@ const notifyRentReceipt = async (payment) => {
       type: 'rent',
       data: { kind: 'rent_receipt', entity_id: payment.id, rent_payment_id: payment.id },
     });
-    if (prefs.email_enabled && user.email) {
-      queueEmail({
-        to: user.email,
-        template: 'rentReceipt',
-        vars: { name: displayName(user), hostel: hostelRow?.name || '', month, amount, receiptNumber },
-      });
-    }
     if (prefs.sms_enabled) {
       queueSms({
         to: user.phone,
@@ -294,7 +228,7 @@ const notifyRentReceipt = async (payment) => {
   }
 };
 
-const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
+const notifyRentDue = async ({ user, invoice, hostelName, prefs, sentKeys }) => {
   if (!user?.id) return false;
   const kind = 'rent_due';
   if (await alreadySent({
@@ -302,12 +236,10 @@ const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
     type: 'rent',
     kind,
     entityId: invoice.id,
+    sentKeys,
   })) return false;
 
   const dueDate = dayjs(invoice.due_date).format('DD MMM YYYY');
-  const month = invoice.month_year
-    ? dueName(invoice)
-    : dueDate;
   const balance = Math.max(
     0,
     Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)
@@ -323,20 +255,6 @@ const notifyRentDue = async ({ user, invoice, hostelName, prefs }) => {
     data,
   });
 
-  if (prefs.email_enabled && prefs.rent_due_email && user.email) {
-    queueEmail({
-      to: user.email,
-      template: 'rentDue',
-      vars: {
-        name: displayName(user),
-        hostel: hostelName,
-        month,
-        amount,
-        dueDate,
-        invoiceNumber: invoice.invoice_number,
-      },
-    });
-  }
   if (prefs.sms_enabled) {
     queueSms({
       to: user.phone,
@@ -353,6 +271,27 @@ const sendDueRentNotices = async (db) => {
     where: { status: { [Op.in]: ['pending', 'partial', 'overdue'] } },
     include: [{ model: models.Tenant, as: 'tenant' }],
   });
+
+  const userIds = [...new Set(unpaid.map((invoice) => invoice.tenant?.user_id).filter(Boolean))];
+  const hostelIds = [...new Set(unpaid.map((invoice) => invoice.hostel_id).filter(Boolean))];
+  const [users, hostels, recent] = userIds.length ? await Promise.all([
+    master.User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'phone'] }),
+    master.Hostel.findAll({ where: { id: { [Op.in]: hostelIds } }, attributes: ['id', 'name'] }),
+    master.Notification.findAll({
+      where: {
+        user_id: { [Op.in]: userIds },
+        type: 'rent',
+        created_at: { [Op.gte]: dayjs().subtract(20, 'hour').toDate() },
+      },
+      attributes: ['user_id', 'data'],
+    }),
+  ]) : [[], [], []];
+  const userById = new Map(users.map((user) => [Number(user.id), user]));
+  const hostelById = new Map(hostels.map((hostel) => [Number(hostel.id), hostel]));
+  const sentKeys = new Set(recent.map((row) => {
+    const data = asData(row.data);
+    return sentKey(row.user_id, data.kind, data.entity_id);
+  }));
 
   const prefsByHostel = new Map();
   let sent = 0;
@@ -372,9 +311,9 @@ const sendDueRentNotices = async (db) => {
 
     const tenant = invoice.tenant;
     if (!tenant?.user_id) continue;
-    const user = await master.User.findByPk(tenant.user_id);
+    const user = userById.get(Number(tenant.user_id));
     if (!user) continue;
-    const hostel = await master.Hostel.findByPk(hostelId, { attributes: ['name'] });
+    const hostel = hostelById.get(Number(hostelId));
     const hostelName = hostel?.name || '';
     const did = rentNoticeKind(daysPastDue, GATE_GRACE_DAYS) === 'gate_grace'
       ? await notifyGateGrace({
@@ -382,9 +321,10 @@ const sendDueRentNotices = async (db) => {
         invoice,
         hostelName,
         prefs,
+        sentKeys,
         payBy: due.add(GATE_GRACE_DAYS, 'day').format('YYYY-MM-DD'),
       })
-      : await notifyRentDue({ user, invoice, hostelName, prefs });
+      : await notifyRentDue({ user, invoice, hostelName, prefs, sentKeys });
     if (did) sent += 1;
   }
   if (sent) logger.info(`Rent reminders queued for ${sent} invoice(s)`);
@@ -392,51 +332,23 @@ const sendDueRentNotices = async (db) => {
 };
 
 const sendTestRentReminder = async (owner) => {
-  if (!owner?.email) {
-    throw Object.assign(new Error('Your account has no email address'), { statusCode: 400 });
-  }
-  const prefs = await getNotificationSettings(null);
-  const dueDate = dayjs().add(Math.max(0, prefs.rent_reminder_days), 'day').format('DD MMM YYYY');
-
   await insertInApp({
     userId: owner.id,
     title: 'Test rent reminder',
-    message: 'Sample rent due notice. Tenants were not emailed.',
+    message: 'Sample rent due notice. Tenants were not notified.',
     type: 'rent',
     data: { kind: 'rent_due_test' },
   });
-
-  queueEmail({
-    to: owner.email,
-    template: 'rentDue',
-    vars: {
-      name: displayName(owner),
-      hostel: 'Test property',
-      month: dayjs().format('MMM YYYY'),
-      amount: '1.00',
-      dueDate,
-      invoiceNumber: 'TEST',
-    },
-  });
-
-  return {
-    to: owner.email,
-    smtp_configured: Boolean(config.smtp.host),
-    email_jobs_enabled: Boolean(prefs.email_enabled && prefs.rent_due_email),
-  };
+  return { user_id: owner.id };
 };
 
 const notifyUser = async ({
   userId,
-  email,
-  name,
   title,
   message,
   type = 'info',
   kind,
   entityId,
-  template,
-  vars,
   hours = 24,
   extraData,
 }) => {
@@ -449,9 +361,6 @@ const notifyUser = async ({
     type,
     data: { kind, entity_id: entityId, ...(extraData || {}) },
   });
-  if (email && template) {
-    queueEmail({ to: email, template, vars: { name, ...vars } });
-  }
   return true;
 };
 
@@ -478,48 +387,30 @@ const payableOf = (booking) => rupeeOf(
   (Number(booking.amount_due) || 0) + (Number(booking.deposit_due) || 0)
 );
 
-const moveInOf = (booking) => {
-  if (!booking.move_in_date) return '';
-  const d = dayjs(booking.move_in_date);
-  return d.isValid() ? d.format('DD MMM YYYY') : String(booking.move_in_date);
-};
-
-const supportFrom = (hostel, owner) => ({
-  supportEmail: String(hostel?.contact_email || owner?.email || config.support?.email || '').trim(),
-  supportPhone: String(hostel?.contact_phone || config.support?.phone || '').trim(),
-});
-
 const loadBookingParties = async (booking) => {
   const { User, Hostel } = require('../models');
   const hostel = await Hostel.findByPk(booking.hostel_id, {
-    attributes: ['id', 'owner_id', 'name', 'contact_phone', 'contact_email'],
+    attributes: ['id', 'owner_id', 'name'],
   });
   const owner = hostel?.owner_id ? await User.findByPk(hostel.owner_id) : null;
   const seeker = booking.seeker_user_id ? await User.findByPk(booking.seeker_user_id) : null;
   const vars = {
     hostel: booking.listing_name || hostel?.name || '',
-    code: booking.code,
     occupancy: occupancyOf(booking),
     amount: payableOf(booking),
-    moveIn: moveInOf(booking),
-    ...supportFrom(hostel, owner),
   };
   return { hostel, owner, seeker, vars };
 };
 
-const pingBookingUser = async (user, booking, spec, vars) => {
+const pingBookingUser = async (user, booking, spec) => {
   if (!user) return false;
   return notifyUser({
     userId: user.id,
-    email: spec.skipEmail ? null : user.email,
-    name: displayName(user),
     title: spec.title,
     message: spec.message,
     type: spec.type || 'info',
     kind: spec.kind,
     entityId: booking.id,
-    template: spec.template,
-    vars: { ...vars, audience: spec.audience },
     hours: spec.hours,
     extraData: { booking_id: booking.id },
   });
@@ -530,21 +421,17 @@ const notifyBookingRequested = async (booking) => {
     const { owner, seeker, vars } = await loadBookingParties(booking);
     const summary = `${booking.code} · ${vars.occupancy} at ${vars.hostel}${vars.amount ? ` · ₹${vars.amount}` : ''}`;
     const seekerOk = await pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Request received',
       message: `We received ${booking.code} at ${vars.hostel || 'the PG'}. The PG will confirm or decline. You are not a resident until they confirm.`,
       type: 'info',
       kind: 'booking_requested',
-      template: 'bookingRequested',
-    }, vars);
+    });
     const ownerOk = await pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'New booking request',
       message: summary,
       type: 'info',
       kind: 'booking_requested',
-      template: 'bookingRequested',
-    }, vars);
+    });
     return Boolean(seekerOk || ownerOk);
   } catch (err) {
     logger.warn(`Booking request notify skipped: ${err.message}`);
@@ -556,21 +443,17 @@ const notifyBookingConfirmed = async (booking) => {
   try {
     const { owner, seeker, vars } = await loadBookingParties(booking);
     const seekerOk = await pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Booking accepted',
       message: `${vars.hostel || 'The PG'} accepted ${booking.code}. You are now on the hostel roll. First rent/deposit is on your ledger.`,
       type: 'success',
       kind: 'booking_confirmed',
-      template: 'bookingConfirmed',
-    }, vars);
+    });
     const ownerOk = await pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'Booking confirmed',
       message: `You confirmed ${booking.code} at ${vars.hostel}. The guest is on the hostel roll.`,
       type: 'success',
       kind: 'booking_confirmed',
-      template: 'bookingConfirmed',
-    }, vars);
+    });
     return Boolean(seekerOk || ownerOk);
   } catch (err) {
     logger.warn(`Booking confirm notify skipped: ${err.message}`);
@@ -583,21 +466,17 @@ const notifyBookingRejected = async (booking) => {
     const { owner, seeker, vars } = await loadBookingParties(booking);
     const reason = booking.reject_reason || '';
     const seekerOk = await pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Booking declined',
       message: `${vars.hostel || 'The PG'} declined ${booking.code}. ${reason}`.trim(),
       type: 'warning',
       kind: 'booking_rejected',
-      template: 'bookingRejected',
-    }, { ...vars, reason });
+    });
     const ownerOk = await pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'Booking declined',
       message: `You declined ${booking.code} at ${vars.hostel}. That bed is vacant again.`,
       type: 'info',
       kind: 'booking_rejected',
-      template: 'bookingRejected',
-    }, { ...vars, reason });
+    });
     return Boolean(seekerOk || ownerOk);
   } catch (err) {
     logger.warn(`Booking reject notify skipped: ${err.message}`);
@@ -609,13 +488,11 @@ const notifyBookingCancelled = async (booking) => {
   try {
     const { owner, vars } = await loadBookingParties(booking);
     return pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'Booking cancelled',
       message: `A guest cancelled ${booking.code} at ${vars.hostel}.`,
       type: 'info',
       kind: 'booking_cancelled',
-      template: 'bookingCancelled',
-    }, vars);
+    });
   } catch (err) {
     logger.warn(`Booking cancel notify skipped: ${err.message}`);
     return false;
@@ -626,13 +503,11 @@ const notifyBookingPaid = async (booking) => {
   try {
     const { owner, vars } = await loadBookingParties(booking);
     return pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'Booking paid',
       message: `${booking.code} at ${vars.hostel} is paid. Confirm to put them on the roll.`,
       type: 'success',
       kind: 'booking_paid',
-      template: 'bookingPaid',
-    }, vars);
+    });
   } catch (err) {
     logger.warn(`Booking paid notify skipped: ${err.message}`);
     return false;
@@ -643,13 +518,11 @@ const notifyBookingDisplaced = async (booking) => {
   try {
     const { seeker, vars } = await loadBookingParties(booking);
     return pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Bed taken by walk-in',
       message: `${vars.hostel || 'The PG'} assigned that bed to a walk-in. ${booking.code} is cancelled.`,
       type: 'warning',
       kind: 'booking_displaced',
-      template: 'bookingDisplaced',
-    }, { ...vars, reason: booking.cancel_reason || '' });
+    });
   } catch (err) {
     logger.warn(`Booking displace notify skipped: ${err.message}`);
     return false;
@@ -661,31 +534,21 @@ const notifyBookingRefunded = async (booking, refund) => {
     const { owner, seeker, vars } = await loadBookingParties(booking);
     const amount = Number(refund?.amount) || 0;
     const retained = Number(refund?.retained_amount) || 0;
-    const refundVars = {
-      ...vars,
-      amount: amount.toFixed(2),
-      retained: retained.toFixed(2),
-      kind: refund?.kind || 'full',
-    };
     const seekerOk = await pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: amount > 0.009 ? 'Refund issued' : 'Booking cancelled',
       message: amount > 0.009
         ? `${booking.code}: ₹${amount.toFixed(2)} is being returned${retained > 0.009 ? ` (₹${retained.toFixed(2)} kept as cancellation fee)` : ''}.`
         : `${booking.code} was cancelled. No refund was due under the cancellation policy.`,
       type: 'info',
       kind: 'booking_refunded',
-      template: amount > 0.009 ? 'bookingRefunded' : null,
-    }, refundVars);
+    });
     const ownerOk = amount > 0.009
       ? await pingBookingUser(owner, booking, {
-        audience: 'owner',
         title: 'Refund issued',
         message: `Refund of ₹${amount.toFixed(2)} for ${booking.code} at ${vars.hostel}. Subtracted from your payout.`,
         type: 'info',
         kind: 'booking_refunded',
-        template: 'bookingRefunded',
-      }, refundVars)
+      })
       : false;
     return Boolean(seekerOk || ownerOk);
   } catch (err) {
@@ -698,13 +561,11 @@ const notifyBookingPaymentFailed = async (booking) => {
   try {
     const { seeker, vars } = await loadBookingParties(booking);
     return pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Payment did not go through',
       message: `${booking.code} at ${vars.hostel || 'the PG'} was not paid. That bed is free again.`,
       type: 'warning',
       kind: 'booking_payment_failed',
-      template: 'bookingPaymentFailed',
-    }, vars);
+    });
   } catch (err) {
     logger.warn(`Booking payment-failed notify skipped: ${err.message}`);
     return false;
@@ -715,23 +576,19 @@ const notifyBookingHoldExpired = async (booking) => {
   try {
     const { owner, seeker, vars } = await loadBookingParties(booking);
     const seekerOk = await pingBookingUser(seeker, booking, {
-      audience: 'seeker',
       title: 'Bed hold ended',
       message: `Your hold at ${vars.hostel || 'the PG'} expired. That bed is free for someone else.`,
       type: 'warning',
       kind: 'booking_hold_expired',
-      template: 'bookingHoldExpired',
       hours: 72,
-    }, vars);
+    });
     const ownerOk = await pingBookingUser(owner, booking, {
-      audience: 'owner',
       title: 'Booking hold ended',
       message: `${booking.code} at ${vars.hostel} expired. That bed is vacant again.`,
       type: 'info',
       kind: 'booking_hold_expired',
-      template: 'bookingHoldExpired',
       hours: 72,
-    }, vars);
+    });
     return Boolean(seekerOk || ownerOk);
   } catch (err) {
     logger.warn(`Booking hold expiry notify skipped: ${err.message}`);

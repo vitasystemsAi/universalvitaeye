@@ -17,6 +17,7 @@ import type { AppNotification, NotificationSettings, RoleName } from '@/lib/type
 type Tab = 'inbox' | 'logs' | 'settings';
 
 function Inbox() {
+  const notify = useToast();
   const [page, setPage] = useState(1);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const { data, meta, raw, loading, error, reload, setData } = useApi<AppNotification[]>('/notifications', { page, pageSize: 20, unread: unreadOnly ? 'true' : undefined });
@@ -24,8 +25,27 @@ function Inbox() {
 
   async function read(n: AppNotification) {
     if (n.readAt) return;
-    await api.post(`/notifications/${n.id}/read`).catch(() => undefined);
-    setData((prev) => (prev ?? []).map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
+    const show = (readAt: string | null) => setData((prev) => (prev ?? []).map((x) => (x.id === n.id ? { ...x, readAt } : x)));
+    show(new Date().toISOString());
+    try {
+      await api.post(`/notifications/${n.id}/read`);
+    } catch (err) {
+      show(null);
+      notify('error', 'Could not mark as read', errorMessage(err));
+    }
+  }
+
+  async function readAll() {
+    const ids = new Set((data ?? []).filter((n) => !n.readAt).map((n) => n.id));
+    const now = new Date().toISOString();
+    setData((prev) => (prev ?? []).map((n) => (n.readAt ? n : { ...n, readAt: now })));
+    try {
+      await api.post('/notifications/read-all');
+      void reload();
+    } catch (err) {
+      setData((prev) => (prev ?? []).map((n) => (ids.has(n.id) ? { ...n, readAt: null } : n)));
+      notify('error', 'Could not mark as read', errorMessage(err));
+    }
   }
 
   return (
@@ -35,7 +55,7 @@ function Inbox() {
           <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={unreadOnly} onChange={(e) => { setUnreadOnly(e.target.checked); setPage(1); }} /> Unread only
           {typeof raw?.unread === 'number' && <Badge tone="blue">{raw.unread as number} unread</Badge>}
         </label>
-        <Button size="sm" variant="secondary" icon={<CheckCheck className="h-4 w-4" />} onClick={async () => { await api.post('/notifications/read-all'); void reload(); }}>
+        <Button size="sm" variant="secondary" icon={<CheckCheck className="h-4 w-4" />} onClick={() => void readAll()}>
           Mark all read
         </Button>
       </div>

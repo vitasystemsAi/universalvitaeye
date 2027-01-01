@@ -22,7 +22,7 @@ const AuthLayout = () => {
       }}
     >
       <AtmosphereBackground />
-      <Box
+      <Box className="tap-link"
         component={RouterLink}
         to="/"
         onClick={() => authStorage.forgetStaffDevice()}

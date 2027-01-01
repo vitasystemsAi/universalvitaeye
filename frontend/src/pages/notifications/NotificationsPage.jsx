@@ -8,21 +8,23 @@ import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import CircleIcon from '@mui/icons-material/Circle';
 import dayjs from 'dayjs';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useStore } from 'react-redux';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
-import { markAllNotificationsRead, markNotificationRead, setNotifications } from '../../redux/slices/uiSlice';
+import { markAllNotificationsRead, markNotificationRead, restoreUnread, setNotifications } from '../../redux/slices/uiSlice';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
 import { atmosphereOutlinedBtnSx } from '../../styles/atmosphere';
 import { brand } from '../../styles/theme';
 import { withDemo } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
 import { actionHref } from '../../components/notifications/NotificationBell';
+import { optimistic, patchRow } from '../../utils/optimistic';
 
 const NotificationsPage = () => {
   const dispatch = useDispatch();
+  const store = useStore();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { enqueueSnackbar } = useSnackbar();
@@ -52,21 +54,39 @@ const NotificationsPage = () => {
 
   const handleMarkRead = async (id) => {
     try {
-      await api.patch(`/settings/notifications/${id}/read`);
-      dispatch(markNotificationRead(id));
-      setLocalNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-      );
+      await optimistic({
+        key: 'notifications',
+        apply: () => {
+          dispatch(markNotificationRead(id));
+          setLocalNotifications((prev) => patchRow(prev, id, { is_read: true }));
+        },
+        send: () => api.patch(`/settings/notifications/${id}/read`),
+        undo: () => {
+          dispatch(restoreUnread({ ids: [id], count: 1 }));
+          setLocalNotifications((prev) => patchRow(prev, id, { is_read: false }));
+        },
+      });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     }
   };
 
   const handleMarkAllRead = async () => {
+    const ids = notifications.filter((n) => !n.is_read).map((n) => n.id);
+    const unread = store.getState().ui.unreadCount;
     try {
-      await api.patch('/settings/notifications/read-all');
-      dispatch(markAllNotificationsRead());
-      setLocalNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      await optimistic({
+        key: 'notifications',
+        apply: () => {
+          dispatch(markAllNotificationsRead());
+          setLocalNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+        },
+        send: () => api.patch('/settings/notifications/read-all'),
+        undo: () => {
+          dispatch(restoreUnread({ ids, count: unread }));
+          setLocalNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, is_read: false } : n)));
+        },
+      });
       enqueueSnackbar('All notifications marked as read', { variant: 'success' });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });

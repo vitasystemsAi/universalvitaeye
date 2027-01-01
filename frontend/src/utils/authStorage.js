@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from './constants';
+import { startPopupLogin } from '../components/popups/popupSeen';
 
 const storages = [localStorage, sessionStorage];
 
@@ -38,6 +39,7 @@ export const authStorage = {
     localStorage.setItem(STORAGE_KEYS.LAST_ACTIVITY, String(Date.now()));
     localStorage.removeItem(STORAGE_KEYS.SESSION_ENDED);
     localStorage.removeItem(STORAGE_KEYS.STAFF_DEVICE);
+    startPopupLogin();
     if (demo) localStorage.setItem(STORAGE_KEYS.DEMO_LOGIN, '1');
     else localStorage.removeItem(STORAGE_KEYS.DEMO_LOGIN);
 

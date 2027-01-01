@@ -9,7 +9,7 @@ import StatusChip from '../../components/common/StatusChip';
 import useAuth from '../../hooks/useAuth';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { PRIORITY_LABELS, formatCurrency, getMediaUrl } from '../../utils/constants';
-import { STAGE_COLORS, STAGE_LABELS, stepsFor } from './ticketRules';
+import { STAGE_COLORS, STAGE_LABELS, stageAfter, stepsFor } from './ticketRules';
 
 const APPROVAL_LIMIT = 5000;
 const ACTION_WORDS = {
@@ -17,7 +17,7 @@ const ACTION_WORDS = {
 };
 
 /** One ticket: what it is, who has it, and the next step. */
-const TicketDialog = ({ ticket, canManage, onClose, onChanged }) => {
+const TicketDialog = ({ ticket, canManage, onClose, onChanged, onQuickChange }) => {
   const { enqueueSnackbar } = useSnackbar();
   const { isOwner } = useAuth();
   const [people, setPeople] = useState([]);
@@ -62,9 +62,11 @@ const TicketDialog = ({ ticket, canManage, onClose, onChanged }) => {
   };
   const options = { params: { hostelId: ticket.hostel_id } };
   const send = (path, body) => run(() => api.post(`${base}${path}`, body, options));
+  /** One-tap changes: the list shows them at once and the dialog closes. */
+  const quick = (path, body, patch) => onQuickChange(ticket, patch, () => api.post(`${base}${path}`, body, options));
   const take = (next) => {
     if (next.note || next.cost) setStep(next);
-    else send('/status', { status: next.status });
+    else quick('/status', { status: next.status }, { stage: stageAfter(next.status) });
   };
   const finishStep = () => send('/status', {
     status: step.status, notes: note.trim(), ...(step.cost && cost !== '' ? { cost: Number(cost) } : {}),
@@ -92,7 +94,7 @@ const TicketDialog = ({ ticket, canManage, onClose, onChanged }) => {
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               {ticket.images.map((path) => (
                 <Box key={path} component="a" href={getMediaUrl(path)} target="_blank" rel="noreferrer">
-                  <Box component="img" src={getMediaUrl(path)} alt="Photo of the issue" sx={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 1.5 }} />
+                  <Box component="img" loading="lazy" decoding="async" src={getMediaUrl(path)} alt="Photo of the issue" sx={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 1.5 }} />
                 </Box>
               ))}
             </Stack>
@@ -101,7 +103,10 @@ const TicketDialog = ({ ticket, canManage, onClose, onChanged }) => {
           {canManage && !ticket.read_only && open && (
             <TextField
               select size="small" label="Given to" value={assignee?.value || ''} disabled={busy || !people.length}
-              onChange={(event) => send('/assign', { assigned_to: event.target.value })}
+              onChange={(event) => quick('/assign', { assigned_to: event.target.value }, {
+                assignee_name: people.find((row) => row.value === event.target.value)?.name || ticket.assignee_name,
+                stage: ticket.stage === 'new' ? 'assigned' : ticket.stage,
+              })}
               helperText={people.length ? 'Choosing a name tells that person at once.' : 'Add staff to this PG to give them jobs.'}
             >
               {people.map((row) => <MenuItem key={`${row.staff_id}-${row.value}`} value={row.value}>{row.name} ({row.role})</MenuItem>)}

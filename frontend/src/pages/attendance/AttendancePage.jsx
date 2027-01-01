@@ -13,19 +13,26 @@ import { useTableSort, SortableCell } from '../../utils/tableSort';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { atmosphereFilterSx, atmosphereSelectMenuProps } from '../../styles/atmosphere';
 import DateField from '../../components/common/DateField';
+import { optimistic } from '../../utils/optimistic';
 
 const AttendancePage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [hostels, setHostels] = useState([]);
   const [staffList, setStaffList] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+
+  // Declared before the table sort below, which calls it as soon as Status is chosen.
+  const getAttendanceStatus = (staffId) => {
+    const record = attendance.find((a) => a.staff_id === staffId);
+    return record?.status || 'absent';
+  };
+
   const { orderBy, order, handleSort, sortedRows: sortedStaff } = useTableSort(staffList, {
     name: (s) => s.full_name || `${s.user?.first_name || ''} ${s.user?.last_name || ''}`.trim(),
     designation: (s) => s.designation || '',
     status: (s) => getAttendanceStatus(s.id),
   });
-  const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
 
   const { control, watch, setValue } = useForm({
     defaultValues: { hostel_id: '', date: dayjs().format('YYYY-MM-DD') },
@@ -65,22 +72,26 @@ const AttendancePage = () => {
     fetchData();
   }, [hostelId, date, enqueueSnackbar]);
 
-  const getAttendanceStatus = (staffId) => {
-    const record = attendance.find((a) => a.staff_id === staffId);
-    return record?.status || 'absent';
-  };
-
   const markAttendance = async (staffId, status) => {
-    setSubmitting(true);
+    const before = attendance.find((a) => a.staff_id === staffId);
     try {
-      await api.post('/staff/attendance', { staff_id: staffId, date, status });
+      await optimistic({
+        key: `attendance-${staffId}-${date}`,
+        apply: () => setAttendance((prev) => [
+          ...prev.filter((a) => a.staff_id !== staffId), { ...before, staff_id: staffId, date, status },
+        ]),
+        send: () => api.post('/staff/attendance', { staff_id: staffId, date, status }),
+        // Another date may be on screen by now, or a newer click: leave those alone.
+        undo: () => setAttendance((prev) => {
+          const mine = prev.find((a) => a.staff_id === staffId && a.date === date && a.status === status);
+          if (!mine) return prev;
+          const rest = prev.filter((a) => a !== mine);
+          return before ? [...rest, before] : rest;
+        }),
+      });
       enqueueSnackbar('Attendance marked', { variant: 'success' });
-      const { data } = await api.get('/staff/attendance', { params: { hostelId, date } });
-      setAttendance(extractData(data) || []);
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -142,9 +153,9 @@ const AttendancePage = () => {
                         <TableCell><StatusChip status={status} /></TableCell>
                         <TableCell align="right">
                           <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
-                            <Button size="small" variant={status === 'present' ? 'contained' : 'outlined'} color="success" disabled={submitting} onClick={() => markAttendance(staff.id, 'present')}>Present</Button>
-                            <Button size="small" variant={status === 'absent' ? 'contained' : 'outlined'} color="error" disabled={submitting} onClick={() => markAttendance(staff.id, 'absent')}>Absent</Button>
-                            <Button size="small" variant={status === 'half_day' ? 'contained' : 'outlined'} color="warning" disabled={submitting} onClick={() => markAttendance(staff.id, 'half_day')}>Half Day</Button>
+                            <Button size="small" variant={status === 'present' ? 'contained' : 'outlined'} color="success" onClick={() => markAttendance(staff.id, 'present')}>Present</Button>
+                            <Button size="small" variant={status === 'absent' ? 'contained' : 'outlined'} color="error" onClick={() => markAttendance(staff.id, 'absent')}>Absent</Button>
+                            <Button size="small" variant={status === 'half_day' ? 'contained' : 'outlined'} color="warning" onClick={() => markAttendance(staff.id, 'half_day')}>Half Day</Button>
                           </Box>
                         </TableCell>
                       </TableRow>

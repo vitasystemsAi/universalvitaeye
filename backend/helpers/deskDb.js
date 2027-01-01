@@ -1,5 +1,6 @@
 const master = require('../models');
-const { getModelsForHostel } = require('./hostelContext');
+const { getModelsForHostel, getModelsForHostels } = require('./hostelContext');
+const { mapLimit } = require('../utils/mapLimit');
 const { hostelIdsFor } = require('./hostelAccess');
 
 const pageRows = (rows, query) => {
@@ -20,39 +21,31 @@ const contextsFor = async (req, hostelId) => {
     const hostels = await master.Hostel.findAll({ attributes: ['id'] });
     ids = hostels.map((hostel) => hostel.id);
   }
-  const contexts = [];
-  for (const id of ids) contexts.push(await getModelsForHostel(id));
-  return contexts;
+  return getModelsForHostels(ids);
 };
 
 const modelsForHostel = async (hostelId) => getModelsForHostel(hostelId);
 
 const listAcross = async (req, modelName, build) => {
   const contexts = await contextsFor(req);
-  const merged = [];
-  for (const ctx of contexts) {
+  const perPg = await mapLimit(contexts, async (ctx) => {
     const Model = ctx.models?.[modelName];
-    if (!Model) continue;
-    const spec = await build(ctx);
-    const rows = await Model.findAll(spec);
-    rows.forEach((row) => {
-      const plain = row.get ? row.get({ plain: true }) : row;
-      merged.push(plain);
-    });
-  }
+    if (!Model) return [];
+    const rows = await Model.findAll(await build(ctx));
+    return rows.map((row) => (row.get ? row.get({ plain: true }) : row));
+  });
+  const merged = perPg.flat();
   merged.sort((a, b) => new Date(b.created_at || b.id || 0) - new Date(a.created_at || a.id || 0));
   return merged;
 };
 
 const findOne = async (req, modelName, id, hostelId) => {
   const contexts = await contextsFor(req, hostelId);
-  for (const ctx of contexts) {
-    const Model = ctx.models?.[modelName];
-    if (!Model) continue;
-    const row = await Model.findByPk(id);
-    if (row) return { ctx, row };
-  }
-  return null;
+  const hits = await mapLimit(contexts, async (ctx) => {
+    const row = await ctx.models?.[modelName]?.findByPk(id);
+    return row ? { ctx, row } : null;
+  });
+  return hits.find(Boolean) || null;
 };
 
 module.exports = {

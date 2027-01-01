@@ -6,6 +6,7 @@ import {
   TableHead, TableBody, TableRow, TableCell, IconButton, Tooltip, InputAdornment,
   Chip, Alert, CircularProgress, Tabs, Tab,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -255,6 +256,7 @@ const UsersPage = () => {
                 {guestUsers.length === 0 ? (
                   <Typography color="text.secondary" sx={{ py: 2 }}>No guest accounts found</Typography>
                 ) : (
+                  <TableScroll minWidth={780}>
                   <Table size="small">
                     <TableHead>
                       <TableRow>
@@ -292,6 +294,7 @@ const UsersPage = () => {
                       ))}
                     </TableBody>
                   </Table>
+                  </TableScroll>
                 )}
               </AccordionDetails>
             </Accordion>
@@ -316,6 +319,7 @@ const UsersPage = () => {
               {group.users.length === 0 ? (
                 <Typography color="text.secondary" sx={{ py: 2 }}>No users in this hostel</Typography>
               ) : (
+                <TableScroll minWidth={780}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -386,6 +390,7 @@ const UsersPage = () => {
                     ))}
                   </TableBody>
                 </Table>
+                </TableScroll>
               )}
             </AccordionDetails>
           </Accordion>

@@ -19,11 +19,18 @@ const SeekerLoginPage = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState({});
   const next = params.get('next') || '';
 
   const onSubmit = async (event) => {
     event.preventDefault();
     clearError();
+    const found = {
+      email: !email.trim() ? 'Email is required' : !/^\S+@\S+\.\S+$/.test(email.trim()) ? 'Enter a valid email' : '',
+      password: password ? '' : 'Password is required',
+    };
+    setErrors(found);
+    if (found.email || found.password) return;
     const result = await login({ email, password, portal: 'seeker', next });
     if (result.success) enqueueSnackbar('Welcome back', { variant: 'success' });
     else enqueueSnackbar(result.error || 'Sign in failed', { variant: 'error' });
@@ -43,7 +50,9 @@ const SeekerLoginPage = () => {
         label="Email"
         autoComplete="email"
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
+        onChange={(e) => { setEmail(e.target.value); setErrors((prev) => ({ ...prev, email: '' })); }}
+        error={Boolean(errors.email)}
+        helperText={errors.email}
         sx={{ ...seekerFieldSx, mb: 2 }}
         InputProps={{
           startAdornment: (
@@ -60,7 +69,9 @@ const SeekerLoginPage = () => {
         label="Password"
         autoComplete="current-password"
         value={password}
-        onChange={(e) => setPassword(e.target.value)}
+        onChange={(e) => { setPassword(e.target.value); setErrors((prev) => ({ ...prev, password: '' })); }}
+        error={Boolean(errors.password)}
+        helperText={errors.password}
         sx={{ ...seekerFieldSx, mb: 1 }}
         InputProps={{
           startAdornment: (
@@ -78,7 +89,7 @@ const SeekerLoginPage = () => {
         }}
       />
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
-        <Link component={RouterLink} to="/auth/forgot-password" underline="hover" fontWeight={600} fontSize={14} sx={{ color: brand.greenText }}>
+        <Link className="tap-link" component={RouterLink} to="/auth/forgot-password" underline="hover" fontWeight={600} fontSize={14} sx={{ color: brand.greenText }}>
           Forgot password?
         </Link>
       </Box>

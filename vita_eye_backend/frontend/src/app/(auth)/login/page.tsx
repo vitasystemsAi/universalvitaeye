@@ -8,6 +8,7 @@ import { Suspense, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Button, Field, Input, PasswordInput } from '@/components/ui/primitives';
+import { startPopupLogin } from '@/components/popups/popupSeen';
 import { api, ApiError } from '@/lib/api';
 
 const schema = z.object({
@@ -42,6 +43,7 @@ function LoginForm() {
     const next = params.get('next');
     try {
       await api.post('/auth/login', values, { noRefresh: true });
+      startPopupLogin();
       router.replace(safeNext(next?.startsWith('/platform') ? null : next, '/dashboard'));
       return;
     } catch (err) {

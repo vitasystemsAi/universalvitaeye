@@ -1,6 +1,6 @@
 'use client';
 
-import { Building2, LayoutDashboard, LogOut, Menu, PlusCircle, ScrollText, ShieldCheck, X } from 'lucide-react';
+import { Building2, LayoutDashboard, LogOut, Menu, PartyPopper, PlusCircle, ScrollText, ShieldCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -14,6 +14,7 @@ const NAV = [
   { href: '/platform/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/platform/clients', label: 'Clients', icon: Building2 },
   { href: '/platform/organizations/new', label: 'Register organization', icon: PlusCircle },
+  { href: '/platform/popups', label: 'Popup messages', icon: PartyPopper },
   { href: '/platform/audit', label: 'Platform audit', icon: ScrollText },
 ];
 

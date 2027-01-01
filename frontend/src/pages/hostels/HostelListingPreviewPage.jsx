@@ -183,6 +183,8 @@ const HostelListingPreviewPage = () => {
                 >
                   <Box
                     component="img"
+                    loading="lazy"
+                    decoding="async"
                     src={getMediaUrl(item.thumb_url || item.url)}
                     alt={item.caption || `${hostel?.name || 'Hostel'} photo`}
                     onError={(e) => {

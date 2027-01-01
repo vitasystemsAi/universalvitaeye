@@ -1,7 +1,7 @@
 /**
  * Guest PG search — hotel-booking layout on GET /public/listings.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Button, Checkbox, Chip, Drawer, FormControlLabel, IconButton, MenuItem,
@@ -109,7 +109,7 @@ const SearchField = ({ icon: Icon, label, children, last }) => (
   </Box>
 );
 
-const ResultCard = ({ item, compareSelected, onToggleCompare, commute, demo }) => {
+const ResultCard = ({ item, eager, compareSelected, onToggleCompare, commute, demo }) => {
   const cover = listingCoverSrc(item);
   const to = `${demo ? '/demo' : ''}/listings/${encodeURIComponent(item.code || item.id)}`;
   const place = [item.area, item.city, item.state].filter(Boolean).join(', ');
@@ -174,6 +174,8 @@ const ResultCard = ({ item, compareSelected, onToggleCompare, commute, demo }) =
       >
         <Box
           component="img"
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           src={cover || demoImage('room', item.id)}
           alt=""
           data-source="stand-in"
@@ -724,6 +726,8 @@ const SearchPage = () => {
     }
   };
 
+  const resultsRef = useRef(null);
+
   const commitFilters = (nextFilters = filters, { resetPage = true } = {}) => {
     const next = new URLSearchParams();
     Object.entries(nextFilters).forEach(([key, value]) => {
@@ -737,6 +741,8 @@ const SearchPage = () => {
     event?.preventDefault?.();
     commitFilters();
     setFiltersOpen(false);
+    // On a phone the results sit below the whole form, so Search has to bring them into view.
+    resultsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
   const clearFilters = () => {
@@ -905,7 +911,7 @@ const SearchPage = () => {
             {filterNode}
           </Box>
 
-          <Box sx={{ minWidth: 0 }}>
+          <Box ref={resultsRef} sx={{ minWidth: 0, scrollMarginTop: 80 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
               <Box>
                 <Typography fontWeight={800} sx={{ color: brand.navy, fontSize: '1.15rem' }}>
@@ -1017,8 +1023,9 @@ const SearchPage = () => {
             ) : (
               <>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                  {items.map((item) => (
+                  {items.map((item, index) => (
                     <ResultCard
+                      eager={index < 2}
                       key={item.id}
                       item={item}
                       demo={location.pathname === '/demo' || location.pathname.startsWith('/demo/')}

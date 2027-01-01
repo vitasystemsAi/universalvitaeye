@@ -29,7 +29,7 @@ const SaveListingButton = ({
       navigate(`/account/login?next=${encodeURIComponent(next)}`);
       return;
     }
-    await toggle(target, { currentlySaved: saved });
+    await toggle(target, { currentlySaved: saved, aliases: [code, hostelId] });
   };
 
   return (

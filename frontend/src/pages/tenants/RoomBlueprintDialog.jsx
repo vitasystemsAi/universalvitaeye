@@ -51,8 +51,8 @@ const RoomBlueprintDialog = ({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle sx={{ pb: 1 }}>
-        <Typography variant="h6" fontWeight={700}>Available Rooms — {roomTypeLabel}</Typography>
+      <DialogTitle component="div" sx={{ pb: 1 }}>
+        <Typography component="h2" variant="h6" fontWeight={700}>Available Rooms — {roomTypeLabel}</Typography>
         <Typography variant="body2" color="text.secondary">
           {hostelName ? `${hostelName} · ` : ''}{rooms.length} room(s) · {totalVacant} bed(s) available. Click a green bed to select it.
         </Typography>
@@ -124,7 +124,7 @@ const RoomBlueprintDialog = ({
                     <Typography variant="caption" color="text.secondary" display="block">
                       {formatCurrency(room.rent)}/month · {free}/{room.beds?.length || 0} free
                     </Typography>
-                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75, mt: 1 }}>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 0.75, mt: 1 }}>
                       {sortBeds(room.beds).map((bed) => {
                         const meta = BED_META[bed.status] || BED_META.maintenance;
                         const selectable = bed.status === 'vacant' || Number(bed.id) === Number(allowBedId);
@@ -169,6 +169,7 @@ const RoomBlueprintDialog = ({
           {pick ? (
             <Chip
               color="success"
+              sx={{ maxWidth: '100%' }}
               label={`Room ${pick.room.room_number} · Bed ${pick.bed.bed_number} · ${formatCurrency(pick.room.rent)}/month`}
             />
           ) : (

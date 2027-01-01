@@ -77,10 +77,14 @@ exports.matches = guard(async (req, res) => {
     where: { hostel_id: mine.hostel_id, opt_in: true },
   });
   const people = [];
+  const users = rows.length
+    ? await User.findAll({ where: { id: rows.map((row) => row.user_id) }, attributes: ['id', 'first_name'] })
+    : [];
+  const userById = new Map(users.map((user) => [Number(user.id), user]));
   for (const row of rows) {
     if (row.user_id === req.user.id) continue;
     if (hostel?.student_only && (!mine.student || !row.student)) continue;
-    const user = await User.findByPk(row.user_id, { attributes: ['id', 'first_name'] });
+    const user = userById.get(Number(row.user_id));
     people.push({
       first_name: user?.first_name || 'Resident',
       shift: row.shift,

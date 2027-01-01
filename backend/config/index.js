@@ -24,7 +24,9 @@ module.exports = {
     port: parseInt(process.env.SMTP_PORT, 10) || 587,
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
-    from: process.env.SMTP_FROM || 'Vita Stay <noreply@vitastay.com>',
+    // Must be a sender the mail provider has verified, or OTP emails are refused.
+    from: process.env.SMTP_FROM
+      || (process.env.EMAIL_FROM ? `Vita Stay <${process.env.EMAIL_FROM}>` : 'Vita Stay <noreply@vitastay.com>'),
   },
   support: {
     email: process.env.SUPPORT_EMAIL || '',

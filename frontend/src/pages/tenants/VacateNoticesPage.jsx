@@ -4,6 +4,7 @@ import {
   Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
@@ -138,6 +139,7 @@ const VacateNoticesPage = () => {
             sx={{ flex: 1, maxWidth: 360 }}
           />
         </Box>
+        <TableScroll minWidth={720}>
         <Table size="small">
           <TableHead>
             <TableRow sx={{ bgcolor: '#F8FAFC' }}>
@@ -212,6 +214,7 @@ const VacateNoticesPage = () => {
             })}
           </TableBody>
         </Table>
+        </TableScroll>
       </Paper>
 
       <Dialog open={openAdd} onClose={() => !saving && setOpenAdd(false)} maxWidth="xs" fullWidth>

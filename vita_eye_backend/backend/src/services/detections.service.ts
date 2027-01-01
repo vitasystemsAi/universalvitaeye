@@ -1,7 +1,8 @@
 import { Op, type Order, type WhereOptions } from 'sequelize';
 import { logger } from '../config/logger';
 import { redis } from '../config/redis';
-import { Camera, DetectionEvent, EventEvidence, EventNote, Organization, RegisteredPerson, User, sequelize } from '../models';
+import { Camera, DetectionEvent, EventEvidence, EventNote, RegisteredPerson, User, sequelize } from '../models';
+import { resolveTenant } from './tenancy.service';
 import type { EventType, EvidenceType, ReviewStatus } from '../models/DetectionEvent';
 import { emitToOrg } from '../sockets/emitter';
 import { AppError } from '../utils/errors';
@@ -67,10 +68,10 @@ export async function recordEvents(organizationId: string, camera: Camera, event
   const saved: DetectionEvent[] = [];
   let storageOpen = true;
   if (settings.events.captureEvidence) {
-    const org = await Organization.findByPk(organizationId);
-    if (org?.storageLimitBytes != null && (await organizationStorageBytes(organizationId)) >= org.storageLimitBytes) {
+    const limit = (await resolveTenant(organizationId))?.storageLimitBytes;
+    if (limit != null && (await organizationStorageBytes(organizationId)) >= limit) {
       storageOpen = false;
-      logger.warn({ organizationId, limit: org.storageLimitBytes }, 'Evidence capture paused: storage limit reached');
+      logger.warn({ organizationId, limit }, 'Evidence capture paused: storage limit reached');
     }
   }
 

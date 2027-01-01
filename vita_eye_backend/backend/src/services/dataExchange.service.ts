@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
-import { UniqueConstraintError, type Transaction } from 'sequelize';
+import { Op, UniqueConstraintError, type Transaction } from 'sequelize';
 import { organizationTypeOf } from '../config/organizationTypes';
 import { logger } from '../config/logger';
 import { FaceTemplate, Organization, RegisteredPerson, sequelize } from '../models';
 import type { AuthContext } from '../types/auth';
 import { cipher, templateAad } from '../utils/cipher';
+import { chunks } from '../utils/batch';
 import { AppError } from '../utils/errors';
 import { statusAuditAction, type PersonStatus } from '../utils/personStatus';
 import { audit } from './audit.service';
@@ -202,6 +203,17 @@ export async function importPeople(
   });
 }
 
+/** The people an import is about to change, read together inside its transaction. */
+async function peopleById(organizationId: string, ids: Array<string | null | undefined>, transaction: Transaction) {
+  const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  const out = new Map<string, RegisteredPerson>();
+  for (const part of chunks(wanted)) {
+    const rows = await RegisteredPerson.findAll({ where: { id: { [Op.in]: part }, organizationId }, transaction });
+    for (const person of rows) out.set(person.id, person);
+  }
+  return out;
+}
+
 async function applyPeople(
   ctx: AuthContext,
   rows: ResolvedPerson[],
@@ -213,6 +225,7 @@ async function applyPeople(
   let touchGallery = false;
   try {
     await sequelize.transaction(async (transaction) => {
+      const people = await peopleById(ctx.organizationId, rows.map((row) => (row.action === 'update' ? row.existingId : null)), transaction);
       for (const row of rows) {
         if (row.action === 'create') {
           const status = row.status ?? 'ACTIVE';
@@ -229,7 +242,7 @@ async function applyPeople(
           );
           await audit({ organizationId: ctx.organizationId, userId: actor.userId, action: 'PERSON_CREATED', entityType: 'registered_person', entityId: created.id, ipAddress: actor.ip, metadata: { referenceId: created.referenceId, source: 'spreadsheet' } }, transaction);
         } else if (row.action === 'update' && row.existingId) {
-          const person = await RegisteredPerson.findOne({ where: { id: row.existingId, organizationId: ctx.organizationId }, transaction });
+          const person = people.get(row.existingId);
           if (!person) continue;
           const from = statusOf.get(person.id) ?? person.status;
           const statusChanged = Boolean(row.status && row.status !== from);
@@ -444,10 +457,12 @@ async function applyFaces(ctx: AuthContext, rows: FacePlanRow[], actor: Actor, c
   let touchGallery = false;
   try {
     await sequelize.transaction(async (transaction) => {
+      const people = await peopleById(ctx.organizationId, rows.map((row) => row.existingId), transaction);
       for (const row of rows) {
         if (!row.person || (row.action !== 'create' && row.action !== 'restore' && row.action !== 'add')) continue;
         const face = row.person;
-        const from = row.action === 'create' ? null : (await RegisteredPerson.findOne({ where: { id: row.existingId ?? '', organizationId: ctx.organizationId }, transaction }))?.status ?? null;
+        const existing = row.action === 'create' ? undefined : people.get(row.existingId ?? '');
+        const from = existing?.status ?? null;
         const person = row.action === 'create'
           ? await RegisteredPerson.create(
               {
@@ -465,7 +480,7 @@ async function applyFaces(ctx: AuthContext, rows: FacePlanRow[], actor: Actor, c
               },
               { transaction },
             )
-          : await RegisteredPerson.findOne({ where: { id: row.existingId ?? '', organizationId: ctx.organizationId }, transaction });
+          : existing;
         if (!person) continue;
         if (row.action === 'create') {
           await audit({ organizationId: ctx.organizationId, userId: actor.userId, action: 'PERSON_CREATED', entityType: 'registered_person', entityId: person.id, ipAddress: actor.ip, metadata: { referenceId: person.referenceId, source: 'facial_package' } }, transaction);
@@ -515,20 +530,20 @@ function clip(value: string | null, max: number) {
 }
 
 async function writeTemplates(personId: string, person: FacePerson, transaction: Transaction) {
-  for (const template of person.templates) {
-    const templateId = crypto.randomUUID();
-    await FaceTemplate.create(
-      {
+  await FaceTemplate.bulkCreate(
+    person.templates.map((template) => {
+      const templateId = crypto.randomUUID();
+      return {
         id: templateId,
         registeredPersonId: personId,
         encryptedEmbedding: cipher.encryptEmbedding(template.embedding, templateAad(templateId, personId)),
         modelName: template.modelName,
         modelVersion: template.modelVersion,
         qualityScore: template.qualityScore,
-      },
-      { transaction },
-    );
-  }
+      };
+    }),
+    { transaction },
+  );
 }
 
 export async function importFacePhotos(

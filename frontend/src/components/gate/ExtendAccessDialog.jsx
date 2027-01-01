@@ -73,8 +73,8 @@ const ExtendAccessDialog = ({ open, passId, tenantName, bioId, onClose, onDone }
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>
-        <Typography variant="h6" fontWeight={700}>Extend Gate Access</Typography>
+      <DialogTitle component="div">
+        <Typography component="h2" variant="h6" fontWeight={700}>Extend Gate Access</Typography>
         <Typography variant="body2" color="text.secondary">
           {tenantName || 'Resident'}{bioId ? ` · Bio ID ${bioId}` : ''}
         </Typography>

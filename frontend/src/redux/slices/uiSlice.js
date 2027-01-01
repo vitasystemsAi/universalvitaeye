@@ -37,6 +37,12 @@ const uiSlice = createSlice({
         state.unreadCount = Math.max(0, state.unreadCount - 1);
       }
     },
+    /** Takes back a "read" that the server did not accept. */
+    restoreUnread: (state, action) => {
+      const ids = new Set(action.payload.ids);
+      state.notifications.forEach((n) => { if (ids.has(n.id)) n.is_read = false; });
+      state.unreadCount += action.payload.count;
+    },
     markAllNotificationsRead: (state) => {
       state.notifications.forEach((n) => { n.is_read = true; });
       state.unreadCount = 0;
@@ -51,6 +57,7 @@ export const {
   setGlobalSearchOpen,
   setNotifications,
   markNotificationRead,
+  restoreUnread,
   markAllNotificationsRead,
 } = uiSlice.actions;
 

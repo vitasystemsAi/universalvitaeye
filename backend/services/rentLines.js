@@ -53,14 +53,10 @@ const replaceLines = async (payment, lines, { transaction } = {}) => {
     force: true,
     transaction,
   });
-  const created = [];
-  for (const row of lines) {
-    created.push(await RentPaymentLine.create({
-      rent_payment_id: payment.id,
-      ...row,
-    }, { transaction }));
-  }
-  return created;
+  return RentPaymentLine.bulkCreate(
+    lines.map((row) => ({ rent_payment_id: payment.id, ...row })),
+    { transaction, validate: true },
+  );
 };
 
 const syncTotalsFromLines = async (payment, lines, { transaction } = {}) => {

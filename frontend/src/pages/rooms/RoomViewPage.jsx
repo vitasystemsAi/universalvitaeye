@@ -21,6 +21,7 @@ import { demoImage } from '../../utils/demoImages';
 import { brand } from '../../styles/theme';
 import { BED_META, roomPath } from './roomUtils';
 import LegacyMediaNotice from '../../components/media/LegacyMediaNotice';
+import LazyAvatar from '../../components/common/LazyAvatar';
 
 const ageFromDob = (dob) => {
   if (!dob) return null;
@@ -38,7 +39,7 @@ const initials = (name) => String(name || '?')
 const Fact = ({ label, value }) => (
   <Box>
     <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-    <Typography fontWeight={650} fontSize="0.9rem" sx={{ textTransform: 'capitalize' }}>{value || '—'}</Typography>
+    <Typography fontWeight={650} fontSize="0.9rem" sx={{ overflowWrap: 'anywhere', textTransform: 'capitalize' }}>{value || '—'}</Typography>
   </Box>
 );
 
@@ -164,7 +165,7 @@ const RoomViewPage = () => {
                 </Box>
               )}
 
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1, mb: 1.5 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1, mb: 1.5 }}>
                 <Stat label="Beds" value={`${beds.length}/${room.capacity}`} color={beds.length > room.capacity ? '#D64545' : undefined} />
                 <Stat label="Available" value={counts.vacant || 0} color={BED_META.vacant.color} />
                 <Stat label="Tenants" value={occupants.length} color={brand.navy} />
@@ -172,7 +173,7 @@ const RoomViewPage = () => {
 
               <Divider sx={{ mb: 1.5 }} />
 
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.25 }}>
                 <Fact label="Hostel" value={room.hostel?.name} />
                 <Fact label="Floor" value={`Floor ${room.floor}`} />
                 <Fact label="Block" value={room.block?.name} />
@@ -196,6 +197,8 @@ const RoomViewPage = () => {
                   <Box
                     key={item.id}
                     component="img"
+                    loading="lazy"
+                    decoding="async"
                     src={getMediaUrl(item.thumb_url || item.url) || demoImage('room', (room.id || 0) + index)}
                     alt={item.caption || `Room ${room.room_number}`}
                     sx={{ width: 72, height: 56, objectFit: 'cover', borderRadius: 1, flexShrink: 0 }}
@@ -285,9 +288,9 @@ const RoomViewPage = () => {
                         }}
                       >
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-                          <Avatar src={person.photo ? getMediaUrl(person.photo) : undefined} sx={{ width: 38, height: 38, bgcolor: brand.navy, fontSize: '0.85rem' }}>
+                          <LazyAvatar src={person.photo ? getMediaUrl(person.photo) : undefined} sx={{ width: 38, height: 38, bgcolor: brand.navy, fontSize: '0.85rem' }}>
                             {initials(person.full_name)}
-                          </Avatar>
+                          </LazyAvatar>
                           <Box sx={{ minWidth: 0 }}>
                             <Typography fontWeight={700} fontSize="0.92rem" noWrap>{person.full_name}</Typography>
                             <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'capitalize' }}>

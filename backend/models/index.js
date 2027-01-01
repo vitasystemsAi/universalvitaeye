@@ -35,7 +35,7 @@ const models = [
   'ListingVisitSlot', 'ListingVisit',
   'Plan', 'OwnerSubscription', 'OwnerInvoice', 'FaceEnrollment', 'FaceWatchlist', 'FaceEvent',
   'GateDevice', 'GatePass', 'GateCommand', 'GateScan', 'DailyStay', 'OwnerPayout',
-  'VitaEyeOutbox',
+  'VitaEyeOutbox', 'LoginPopup',
 ];
 
 const living = require('./LivingOps')(sequelize, Sequelize.DataTypes);

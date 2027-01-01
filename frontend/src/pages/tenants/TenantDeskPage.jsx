@@ -7,6 +7,7 @@ import {
   Avatar, Box, Button, Chip, CircularProgress, IconButton, Menu, MenuItem, Paper, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
+import TableScroll from '../../components/common/TableScroll';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -282,6 +283,7 @@ const TenantDeskPage = () => {
           <Typography sx={{ fontWeight: 800 }}>Payment history</Typography>
           {canManage && <Button size="small" variant="contained" onClick={() => setCollectOpen(true)} sx={{ textTransform: 'none', bgcolor: '#4F46E5' }}>Collect</Button>}
         </Box>
+        <TableScroll minWidth={720}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -319,6 +321,7 @@ const TenantDeskPage = () => {
             })}
           </TableBody>
         </Table>
+        </TableScroll>
       </Paper>
 
       {tenant.stay_events?.length > 0 && (
@@ -368,7 +371,7 @@ const TenantDeskPage = () => {
           {canManage && <Button size="small" variant="outlined" startIcon={<SyncIcon />} disabled={syncing} onClick={syncDevices} sx={{ textTransform: 'none', borderRadius: 2 }}>Sync with devices</Button>}
         </Box>
         {device ? (
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(5, minmax(0, 1fr))' }, gap: 1 }}>
             <Field label="Type" value="Face" />
             <Field label="Source device" value={device.serial} />
             <Field label="Reader" value={device.name} />
@@ -404,6 +407,7 @@ const TenantDeskPage = () => {
           <Box><Typography sx={labelSx}>Hardware device</Typography><Typography sx={{ fontSize: 16, fontWeight: 800 }}>{device?.serial || '—'}</Typography></Box>
         </Box>
 
+        <TableScroll minWidth={720}>
         <Table size="small">
           <TableHead>
             <TableRow sx={{ '& th': { color: '#94A3B8', fontSize: 11, letterSpacing: '0.05em' } }}>
@@ -450,6 +454,7 @@ const TenantDeskPage = () => {
             ))}
           </TableBody>
         </Table>
+        </TableScroll>
         {days.length > shown.length && (
           <Box sx={{ textAlign: 'center', pt: 1 }}>
             <Button onClick={() => setVisibleDays((count) => count + 10)} sx={{ textTransform: 'none' }}>

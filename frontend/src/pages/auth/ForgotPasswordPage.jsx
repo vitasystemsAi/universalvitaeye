@@ -79,7 +79,7 @@ const ForgotPasswordPage = () => {
       </Button>
 
       <Box sx={{ mt: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Link component={RouterLink} to="/auth/login" variant="body2" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <Link className="tap-link" component={RouterLink} to="/auth/login" variant="body2" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <ArrowBackIcon fontSize="small" /> Back to login
         </Link>
         {submitted && (

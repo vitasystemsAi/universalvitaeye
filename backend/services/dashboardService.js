@@ -8,6 +8,7 @@ const { assignmentIdsFor, todayMaintenanceWhere } = require('../helpers/staffSco
 const { loadHostelStats } = require('./occupancySnapshot');
 const { getModelsForHostel } = require('../helpers/hostelContext');
 const logger = require('../config/logger');
+const { mapLimit } = require('../utils/mapLimit');
 
 const mergeMonthSeries = (rows) => {
   const map = new Map();
@@ -29,11 +30,19 @@ const mergeExpenseSeries = (rows) => {
   return [...map.entries()].map(([category, total]) => ({ category, total }));
 };
 
+const ownerHostels = (ownerId) => Hostel.findAll({
+  where: { owner_id: ownerId },
+  attributes: ['id', 'name', 'database_name'],
+});
+
+const statsFor = async (hostels) => (await mapLimit(hostels, (hostel) => loadHostelStats(hostel))).filter(Boolean);
+
 const getOwnerDashboard = async (ownerId) => {
-  const hostels = await Hostel.findAll({
-    where: { owner_id: ownerId },
-    attributes: ['id', 'name', 'database_name'],
-  });
+  const hostels = await ownerHostels(ownerId);
+  return ownerDashboardOf(hostels, await statsFor(hostels));
+};
+
+const ownerDashboardOf = (hostels, perHostel) => {
 
   if (!hostels.length) {
     return {
@@ -47,12 +56,6 @@ const getOwnerDashboard = async (ownerId) => {
       dues: [],
       recentActivities: [],
     };
-  }
-
-  const perHostel = [];
-  for (const hostel of hostels) {
-    const stats = await loadHostelStats(hostel);
-    if (stats) perHostel.push(stats);
   }
 
   const occupiedRooms = perHostel.reduce((sum, row) => sum + row.occupiedRooms, 0);
@@ -142,28 +145,22 @@ const getOwnerDashboard = async (ownerId) => {
 const OPEN_BOOKINGS = ['requested', 'held', 'awaiting_approval', 'kyc_pending'];
 
 const getOwnerHome = async (ownerId) => {
-  const dash = await getOwnerDashboard(ownerId);
-  const hostels = await Hostel.findAll({
-    where: { owner_id: ownerId },
-    attributes: ['id', 'name', 'database_name'],
-  });
+  const hostels = await ownerHostels(ownerId);
+  const perHostel = await statsFor(hostels);
+  const dash = ownerDashboardOf(hostels, perHostel);
+  const nameById = new Map(hostels.map((hostel) => [Number(hostel.id), hostel.name]));
   const ids = hostels.map((hostel) => hostel.id);
   const { Booking } = require('../models');
   const bookingRequests = ids.length
     ? await Booking.count({ where: { hostel_id: { [Op.in]: ids }, status: { [Op.in]: OPEN_BOOKINGS } } })
     : 0;
-  const properties = [];
-  for (const hostel of hostels) {
-    const stats = await loadHostelStats(hostel);
-    if (!stats) continue;
-    properties.push({
-      hostel_id: stats.hostelId,
-      name: hostel.name,
-      occupancy_rate: stats.occupancyRate,
-      outstanding: stats.outstanding,
-      open_complaints: stats.openComplaints,
-    });
-  }
+  const properties = perHostel.map((stats) => ({
+    hostel_id: stats.hostelId,
+    name: nameById.get(Number(stats.hostelId)),
+    occupancy_rate: stats.occupancyRate,
+    outstanding: stats.outstanding,
+    open_complaints: stats.openComplaints,
+  }));
   return {
     dues: Number(dash.stats.outstanding) || 0,
     vacantBeds: Number(dash.stats.vacantBeds) || 0,

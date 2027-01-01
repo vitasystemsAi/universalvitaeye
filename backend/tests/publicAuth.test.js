@@ -25,6 +25,57 @@ describe('phone helper', () => {
   });
 });
 
+describe('sign-up code delivery', () => {
+  const config = require('../config');
+  const nodemailer = require('nodemailer');
+  const smtp = { ...config.smtp };
+  const nodeEnv = config.nodeEnv;
+  let sendMail;
+
+  beforeEach(() => {
+    jest.resetModules();
+    sendMail = jest.fn();
+  });
+
+  afterEach(() => {
+    Object.assign(config.smtp, smtp);
+    config.nodeEnv = nodeEnv;
+    jest.restoreAllMocks();
+  });
+
+  const ask = (n) => {
+    const { requestRegisterOtp } = require('../services/publicAuth');
+    return requestRegisterOtp({ email: `codes${n}@example.test`, phone: `987652000${n}` });
+  };
+  const setUp = () => {
+    jest.doMock('../config', () => config);
+    jest.doMock('nodemailer', () => ({ ...nodemailer, createTransport: () => ({ sendMail }) }));
+    config.smtp.host = 'smtp.test';
+  };
+
+  test('emails the code to the person signing up', async () => {
+    setUp();
+    sendMail.mockResolvedValue({ messageId: 'm1' });
+    const result = await ask(1);
+    expect(result.email_sent).toBe(true);
+    expect(result.dev_codes).toBeUndefined();
+    const mail = sendMail.mock.calls[0][0];
+    expect(mail.to).toBe('codes1@example.test');
+    expect(mail.html).toContain(await latestOtp('codes1@example.test', 'email_verify'));
+  });
+
+  test('a mail error does not stop sign-up, and production says so when nothing was sent', async () => {
+    setUp();
+    sendMail.mockRejectedValue(new Error('smtp down'));
+    const result = await ask(2);
+    expect(result.delivered).toBe(false);
+    expect(result.dev_codes.email).toMatch(/^\d{6}$/);
+
+    config.nodeEnv = 'production';
+    await expect(ask(3)).rejects.toMatchObject({ statusCode: 503 });
+  });
+});
+
 describe('BKG-001 public seeker auth', () => {
   const email = emailOf(1);
   const phone = '9876511111';

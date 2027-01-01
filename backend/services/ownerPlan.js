@@ -132,6 +132,8 @@ const toPublicPlan = (row) => {
   };
 };
 
+const { createTtlCache } = require('../utils/ttlCache');
+
 const CATALOG_SEEDS = [
   { code: 'regular', name: 'Regular', sort_order: 1 },
   { code: 'silver', name: 'Silver', sort_order: 2 },
@@ -140,15 +142,28 @@ const CATALOG_SEEDS = [
 
 const ensureCatalogRows = async () => {
   const { Plan } = require('../models');
+  const rows = await Plan.findAll({ attributes: ['code'], raw: true });
+  const codes = new Set(rows.map((row) => row.code));
   for (const seed of CATALOG_SEEDS) {
-    const row = await Plan.findOne({ where: { code: seed.code } });
-    if (!row) {
+    if (!codes.has(seed.code)) {
       await Plan.create({ ...seed, gst_pct: 18, is_active: true });
     }
   }
 };
 
+const catalogCache = createTtlCache({ ttlMs: 60 * 1000 });
+let watchingPlans = false;
+
 const listCatalog = async ({ activeOnly = true } = {}) => {
+  if (!watchingPlans) {
+    catalogCache.clearOn(require('../models').Plan);
+    watchingPlans = true;
+  }
+  const rows = await catalogCache.get(activeOnly ? 'active' : 'all', () => readCatalog(activeOnly));
+  return rows.map((row) => ({ ...row }));
+};
+
+const readCatalog = async (activeOnly) => {
   const { Plan } = require('../models');
   await ensureCatalogRows();
   const where = activeOnly ? { is_active: true } : {};

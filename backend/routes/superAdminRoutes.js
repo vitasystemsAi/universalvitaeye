@@ -55,6 +55,14 @@ router.post('/support/:id/reply', require('../controllers/platformController').r
 
 router.get('/export', superAdminController.exportPgData);
 
+const loginPopupController = require('../controllers/loginPopupController');
+router.get('/login-popups', loginPopupController.list);
+router.post('/login-popups', loginPopupController.create);
+router.get('/login-popups/:id', loginPopupController.get);
+router.put('/login-popups/:id', loginPopupController.update);
+router.patch('/login-popups/:id/active', loginPopupController.setActive);
+router.delete('/login-popups/:id', loginPopupController.remove);
+
 const appLogsController = require('../controllers/appLogsController');
 router.get('/logs', appLogsController.list);
 router.patch('/logs/:id/resolve', appLogsController.resolve);

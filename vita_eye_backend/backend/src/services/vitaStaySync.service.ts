@@ -3,6 +3,7 @@ import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { FaceTemplate, Organization, RegisteredPerson } from '../models';
 import { cipher, templateAad } from '../utils/cipher';
+import { chunks } from '../utils/batch';
 import { AppError } from '../utils/errors';
 import { eraseFace } from './faceErase.service';
 import { bumpGalleryVersion } from './gallery.service';
@@ -91,10 +92,16 @@ export async function applyStayStandings(orgId: string, standings: StayStanding[
   let changed = 0;
   let facesErased = 0;
   await runInTenant(orgId, async () => {
+    const mobiles = [...new Set(standings.flatMap((row) => mobileDigits(row.mobile) || []))];
+    const byMobile = new Map<string, RegisteredPerson>();
+    for (const part of chunks(mobiles)) {
+      const found = await RegisteredPerson.findAll({ where: { organizationId: orgId, referenceId: { [Op.in]: part } } });
+      for (const person of found) byMobile.set(person.referenceId, person);
+    }
     for (const row of standings) {
       const mobile = mobileDigits(row.mobile);
       if (!mobile) continue;
-      const person = await RegisteredPerson.findOne({ where: { organizationId: orgId, referenceId: mobile } });
+      const person = byMobile.get(mobile);
       if (!person) continue;
       await rememberSuspension(person.id, row.status, row.reason);
       const patch: { personName?: string; department?: string | null; status?: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE'; statusChangedAt?: Date } = {};

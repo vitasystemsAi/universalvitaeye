@@ -6,12 +6,14 @@ const { QueryTypes } = require('sequelize');
 const logger = require('../config/logger');
 const { connectRds } = require('./rdsConnection');
 const { isDemoListing } = require('./demoCatalog');
+const { mapLimit } = require('../utils/mapLimit');
 
 const SAFE_DB = /^[A-Za-z0-9_]+$/;
 
 const isDemoRequest = (req) => req.get('x-vita-demo') === '1';
 
-const pageOf = (rows, query) => {
+const pageOf = (rows, query, { all = false } = {}) => {
+  if (all) return { page: 1, limit: rows.length, total: rows.length, rows };
   const page = Math.max(1, parseInt(query.page, 10) || 1);
   const limit = Math.min(1000, Math.max(1, parseInt(query.limit, 10) || 10));
   const offset = (page - 1) * limit;
@@ -61,18 +63,18 @@ const selectedHostels = (scope, hostelId) => {
 };
 
 const queryBranches = async (scope, hostels, sqlFor) => {
-  const out = [];
-  for (const hostel of hostels) {
+  const perPg = await mapLimit(hostels, async (hostel) => {
     const db = String(hostel.database_name || '');
-    if (!SAFE_DB.test(db)) continue;
+    if (!SAFE_DB.test(db)) return [];
     try {
       const rows = await scope.remote.sequelize.query(sqlFor(db), { type: QueryTypes.SELECT });
-      rows.forEach((row) => out.push({ hostel, row }));
+      return rows.map((row) => ({ hostel, row }));
     } catch (err) {
       logger.warn(`RDS ${db} read skipped: ${err.message}`);
+      return [];
     }
-  }
-  return out;
+  });
+  return perPg.flat();
 };
 
 const hostelCard = (hostel) => ({
@@ -304,9 +306,9 @@ const listTenants = async (scope, query) => {
   }));
   await attachPhones(scope, rows);
   const passesByHostel = new Map();
-  for (const hostel of hostels) {
+  await mapLimit(hostels, async (hostel) => {
     const db = String(hostel.database_name || '');
-    if (!SAFE_DB.test(db)) continue;
+    if (!SAFE_DB.test(db)) return;
     const passes = await scope.remote.sequelize.query(
       `SELECT p.person_id, p.pin, p.access, p.sync_state
        FROM \`${db}\`.gate_passes p
@@ -317,7 +319,7 @@ const listTenants = async (scope, query) => {
     const byPerson = new Map();
     passes.forEach((pass) => byPerson.set(Number(pass.person_id), pass));
     passesByHostel.set(hostel.id, byPerson);
-  }
+  });
   rows.forEach((row) => {
     const pass = passesByHostel.get(row.hostel_id)?.get(Number(row.id));
     const confirmed = pass?.sync_state === 'acked';
@@ -344,9 +346,9 @@ const listTenants = async (scope, query) => {
   if (query.ac === 'non_ac') rows = rows.filter((row) => row.room && !row.room.is_ac);
   if (query.payment === 'due' || query.payment === 'clear') {
     const owingByHostel = new Map();
-    for (const hostel of hostels) {
+    await mapLimit(hostels, async (hostel) => {
       const db = String(hostel.database_name || '');
-      if (!SAFE_DB.test(db)) continue;
+      if (!SAFE_DB.test(db)) return;
       const openRows = await scope.remote.sequelize.query(
         `SELECT DISTINCT tenant_id
          FROM \`${db}\`.rent_payments
@@ -355,7 +357,7 @@ const listTenants = async (scope, query) => {
         { type: QueryTypes.SELECT },
       ).catch(() => []);
       owingByHostel.set(hostel.id, new Set(openRows.map((r) => Number(r.tenant_id))));
-    }
+    });
     if (query.payment === 'due') {
       rows = rows.filter((row) => owingByHostel.get(row.hostel_id)?.has(Number(row.id)));
     } else {
@@ -391,11 +393,11 @@ const listRooms = async (scope, query) => {
     hostels,
     (db) => `SELECT id, room_id, bed_number, status FROM \`${db}\`.beds WHERE deleted_at IS NULL`,
   );
-  const bedsByHostel = new Map();
+  const bedsByRoom = new Map();
   bedPairs.forEach(({ hostel, row }) => {
-    const key = hostel.id;
-    if (!bedsByHostel.has(key)) bedsByHostel.set(key, []);
-    bedsByHostel.get(key).push(row);
+    const key = `${hostel.id}:${Number(row.room_id)}`;
+    if (!bedsByRoom.has(key)) bedsByRoom.set(key, []);
+    bedsByRoom.get(key).push(row);
   });
   let rows = roomPairs.map(({ hostel, row }) => ({
     id: row.id,
@@ -407,8 +409,7 @@ const listRooms = async (scope, query) => {
     room_type: row.room_type,
     hostel_id: hostel.id,
     hostel: { id: hostel.id, name: hostel.name, database_name: hostel.database_name },
-    beds: (bedsByHostel.get(hostel.id) || [])
-      .filter((bed) => Number(bed.room_id) === Number(row.id))
+    beds: (bedsByRoom.get(`${hostel.id}:${Number(row.id)}`) || [])
       .map((bed) => ({ id: bed.id, bed_number: bed.bed_number, status: bed.status, room_id: bed.room_id })),
     source: 'rds',
     read_only: true,
@@ -425,16 +426,12 @@ const listRooms = async (scope, query) => {
   rows.sort((a, b) => compareRoomNumbers(a.room_number, b.room_number));
   const page = pageOf(rows, query);
   const beds = allRows.flatMap((room) => room.beds || []);
-  let staying = 0;
-  for (const hostel of hostels) {
-    const db = String(hostel.database_name || '');
-    if (!SAFE_DB.test(db)) continue;
-    const [countRow] = await scope.remote.sequelize.query(
-      `SELECT SUM(status = 'active') AS staying FROM \`${db}\`.tenants WHERE deleted_at IS NULL`,
-      { type: QueryTypes.SELECT },
-    ).catch(() => [{}]);
-    staying += Number(countRow?.staying) || 0;
-  }
+  const stayingRows = await queryBranches(
+    scope,
+    hostels,
+    (db) => `SELECT SUM(status = 'active') AS staying FROM \`${db}\`.tenants WHERE deleted_at IS NULL`,
+  );
+  const staying = stayingRows.reduce((sum, { row }) => sum + (Number(row.staying) || 0), 0);
   page.occupancy = {
     rooms: allRows.length,
     beds: beds.length,
@@ -445,7 +442,7 @@ const listRooms = async (scope, query) => {
   return page;
 };
 
-const listRent = async (scope, query) => {
+const listRent = async (scope, query, options = {}) => {
   const hostels = selectedHostels(scope, query.hostelId);
   const pairs = await queryBranches(
     scope,
@@ -479,7 +476,7 @@ const listRent = async (scope, query) => {
   if (search) {
     rows = rows.filter((row) => `${row.full_name} ${row.invoice_number} ${row.month_year} ${row.room_number}`.toLowerCase().includes(search));
   }
-  return pageOf(rows, query);
+  return pageOf(rows, query, options);
 };
 
 const listPlain = async (scope, query, table, searchFields) => {
@@ -517,10 +514,9 @@ const listPlain = async (scope, query, table, searchFields) => {
 const branchStats = async (scope) => {
   const month = new Date().toISOString().slice(0, 7);
   const today = new Date().toISOString().slice(0, 10);
-  const perHostel = [];
-  for (const hostel of scope.hostels) {
+  const perHostel = (await mapLimit(scope.hostels, async (hostel) => {
     const db = String(hostel.database_name || '');
-    if (!SAFE_DB.test(db)) continue;
+    if (!SAFE_DB.test(db)) return null;
     const one = async (sql) => {
       try {
         const [row] = await scope.remote.sequelize.query(sql, { type: QueryTypes.SELECT });
@@ -569,12 +565,12 @@ const branchStats = async (scope) => {
        ORDER BY p.due_date ASC LIMIT 8`,
       { type: QueryTypes.SELECT },
     ).catch(() => []);
-    perHostel.push({
+    return {
       hostel,
       rooms, beds, rent, people, complaints, maintenance, visitors,
       incomeRows, billedRows, expenseRows, dues,
-    });
-  }
+    };
+  })).filter(Boolean);
   const num = (value) => Number(value) || 0;
   const sum = (pick) => perHostel.reduce((total, row) => total + num(pick(row)), 0);
   const occupiedRooms = sum((row) => row.rooms.occupiedRooms);

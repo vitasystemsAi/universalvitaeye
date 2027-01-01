@@ -63,6 +63,8 @@ const readGuest = (body) => {
   return guest;
 };
 
+const { mapLimit } = require('../utils/mapLimit');
+
 exports.getAll = guard(async (req, res) => {
   if (!['tenant', 'staff'].includes(req.user.role)) {
     const { liveHostelsFor, listPlain } = require('../services/liveScope');
@@ -73,16 +75,16 @@ exports.getAll = guard(async (req, res) => {
     }
   }
   const own = req.user.role === 'tenant' ? (await requireTenant(req.user.id)).tenant.id : null;
-  const rows = [];
-  for (const ctx of await contextsForRequest(req)) {
+  const perPg = await mapLimit(await contextsForRequest(req), async (ctx) => {
     const where = { ...dayWhere(req.query), hostel_id: ctx.hostel.id };
     if (req.query.status) where.status = req.query.status;
     if (req.query.tenantId) where.tenant_id = req.query.tenantId;
     if (own) where.tenant_id = own;
     if (req.query.search) Object.assign(where, buildSearchWhere(req.query.search, ['name', 'phone', 'purpose']));
     const found = await ctx.models.Visitor.findAll({ where, include: includes(ctx), order: getSort(req.query, ['created_at']) });
-    found.forEach((row) => rows.push(shape(row, ctx)));
-  }
+    return found.map((row) => shape(row, ctx));
+  });
+  const rows = perPg.flat();
   rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   const page = pageRows(rows, req.query);
   return paginated(res, page.rows, page);
@@ -90,19 +92,18 @@ exports.getAll = guard(async (req, res) => {
 
 /** Names and rooms only, so the person at the gate can pick who the guest came to see. */
 exports.listResidents = guard(async (req, res) => {
-  const rows = [];
-  for (const ctx of await contextsForRequest(req)) {
+  const perPg = await mapLimit(await contextsForRequest(req), async (ctx) => {
     const tenants = await ctx.models.Tenant.findAll({
       where: { hostel_id: ctx.hostel.id, status: 'active' },
       attributes: ['id', 'full_name'],
       include: [{ model: ctx.models.Room, as: 'room', attributes: ['room_number'], required: false }],
       order: [['full_name', 'ASC']],
     });
-    tenants.forEach((row) => rows.push({
+    return tenants.map((row) => ({
       id: row.id, full_name: row.full_name, room_number: row.room?.room_number || null, hostel_id: ctx.hostel.id, hostel_name: ctx.hostel.name,
     }));
-  }
-  return success(res, rows);
+  });
+  return success(res, perPg.flat());
 });
 
 exports.getById = guard(async (req, res) => {

@@ -39,6 +39,7 @@ import PageHeader from '../../components/common/PageHeader';
 import DateField from '../../components/common/DateField';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { usePersistentState } from '../../hooks/usePersistentState';
+import { isSettled, optimistic, patchRow } from '../../utils/optimistic';
 
 const LEVEL_STYLES = {
   fatal: { bg: '#FEF2F2', color: '#991B1B', label: 'Fatal' },
@@ -85,10 +86,9 @@ const ApplicationLogsPage = () => {
 
   // Detail modal
   const [selected, setSelected] = useState(null);
-  const [busyId, setBusyId] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ quiet } = {}) => {
+    if (!quiet) setLoading(true);
     try {
       const params = {
         page: page + 1,
@@ -130,16 +130,24 @@ const ApplicationLogsPage = () => {
   };
 
   const toggleResolve = async (row, nextResolved) => {
-    setBusyId(row.id);
+    const show = (value) => {
+      setLogs((prev) => patchRow(prev, row.id, { resolved: value }));
+      setSelected((open) => (open?.id === row.id ? { ...open, resolved: value } : open));
+    };
+    const key = `log-${row.id}`;
     try {
-      const { data } = await api.patch(`/super-admin/logs/${row.id}/resolve`, { resolved: nextResolved });
+      const { data } = await optimistic({
+        key,
+        apply: () => show(nextResolved),
+        send: () => api.patch(`/super-admin/logs/${row.id}/resolve`, { resolved: nextResolved }),
+        undo: () => show(row.resolved),
+      });
       enqueueSnackbar(data?.message || 'Updated log status', { variant: 'success' });
-      if (selected?.id === row.id) setSelected(data?.data?.log || { ...row, resolved: nextResolved });
-      load();
+      if (!isSettled(key)) return;
+      if (data?.data?.log) setSelected((open) => (open?.id === row.id ? data.data.log : open));
+      load({ quiet: true });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
-    } finally {
-      setBusyId(null);
     }
   };
 
@@ -437,7 +445,6 @@ const ApplicationLogsPage = () => {
                           <IconButton
                             size="small"
                             color={row.resolved ? 'warning' : 'success'}
-                            disabled={busyId === row.id}
                             onClick={() => toggleResolve(row, !row.resolved)}
                           >
                             {row.resolved ? <ReplayIcon fontSize="small" /> : <CheckCircleOutlineIcon fontSize="small" />}
@@ -466,10 +473,10 @@ const ApplicationLogsPage = () => {
       <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} maxWidth="md" fullWidth>
         {selected && (
           <>
-            <DialogTitle sx={{ pb: 1 }}>
+            <DialogTitle component="div" sx={{ pb: 1 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap">
                 <Box>
-                  <Typography variant="h6" fontWeight={700}>
+                  <Typography component="h2" variant="h6" fontWeight={700}>
                     {selected.error_name || 'Error'} {selected.status_code ? `(${selected.status_code})` : ''}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
@@ -576,7 +583,6 @@ const ApplicationLogsPage = () => {
               <Button
                 variant="contained"
                 color={selected.resolved ? 'warning' : 'success'}
-                disabled={busyId === selected.id}
                 onClick={() => toggleResolve(selected, !selected.resolved)}
               >
                 {selected.resolved ? 'Reopen' : 'Mark Resolved'}

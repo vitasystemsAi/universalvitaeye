@@ -1,5 +1,5 @@
 /**
- * TC-E-21…24, 31 — rent/complaint email is queued, never awaited on SMTP.
+ * TC-E-21…24, 31 — rent/complaint notices are in-app and never send email (email is for OTPs only).
  */
 const dayjs = require('dayjs');
 const { request, app, login, auth } = require('./helpers/http');
@@ -14,6 +14,7 @@ describe('TC-E outbound notifications', () => {
   let ownerToken;
   let tenantToken;
   let sent;
+  let mail;
 
   beforeAll(async () => {
     ownerToken = await login(fx().owner.email, PASSWORD);
@@ -22,6 +23,7 @@ describe('TC-E outbound notifications', () => {
 
   beforeEach(() => {
     sent = [];
+    mail = jest.spyOn(require('../services/emailService'), 'sendEmail');
     resetQueue();
     setSender(async (job) => {
       sent.push(job);
@@ -30,11 +32,13 @@ describe('TC-E outbound notifications', () => {
   });
 
   afterEach(async () => {
+    expect(mail).not.toHaveBeenCalled();
+    mail.mockRestore();
     resetQueue();
     setSender(async () => ({ success: true }));
   });
 
-  test('TC-E-21 assign queues tenant + assignee email and writes in-app; HTTP does not wait on SMTP', async () => {
+  test('TC-E-21 assign writes in-app and sends no email', async () => {
     const created = await request(app)
       .post('/api/complaints')
       .set(auth(tenantToken))
@@ -45,32 +49,13 @@ describe('TC-E outbound notifications', () => {
       });
     expect(created.status).toBe(201);
 
-    let release;
-    const barrier = new Promise((resolve) => {
-      release = resolve;
-    });
-    setSender(async (job) => {
-      sent.push(job);
-      await barrier;
-      return { success: true };
-    });
-
-    const t0 = Date.now();
     const assigned = await request(app)
       .post(`/api/complaints/${created.body.data.id}/assign`)
       .set(auth(ownerToken))
       .send({ assigned_to: fx().owner.id });
-    const elapsed = Date.now() - t0;
     expect(assigned.status).toBe(200);
-    expect(elapsed).toBeLessThan(3000);
-
-    release();
     await flush();
-
-    const subjects = sent.map((job) => job.subject);
-    expect(subjects.some((s) => /Complaint assigned/i.test(s))).toBe(true);
-    expect(sent.some((job) => job.to === fx().tenantUser.email)).toBe(true);
-    expect(sent.some((job) => job.to === fx().owner.email)).toBe(true);
+    expect(sent).toHaveLength(0);
 
     const { Notification } = require('../models');
     const asData = (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
@@ -78,7 +63,7 @@ describe('TC-E outbound notifications', () => {
     expect(bells.some((row) => asData(row.data).kind === 'complaint_assigned')).toBe(true);
   });
 
-  test('TC-E-22 resolve emails the tenant', async () => {
+  test('TC-E-22 resolve notifies the tenant in-app', async () => {
     const created = await request(app)
       .post('/api/complaints')
       .set(auth(tenantToken))
@@ -96,7 +81,12 @@ describe('TC-E outbound notifications', () => {
     expect(resolved.status).toBe(200);
     await flush();
 
-    expect(sent.some((job) => job.to === fx().tenantUser.email && /resolved/i.test(job.subject))).toBe(true);
+    expect(sent).toHaveLength(0);
+    const { Notification } = require('../models');
+    const asData = (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+    const bells = await Notification.findAll({ where: { user_id: fx().tenantUser.id } });
+    expect(bells.some((row) => asData(row.data).kind === 'complaint_resolved'
+      && Number(asData(row.data).entity_id) === Number(created.body.data.id))).toBe(true);
   });
 
   test('TC-E-23 owner notification settings are persisted and honoured', async () => {
@@ -106,19 +96,14 @@ describe('TC-E outbound notifications', () => {
       .send({
         group: 'notifications',
         settings: {
-          email_enabled: false,
           sms_enabled: false,
-          rent_due_email: true,
-          complaint_email: true,
           rent_reminder_days: 5,
-          alert_email: 'ops@test.vitastay.local',
         },
       });
     expect(save.status).toBe(200);
 
     const listed = await request(app).get('/api/settings').set(auth(ownerToken));
     expect(listed.status).toBe(200);
-    expect(listed.body.data.notifications.email_enabled).toBe('false');
     expect(listed.body.data.notifications.rent_reminder_days).toBe('5');
 
     const created = await request(app)
@@ -143,12 +128,8 @@ describe('TC-E outbound notifications', () => {
       .send({
         group: 'notifications',
         settings: {
-          email_enabled: true,
           sms_enabled: false,
-          rent_due_email: true,
-          complaint_email: true,
           rent_reminder_days: 3,
-          alert_email: '',
         },
       });
   });
@@ -183,11 +164,6 @@ describe('TC-E outbound notifications', () => {
     const first = await sendDueRentNotices();
     await flush();
     expect(first).toBeGreaterThanOrEqual(1);
-    expect(sent.some((job) => job.to === fx().tenantUser.email && /Rent due/i.test(job.subject))).toBe(true);
-    expect(sent.some((job) => job.html && job.html.includes(invoice.invoice_number))).toBe(true);
-    expect(sent.some((job) => job.html && job.html.includes(far.invoice_number))).toBe(false);
-
-    sent.length = 0;
     const second = await sendDueRentNotices();
     await flush();
     expect(second).toBe(0);
@@ -199,6 +175,7 @@ describe('TC-E outbound notifications', () => {
     });
     const forInvoice = bells.filter((row) => Number(asData(row.data).entity_id) === Number(invoice.id));
     expect(forInvoice).toHaveLength(1);
+    expect(bells.some((row) => Number(asData(row.data).entity_id) === Number(far.id))).toBe(false);
   });
 
   test('TC-E-31 owner can send a test rent reminder to themselves', async () => {
@@ -206,9 +183,8 @@ describe('TC-E outbound notifications', () => {
       .post('/api/settings/notifications/test-reminder')
       .set(auth(ownerToken));
     expect(res.status).toBe(200);
-    expect(res.body.data.to).toBe(fx().owner.email);
     await flush();
-    expect(sent.some((job) => job.to === fx().owner.email && /Rent due/i.test(job.subject))).toBe(true);
+    expect(sent).toHaveLength(0);
 
     const { Notification } = require('../models');
     const bells = await Notification.findAll({

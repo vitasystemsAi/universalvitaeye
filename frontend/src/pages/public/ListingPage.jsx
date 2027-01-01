@@ -319,10 +319,9 @@ const ListingPage = () => {
       await api.post('/waitlists', {
         hostel_id: hostel.id,
         room_type: room,
-        notify_email: true,
       });
       setWaitlistTypes((prev) => (prev.includes(room) ? prev : [...prev, room]));
-      enqueueSnackbar('We will email you when a bed opens (expires in 30 days)', { variant: 'success' });
+      enqueueSnackbar('We will notify you on your Account page when a bed opens (expires in 30 days)', { variant: 'success' });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -541,6 +540,8 @@ const ListingPage = () => {
                 {getMediaUrl(listingThumbSrc(item)) && (
                   <Box
                     component="img"
+                    loading="lazy"
+                    decoding="async"
                     src={getMediaUrl(listingThumbSrc(item))}
                     alt={item.alt || item.caption || ''}
                     onError={(event) => { event.currentTarget.style.display = 'none'; }}

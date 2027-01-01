@@ -106,6 +106,8 @@ const STEPS = [
   { file: 'migrate-gate-exemption.js', fn: 'ensureExemptionOnDb', scope: 'all' },
   { file: 'migrate-gate-vita-eye.js', fn: 'ensureGateVitaEyeSchema', scope: 'all' },
   { file: 'migrate-application-logs.js', fn: 'ensureApplicationLogsTable', scope: 'all' },
+  { file: 'migrate-login-popups.js', fn: 'ensureLoginPopupsTable', scope: 'main' },
+  { file: 'migrate-performance-indexes.js', fn: 'ensurePerformanceIndexes', scope: 'all' },
   { file: 'migrate-legacy-media.js', scope: 'main', cli: true, args: ['--apply'], transforms: true },
 ];
 

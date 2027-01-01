@@ -141,7 +141,7 @@ const ResetPasswordPage = () => {
       </Button>
 
       <Box sx={{ mt: 2, textAlign: 'center' }}>
-        <Link component={RouterLink} to="/auth/login" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+        <Link className="tap-link" component={RouterLink} to="/auth/login" variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
           <ArrowBackIcon fontSize="small" /> Back to login
         </Link>
       </Box>

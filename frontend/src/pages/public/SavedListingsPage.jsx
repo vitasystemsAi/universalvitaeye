@@ -49,7 +49,7 @@ const SavedListingsPage = () => {
                 key={item.id}
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: '120px minmax(0, 1fr) auto',
+                  gridTemplateColumns: { xs: '88px minmax(0, 1fr) auto', sm: '120px minmax(0, 1fr) auto' },
                   gap: 1.5,
                   alignItems: 'center',
                   p: 1.25,
@@ -65,6 +65,8 @@ const SavedListingsPage = () => {
                 >
                   <Box
                     component="img"
+                    loading="lazy"
+                    decoding="async"
                     src={cover}
                     alt=""
                     onError={(event) => { event.currentTarget.src = demoImage('exterior', item.id); }}

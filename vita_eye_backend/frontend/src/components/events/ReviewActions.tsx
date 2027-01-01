@@ -37,11 +37,14 @@ export function ReviewActions({ event, onChange }: { event: EventDetail; onChang
 
   async function act(action: 'acknowledge' | 'investigate' | 'reopen') {
     setBusy(action);
+    // The badge changes on the click; the server's copy (who and when) replaces it a moment later.
+    onChange({ ...event, reviewStatus: ({ acknowledge: 'ACKNOWLEDGED', investigate: 'INVESTIGATING', reopen: 'INVESTIGATING' } as const)[action] });
     try {
       const { data } = await api.post<EventDetail>(`/events/${event.id}/${action}`, {});
       onChange(data);
       notify('success', { acknowledge: 'Event acknowledged', investigate: 'Marked as investigating', reopen: 'Event reopened' }[action]);
     } catch (err) {
+      onChange(event);
       notify('error', 'Action failed', errorMessage(err));
     } finally {
       setBusy(null);
@@ -64,12 +67,12 @@ export function ReviewActions({ event, onChange }: { event: EventDetail; onChang
   return (
     <div className="flex flex-wrap gap-2">
       {s === 'NEW' && (
-        <Button variant="secondary" icon={<Eye className="h-4 w-4" />} loading={busy === 'acknowledge'} onClick={() => void act('acknowledge')}>
+        <Button variant="secondary" icon={<Eye className="h-4 w-4" />} disabled={busy !== null} onClick={() => void act('acknowledge')}>
           Acknowledge
         </Button>
       )}
       {(s === 'NEW' || s === 'ACKNOWLEDGED') && (
-        <Button variant="warning" icon={<Search className="h-4 w-4" />} loading={busy === 'investigate'} onClick={() => void act('investigate')}>
+        <Button variant="warning" icon={<Search className="h-4 w-4" />} disabled={busy !== null} onClick={() => void act('investigate')}>
           Investigate
         </Button>
       )}
@@ -79,7 +82,7 @@ export function ReviewActions({ event, onChange }: { event: EventDetail; onChang
         </Button>
       )}
       {s === 'RESOLVED' && event.eventType !== 'KNOWN' && (
-        <Button variant="secondary" icon={<RotateCcw className="h-4 w-4" />} loading={busy === 'reopen'} onClick={() => void act('reopen')}>
+        <Button variant="secondary" icon={<RotateCcw className="h-4 w-4" />} disabled={busy !== null} onClick={() => void act('reopen')}>
           Reopen
         </Button>
       )}

@@ -25,6 +25,10 @@ export const brand = {
   borderOnDark: 'rgba(247, 242, 226, 0.12)',
 };
 
+/** Phones, tablets and any finger-driven screen: controls are at least 44px so they can be tapped. */
+export const touchQuery = '@media (max-width: 899.95px), (pointer: coarse)';
+const TOUCH = 44;
+
 const sharedTypography = {
   fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   h1: { fontWeight: 700, letterSpacing: '-0.02em' },
@@ -155,9 +159,14 @@ const glassStyles = (mode) => ({
       },
     },
   },
+  MuiStack: {
+    // Real gaps, so buttons that wrap to a second row line up.
+    defaultProps: { useFlexGap: true },
+  },
   MuiAppBar: {
     styleOverrides: {
       root: {
+        borderRadius: 0,
         boxShadow: 'none',
         backgroundColor: brand.navy,
         borderBottom: `1px solid ${brand.borderOnDark}`,
@@ -179,6 +188,7 @@ const glassStyles = (mode) => ({
         lineHeight: 1.2,
         padding: '8px 18px',
         minHeight: 40,
+        [touchQuery]: { minHeight: TOUCH, minWidth: TOUCH },
         textTransform: 'none',
         '&:focus-visible': {
           outline: `2px solid ${brand.parrot} !important`,
@@ -188,6 +198,7 @@ const glassStyles = (mode) => ({
       },
       sizeSmall: {
         minHeight: 32,
+        [touchQuery]: { minHeight: TOUCH },
         padding: '5px 14px',
         fontSize: '0.8125rem',
         borderRadius: 8,
@@ -209,7 +220,7 @@ const glassStyles = (mode) => ({
         backgroundColor: brand.parrot,
         color: `${brand.ink} !important`,
         border: 'none',
-        transition: 'background-color 180ms ease, color 180ms ease, outline-color 180ms ease',
+        transition: 'background-color 180ms ease, color 180ms ease',
         '&:hover': {
           backgroundColor: brand.parrotHover,
           color: `${brand.ink} !important`,
@@ -288,6 +299,8 @@ const glassStyles = (mode) => ({
           '&:hover': { transform: 'translateY(-1px)' },
         },
         '&:active': { transform: 'scale(0.9)' },
+        // Autocomplete draws its own small icons inside the field.
+        [touchQuery]: { '&:not(.MuiAutocomplete-popupIndicator):not(.MuiAutocomplete-clearIndicator)': { minWidth: TOUCH, minHeight: TOUCH } },
         '&.Mui-disabled': { transform: 'none' },
       },
     },
@@ -299,6 +312,7 @@ const glassStyles = (mode) => ({
         ...pressable,
         textTransform: 'none',
         fontWeight: 600,
+        [touchQuery]: { minWidth: TOUCH, minHeight: TOUCH },
       },
     },
   },
@@ -322,6 +336,7 @@ const glassStyles = (mode) => ({
     styleOverrides: {
       root: {
         gap: 8,
+        flexWrap: 'wrap',
         padding: '16px 24px',
         '& > :not(style) ~ :not(style)': { marginLeft: 0 },
         '& .MuiButton-root:active': { transform: 'none' },
@@ -372,6 +387,7 @@ const glassStyles = (mode) => ({
         color: brand.ink,
         backgroundColor: brand.cream,
         colorScheme: 'light',
+        [touchQuery]: { minHeight: TOUCH },
         '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
           borderColor: brand.parrot,
         },
@@ -385,7 +401,7 @@ const glassStyles = (mode) => ({
   },
   MuiChip: {
     styleOverrides: {
-      root: { borderRadius: 8 },
+      root: { borderRadius: 8, '&.MuiChip-clickable': { [touchQuery]: { minHeight: TOUCH, minWidth: TOUCH } } },
       outlinedPrimary: {
         borderColor: alpha(mode === 'dark' ? brand.tealLight : brand.navy, 0.45),
         color: mode === 'dark' ? brand.tealLight : brand.navy,
@@ -419,8 +435,14 @@ const glassStyles = (mode) => ({
       },
     },
   },
+  MuiTableSortLabel: {
+    styleOverrides: {
+      root: { [touchQuery]: { minHeight: TOUCH, minWidth: TOUCH } },
+    },
+  },
   MuiTablePagination: {
     styleOverrides: {
+      select: { [touchQuery]: { minHeight: `${TOUCH}px !important`, lineHeight: `${TOUCH}px`, paddingTop: 0, paddingBottom: 0 } },
       root: {
         color: mode === 'dark' ? brand.cream : brand.ink,
       },
@@ -443,9 +465,20 @@ const glassStyles = (mode) => ({
       },
     },
   },
+  MuiMenuItem: {
+    styleOverrides: {
+      root: { [touchQuery]: { minHeight: TOUCH, whiteSpace: 'normal' } },
+    },
+  },
+  MuiFormControlLabel: {
+    styleOverrides: {
+      root: { [touchQuery]: { minHeight: TOUCH } },
+    },
+  },
   MuiTab: {
     styleOverrides: {
       root: {
+        [touchQuery]: { minHeight: TOUCH },
         '&.Mui-selected': {
           color: mode === 'dark' ? brand.tealLight : brand.tealDark,
         },
@@ -453,7 +486,10 @@ const glassStyles = (mode) => ({
     },
   },
   MuiTabs: {
+    // Tab rows scroll sideways when they do not fit, so the last tabs stay reachable on phones.
+    defaultProps: { variant: 'scrollable', scrollButtons: 'auto', allowScrollButtonsMobile: true },
     styleOverrides: {
+      scrollButtons: { [touchQuery]: { width: TOUCH }, '&.Mui-disabled': { opacity: 0.3 } },
       indicator: { backgroundColor: brand.parrot },
     },
   },
@@ -470,6 +506,7 @@ const glassStyles = (mode) => ({
       colorPrimary: {
         '&.Mui-checked': { color: mode === 'dark' ? brand.parrot : brand.greenText },
       },
+      root: { [touchQuery]: { minWidth: TOUCH, minHeight: TOUCH } },
     },
   },
   MuiRadio: {

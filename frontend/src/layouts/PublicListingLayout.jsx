@@ -64,7 +64,7 @@ const PublicListingLayout = () => {
             borderBottom: `1px solid ${brand.borderOnDark}`,
           }}
         >
-          <Toolbar sx={{ gap: { xs: 0.5, sm: 1 }, minHeight: 64, px: { xs: 1.5, md: 3 }, maxWidth: CONTENT_MAX, width: '100%', mx: 'auto' }}>
+          <Toolbar sx={{ gap: { xs: 0.25, sm: 1 }, minHeight: 64, px: { xs: 1, md: 3 }, maxWidth: CONTENT_MAX, width: '100%', mx: 'auto' }}>
             <Box
               component={RouterLink}
               to={homeTo}
@@ -106,7 +106,7 @@ const PublicListingLayout = () => {
                     setOpeningErp(false);
                   }
                 }}
-                sx={{ fontWeight: 800, minHeight: 36, px: 1.75 }}
+                sx={{ fontWeight: 800, minHeight: { xs: 44, md: 36 }, px: 1.75 }}
               >
                 {openingErp ? 'Opening…' : 'Open ERP'}
               </Button>
@@ -189,7 +189,7 @@ const PublicListingLayout = () => {
               <Typography
                 component="a"
                 href="https://commons.wikimedia.org/"
-                sx={{ display: 'block', mt: 2, color: alpha(brand.cream, 0.55), fontSize: '0.75rem', textDecoration: 'none', '&:hover': { color: brand.cream } }}
+                sx={{ display: 'flex', alignItems: 'center', minHeight: { xs: 44, md: 0 }, mt: { xs: 0.5, md: 2 }, color: alpha(brand.cream, 0.55), fontSize: '0.75rem', textDecoration: 'none', '&:hover': { color: brand.cream } }}
               >
                 Photographs via Wikimedia Commons
               </Typography>
@@ -202,7 +202,7 @@ const PublicListingLayout = () => {
               <Box key={title}>
                 <Typography sx={{ fontWeight: 700, mb: 1 }}>{title}</Typography>
                 {links.map(([label, to]) => (
-                  <Typography key={label} component={RouterLink} to={to} sx={{ display: 'block', color: alpha(brand.cream, 0.78), textDecoration: 'none', py: 0.4, '&:hover': { color: brand.cream } }}>
+                  <Typography key={label} component={RouterLink} to={to} sx={{ display: 'flex', alignItems: 'center', minHeight: { xs: 44, md: 0 }, color: alpha(brand.cream, 0.78), textDecoration: 'none', py: 0.4, '&:hover': { color: brand.cream } }}>
                     {label}
                   </Typography>
                 ))}
@@ -216,6 +216,7 @@ const PublicListingLayout = () => {
               onClick={openLegalChoice}
               sx={{
                 p: 0,
+                minHeight: { xs: 44, md: 0 },
                 border: 0,
                 bgcolor: 'transparent',
                 color: alpha(brand.cream, 0.78),

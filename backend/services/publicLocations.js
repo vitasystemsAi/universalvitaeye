@@ -7,10 +7,16 @@ const { ListingProjection } = require('../models');
 const { slugify, titleCaseFromSlug } = require('./locationSlugs');
 const { toCard } = require('./publicSearch');
 const { getPagination } = require('../utils/pagination');
+const { createTtlCache } = require('../utils/ttlCache');
 
 const publishedWhere = { is_public: true, marketplace_ok: true };
 
-const listCities = async () => {
+const placeCache = createTtlCache({ ttlMs: 60 * 1000 });
+placeCache.clearOn(ListingProjection);
+
+const listCities = () => placeCache.get('cities', readCities);
+
+const readCities = async () => {
   const rows = await ListingProjection.findAll({
     attributes: [
       'city',
@@ -43,7 +49,9 @@ const resolveCity = async (citySlug) => {
   return items.find((row) => row.slug === slug) || null;
 };
 
-const listAreas = async (citySlug) => {
+const listAreas = (citySlug) => placeCache.get(`areas:${slugify(citySlug)}`, () => readAreas(citySlug));
+
+const readAreas = async (citySlug) => {
   const city = await resolveCity(citySlug);
   if (!city) {
     const err = new Error('City not found');

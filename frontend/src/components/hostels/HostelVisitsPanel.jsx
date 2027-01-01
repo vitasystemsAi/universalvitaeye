@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import { useSnackbar } from 'notistack';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { brand } from '../../styles/theme';
+import { optimistic, patchRow, unpatchRow } from '../../utils/optimistic';
 
 const HostelVisitsPanel = ({ hostelId }) => {
   const { enqueueSnackbar } = useSnackbar();
@@ -22,9 +23,9 @@ const HostelVisitsPanel = ({ hostelId }) => {
     capacity: 1,
   });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ quiet } = {}) => {
     if (!hostelId) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const [slotRes, visitRes] = await Promise.all([
         api.get(`/hostels/${hostelId}/visit-slots`),
@@ -67,10 +68,16 @@ const HostelVisitsPanel = ({ hostelId }) => {
   };
 
   const setVisitStatus = async (visitId, status) => {
+    const before = visits.find((row) => row.id === visitId);
     try {
-      await api.patch(`/hostels/${hostelId}/visits/${visitId}`, { status });
+      await optimistic({
+        key: `visit-${visitId}`,
+        apply: () => setVisits((prev) => patchRow(prev, visitId, { status })),
+        send: () => api.patch(`/hostels/${hostelId}/visits/${visitId}`, { status }),
+        undo: () => setVisits((prev) => unpatchRow(prev, before, { status })),
+      });
       enqueueSnackbar(`Marked ${status.replace('_', ' ')}`, { variant: 'success' });
-      load();
+      load({ quiet: true });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     }

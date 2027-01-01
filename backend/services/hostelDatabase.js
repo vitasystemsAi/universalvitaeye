@@ -210,6 +210,12 @@ const provisionHostelDatabase = async (hostel) => {
   } catch (err) {
     console.warn(`active assignment unique skipped for ${databaseName}: ${err.message}`);
   }
+  try {
+    const { ensurePerformanceIndexes } = require('../database/migrate-performance-indexes');
+    await ensurePerformanceIndexes(sequelize, () => {});
+  } catch (err) {
+    console.warn(`performance indexes skipped for ${databaseName}: ${err.message}`);
+  }
 
   const hostelWithDb = {
     ...(typeof hostel.toJSON === 'function' ? hostel.toJSON() : hostel),

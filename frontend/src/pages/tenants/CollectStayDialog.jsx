@@ -185,8 +185,8 @@ const CollectStayDialog = ({ tenant, payments, open, onClose, onDone }) => {
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ pb: 1 }}>
-        <Typography variant="h6" fontWeight={700}>Collect Payment</Typography>
+      <DialogTitle component="div" sx={{ pb: 1 }}>
+        <Typography component="h2" variant="h6" fontWeight={700}>Collect Payment</Typography>
         <Typography variant="body2" color="text.secondary">
           {tenant?.full_name || 'Resident'}
           {openInvoices.length ? ` · ${formatCurrency(totalDue)} rent due across ${openInvoices.length} invoice${openInvoices.length > 1 ? 's' : ''}` : ' · No pending rent due'}

@@ -106,8 +106,9 @@ async function applyImport(
     );
     floorIds.set(floor.key, created.id);
   }
+  const floorById = new Map(floors.map((floor) => [floor.id, floor]));
   for (const update of actions.updateFloors) {
-    const floor = floors.find((item) => item.id === update.id);
+    const floor = floorById.get(update.id);
     if (!floor) continue;
     await floor.update(
       {
@@ -128,16 +129,18 @@ async function applyImport(
     );
     roomIds.set(`${floorId}:${recordKey(room.name)}`, created.id);
   }
+  const roomById = new Map(rooms.map((room) => [room.id, room]));
   for (const update of actions.updateRooms) {
-    const room = rooms.find((item) => item.id === update.id);
+    const room = roomById.get(update.id);
     if (room) await room.update({ notes: update.notes }, { transaction });
   }
-  for (const bed of actions.createBeds) {
+  const beds = actions.createBeds.map((bed) => {
     const floorId = floorIds.get(bed.floorKey);
     const roomId = floorId ? roomIds.get(`${floorId}:${recordKey(bed.roomName)}`) : undefined;
     if (!roomId) throw AppError.conflict(`Could not place bed ${bed.label} because its room was not saved.`);
-    await Bed.create({ organizationId, roomId, label: bed.label, status: bed.status }, { transaction });
-  }
+    return { organizationId, roomId, label: bed.label, status: bed.status };
+  });
+  if (beds.length) await Bed.bulkCreate(beds, { transaction });
 }
 
 export type { ImportSummaryCounts };

@@ -174,7 +174,7 @@ const CityLandingPage = () => {
       )}
 
       <Box sx={{ display: 'grid', gap: 1.5 }}>
-        {items.map((item) => {
+        {items.map((item, index) => {
           const to = `/listings/${encodeURIComponent(item.code || item.id)}`;
           const cover = listingCoverSrc(item) || demoImage('exterior', item.id);
           return (
@@ -196,6 +196,8 @@ const CityLandingPage = () => {
             >
               <Box
                 component="img"
+                loading={index < 2 ? 'eager' : 'lazy'}
+                decoding="async"
                 src={cover}
                 alt=""
                 onError={(event) => { event.currentTarget.src = demoImage('exterior', item.id); }}

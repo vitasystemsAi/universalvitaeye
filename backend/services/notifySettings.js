@@ -1,12 +1,9 @@
 const { Op } = require('sequelize');
+const { createTtlCache } = require('../utils/ttlCache');
 
 const DEFAULTS = {
-  email_enabled: true,
   sms_enabled: false,
-  rent_due_email: true,
-  complaint_email: true,
   rent_reminder_days: 3,
-  alert_email: '',
 };
 
 const asBool = (value, fallback) => {
@@ -30,7 +27,18 @@ const rowsToMap = (rows) => {
   return map;
 };
 
-const getNotificationSettings = async (hostelId) => {
+const cache = createTtlCache({ ttlMs: 60 * 1000 });
+let watching = false;
+
+const getNotificationSettings = (hostelId) => {
+  if (!watching) {
+    cache.clearOn(require('../models').Setting);
+    watching = true;
+  }
+  return cache.get(`hostel:${hostelId || 0}`, () => readSettings(hostelId));
+};
+
+const readSettings = async (hostelId) => {
   const { Setting } = require('../models');
   const globalRows = await Setting.findAll({
     where: { group: 'notifications', hostel_id: { [Op.is]: null } },
@@ -43,12 +51,8 @@ const getNotificationSettings = async (hostelId) => {
   }
   const raw = { ...rowsToMap(globalRows), ...rowsToMap(hostelRows) };
   return {
-    email_enabled: asBool(raw.email_enabled, DEFAULTS.email_enabled),
     sms_enabled: asBool(raw.sms_enabled, DEFAULTS.sms_enabled),
-    rent_due_email: asBool(raw.rent_due_email, DEFAULTS.rent_due_email),
-    complaint_email: asBool(raw.complaint_email, DEFAULTS.complaint_email),
     rent_reminder_days: Math.max(0, asNumber(raw.rent_reminder_days, DEFAULTS.rent_reminder_days)),
-    alert_email: String(raw.alert_email || DEFAULTS.alert_email).trim(),
   };
 };
 

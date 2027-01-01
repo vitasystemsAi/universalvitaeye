@@ -42,9 +42,9 @@ const LegalPage = () => {
         </Typography>
       ))}
       <Box sx={{ display: 'flex', gap: 2, mt: 3, flexWrap: 'wrap' }}>
-        {slug !== 'privacy' && <Typography component={RouterLink} to="/legal/privacy" sx={{ color: brand.navy }}>Privacy</Typography>}
-        {slug !== 'terms' && <Typography component={RouterLink} to="/legal/terms" sx={{ color: brand.navy }}>Terms</Typography>}
-        {slug !== 'cookies' && <Typography component={RouterLink} to="/legal/cookies" sx={{ color: brand.navy }}>Cookies</Typography>}
+        {slug !== 'privacy' && <Typography className="tap-link" component={RouterLink} to="/legal/privacy" sx={{ color: brand.navy }}>Privacy</Typography>}
+        {slug !== 'terms' && <Typography className="tap-link" component={RouterLink} to="/legal/terms" sx={{ color: brand.navy }}>Terms</Typography>}
+        {slug !== 'cookies' && <Typography className="tap-link" component={RouterLink} to="/legal/cookies" sx={{ color: brand.navy }}>Cookies</Typography>}
       </Box>
     </Box>
   );

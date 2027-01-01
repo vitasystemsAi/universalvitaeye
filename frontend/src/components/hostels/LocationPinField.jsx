@@ -128,14 +128,14 @@ const LocationPinField = ({
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 1 }}>
+      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, justifyContent: 'space-between', alignItems: { xs: 'flex-start', md: 'center' }, gap: 1, mb: 1 }}>
         <Box>
           <Typography fontWeight={700} sx={{ color: brand.navy }}>PG location</Typography>
           <Typography variant="body2" color="text.secondary">
             Use current location to drop the pin at this PG. Drag it if the door is a few steps away.
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, flexShrink: { xs: 1, md: 0 } }}>
           <Button type="button" variant="contained" size="small" disabled={locating} onClick={useMyLocation}>
             {locating ? 'Locating…' : 'Use current location'}
           </Button>

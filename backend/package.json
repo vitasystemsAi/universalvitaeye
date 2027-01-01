@@ -46,6 +46,7 @@
     "jobs:reconcile-availability": "node jobs/reconcileListingAvailability.js",
     "jobs:expire-holds": "node jobs/expireBookingHolds.js",
     "jobs:purge-vita-eye": "node jobs/purgeVitaEye.js",
+    "db:migrate-performance-indexes": "node database/migrate-performance-indexes.js",
     "db:migrate-brand-emails": "node database/migrate-brand-emails.js",
     "db:setup": "node database/setup.js",
     "db:seed": "node database/seeders/index.js",

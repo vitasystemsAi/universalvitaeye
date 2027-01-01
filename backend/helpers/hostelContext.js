@@ -5,6 +5,7 @@
  */
 const masterDb = require('../models');
 const { getHostelConnection } = require('../services/hostelDatabase');
+const { mapLimit } = require('../utils/mapLimit');
 
 const getModelsForHostel = async (hostelOrId) => {
   let hostel = hostelOrId;
@@ -35,4 +36,13 @@ const getModelsForHostel = async (hostelOrId) => {
   };
 };
 
-module.exports = { getModelsForHostel };
+/** Contexts for many PGs, in the order asked. Reads the hostel rows in one query instead of one each. */
+const getModelsForHostels = async (ids) => {
+  const list = [...ids];
+  if (!list.length) return [];
+  const hostels = await masterDb.Hostel.findAll({ where: { id: [...new Set(list.map(Number))] } });
+  const byId = new Map(hostels.map((hostel) => [Number(hostel.id), hostel]));
+  return mapLimit(list, (id) => getModelsForHostel(byId.get(Number(id)) || null));
+};
+
+module.exports = { getModelsForHostel, getModelsForHostels };

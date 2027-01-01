@@ -149,30 +149,21 @@ const notifyPlanOwner = async (hostel, { title, message, kind, template }) => {
     if (!hostel.owner_id) return;
     const { User } = require('../models');
     const owner = await User.findByPk(hostel.owner_id, {
-      attributes: ['id', 'email', 'first_name', 'last_name'],
+      attributes: ['id'],
     });
     if (!owner) return;
-    const name = `${owner.first_name || ''} ${owner.last_name || ''}`.trim() || owner.email;
     const notify = require('./notifyService');
     await notify.notifyUser({
       userId: owner.id,
-      email: owner.email,
-      name,
       title,
       message,
       type: kind === 'owner_plan_lapsed' ? 'warning' : 'info',
       kind,
       entityId: hostel.id,
-      template,
-      vars: {
-        hostel: hostel.name,
-        plan: hostel.plan,
-        graceDays: String(GRACE_DAYS),
-      },
       hours: 20,
     });
   } catch (err) {
-    logger.warn(`Owner plan email skipped: ${err.message}`);
+    logger.warn(`Owner plan notice skipped: ${err.message}`);
   }
 };
 
@@ -593,7 +584,6 @@ const lapseToRegular = async (hostel, { reason } = {}) => {
     title: 'Plan lapsed to Regular',
     message: `${hostel.name} is off public search. Occupancy and tenants are unchanged. Renew Silver or Gold to list again.`,
     kind: 'owner_plan_lapsed',
-    template: 'ownerPlanLapsed',
   });
   return hostel;
 };
@@ -623,7 +613,6 @@ const processPlanRenewals = async (now = new Date()) => {
           title: 'Renew your plan',
           message: `${hostel.name} is in a ${GRACE_DAYS}-day grace. Renew Silver or Gold on Settings → Plan or this PG drops to Regular.`,
           kind: 'owner_plan_grace',
-          template: 'ownerPlanGrace',
         });
         grace += 1;
       }

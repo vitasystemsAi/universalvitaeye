@@ -55,8 +55,8 @@ exports.occupancyReport = async (req, res, next) => {
     let occupiedBeds = 0;
     let vacantBeds = 0;
     let staying = 0;
-    for (const hostel of hostels) {
-      const stats = await loadHostelStats(hostel);
+    const { mapLimit } = require('../utils/mapLimit');
+    for (const stats of await mapLimit(hostels, (hostel) => loadHostelStats(hostel))) {
       if (!stats) continue;
       occupied += stats.occupiedRooms;
       vacant += stats.vacantRooms;
