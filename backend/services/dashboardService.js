@@ -42,6 +42,12 @@ const getOwnerDashboard = async (ownerId) => {
   return ownerDashboardOf(hostels, await statsFor(hostels));
 };
 
+/** PGs whose numbers could not be read. The page names them, so a total is not mistaken for the full one. */
+const unavailableIn = (hostels, perHostel) => {
+  const read = new Set(perHostel.map((row) => Number(row.hostelId)));
+  return hostels.filter((hostel) => !read.has(Number(hostel.id))).map((hostel) => hostel.name);
+};
+
 const ownerDashboardOf = (hostels, perHostel) => {
 
   if (!hostels.length) {
@@ -139,6 +145,7 @@ const ownerDashboardOf = (hostels, perHostel) => {
     },
     dues,
     recentActivities: [],
+    unavailable: unavailableIn(hostels, perHostel),
   };
 };
 
@@ -167,6 +174,7 @@ const getOwnerHome = async (ownerId) => {
     openComplaints: Number(dash.stats.complaints) || 0,
     bookingRequests,
     properties,
+    unavailable: unavailableIn(hostels, perHostel),
   };
 };
 

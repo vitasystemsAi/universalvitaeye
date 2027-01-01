@@ -160,6 +160,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
         emitToOrg(organizationId, 'event:new', {
           ...presentEventSummary(full),
           ...(unrecognizedToday != null ? { unrecognizedToday } : {}),
+          ...(suspendedAs ? { suspendedAlert: settings.notifications.suspendedAlerts } : {}),
         });
       }
       void notifyForEvent(event, camera, unrecognizedToday);

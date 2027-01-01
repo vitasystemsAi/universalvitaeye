@@ -63,7 +63,7 @@ function Inbox() {
       {loading && !data ? (
         <LoadingBlock />
       ) : !data?.length ? (
-        <EmptyState icon={<Bell className="h-6 w-6" />} title="No notifications" description="Alerts for unrecognized detections are delivered here in real time." />
+        <EmptyState icon={<Bell className="h-6 w-6" />} title="No notifications" description="Alerts for unrecognized and suspended people are delivered here in real time." />
       ) : (
         <ul className="divide-y divide-ink-800">
           {data.map((n) => (
@@ -197,6 +197,7 @@ function SettingsPanel() {
       const { data: saved } = await api.patch<NotificationSettings>('/notifications/settings', {
         unknownAlerts: d.unknownAlerts,
         uncertainAlerts: d.uncertainAlerts,
+        suspendedAlerts: d.suspendedAlerts,
         channels: d.channels,
         recipientRoles: d.recipientRoles,
         alertCooldownSec: d.alertCooldownSec,
@@ -243,6 +244,7 @@ function SettingsPanel() {
         <h3 className="text-sm font-semibold">Alert triggers</h3>
         <Switch label="Unrecognized person alerts" description="Notify after a face stays unrecognized across two verification passes, including today's tally" checked={d.unknownAlerts} onChange={(v) => set({ unknownAlerts: v })} disabled={!editable} />
         <Switch label="Uncertain match alerts" description="Notify for low-confidence matches requiring review" checked={d.uncertainAlerts} onChange={(v) => set({ uncertainAlerts: v })} disabled={!editable} />
+        <Switch label="Suspended person alerts" description="Notify in the app and on the web when a suspended person is seen on camera. Not sent by email" checked={d.suspendedAlerts} onChange={(v) => set({ suspendedAlerts: v })} disabled={!editable} />
         <h3 className="pt-4 text-sm font-semibold">Channels</h3>
         <Switch label="In-app" description="Real-time notification center and toasts" checked={d.channels.inApp} onChange={(v) => set({ channels: { ...d.channels, inApp: v } })} disabled={!editable} />
         <Switch

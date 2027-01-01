@@ -17,6 +17,7 @@ const settingsPatch = z
   .object({
     unknownAlerts: z.boolean().optional(),
     uncertainAlerts: z.boolean().optional(),
+    suspendedAlerts: z.boolean().optional(),
     channels: z.object({ inApp: z.boolean(), email: z.boolean(), push: z.boolean() }).partial().optional(),
     recipientRoles: z.array(z.enum(ROLE_NAMES)).min(1).optional(),
     alertCooldownSec: z.number().int().min(0).max(86400).optional(),

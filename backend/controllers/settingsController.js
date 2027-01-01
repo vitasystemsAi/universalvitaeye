@@ -1,6 +1,7 @@
 const { Setting, Notification, User, SupervisorHostel } = require('../models');
 const { success, error } = require('../utils/response');
 const { passwordFields } = require('../helpers/password');
+const { managesUser } = require('../helpers/recordAccess');
 const { getPagination } = require('../utils/pagination');
 const { paginated } = require('../utils/response');
 
@@ -142,18 +143,22 @@ exports.updateSupervisorHostels = async (req, res, next) => {
     if (!supervisor || supervisor.role !== 'supervisor') {
       return error(res, 'Supervisor not found', 404);
     }
+    let ownedIds = null;
     const hostelIds = Array.isArray(req.body?.hostelIds)
       ? [...new Set(req.body.hostelIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))]
       : [];
     if (req.user.role === 'owner') {
       const { Hostel } = require('../models');
       const owned = await Hostel.findAll({ where: { owner_id: req.user.id }, attributes: ['id'] });
-      const ownedIds = new Set(owned.map((row) => row.id));
+      ownedIds = new Set(owned.map((row) => row.id));
+      const links = await SupervisorHostel.findAll({ where: { supervisor_id: supervisor.id }, attributes: ['hostel_id'] });
+      if (!links.some((link) => ownedIds.has(link.hostel_id))) return error(res, 'Supervisor not found', 404);
       if (hostelIds.some((id) => !ownedIds.has(id))) {
         return error(res, 'You can assign only your own PGs', 403);
       }
     }
-    await SupervisorHostel.destroy({ where: { supervisor_id: supervisor.id } });
+    // An owner changes only their own PGs. Work the supervisor does for another owner stays.
+    await SupervisorHostel.destroy({ where: { supervisor_id: supervisor.id, ...(ownedIds ? { hostel_id: [...ownedIds] } : {}) } });
     if (hostelIds.length) {
       await SupervisorHostel.bulkCreate(
         hostelIds.map((hostel_id) => ({ supervisor_id: supervisor.id, hostel_id }))
@@ -197,7 +202,7 @@ exports.createSupervisor = async (req, res, next) => {
 exports.lockUser = async (req, res, next) => {
   try {
     const user = await User.findByPk(req.params.id);
-    if (!user) return error(res, 'User not found', 404);
+    if (!user || !(await managesUser(req, user))) return error(res, 'User not found', 404);
     await user.update({ is_locked: req.body.is_locked });
     const safe = user.toJSON();
     delete safe.password;
@@ -210,7 +215,8 @@ exports.lockUser = async (req, res, next) => {
 exports.resetUserPassword = async (req, res, next) => {
   try {
     const user = await User.findByPk(req.params.id);
-    if (!user) return error(res, 'User not found', 404);
+    if (!user || !(await managesUser(req, user))) return error(res, 'User not found', 404);
+    if (String(req.body.newPassword || '').length < 8) return error(res, 'Password must be at least 8 characters', 422);
     await user.update({
       ...(await passwordFields(req.body.newPassword)),
       password_changed_at: new Date(),

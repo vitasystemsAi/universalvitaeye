@@ -9,7 +9,7 @@ import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import StatusChip from '../../components/common/StatusChip';
-import StaffFaceDialog from '../../components/vitaeye/StaffFaceDialog';
+import FaceEnrollDialog from '../../components/vitaeye/FaceEnrollDialog';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api, { extractPaginated, getErrorMessage } from '../../services/api';
 import { DEFAULT_PAGE_SIZE } from '../../utils/constants';
@@ -357,7 +357,7 @@ const StaffListPage = () => {
         </Box>
       </Dialog>
 
-      <StaffFaceDialog staff={faceTarget} onClose={closeFace} onEnrolled={fetchStaff} />
+      <FaceEnrollDialog path={faceTarget ? `/staff/${faceTarget.id}/face-enrollment` : ''} bioId={faceTarget?.bio_id} onClose={closeFace} onEnrolled={fetchStaff} />
 
       <Dialog open={Boolean(resetTarget)} onClose={() => setResetTarget(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle>Reset Staff Password</DialogTitle>

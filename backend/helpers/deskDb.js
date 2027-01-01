@@ -26,12 +26,27 @@ const contextsFor = async (req, hostelId) => {
 
 const modelsForHostel = async (hostelId) => getModelsForHostel(hostelId);
 
+/** PGs without their own database share one set of tables, so every lookup there must name the PG. */
+const ownRowsWhere = async (ctx, Model, where) => {
+  if (ctx.isolated || !ctx.hostel) return where || {};
+  const { Op } = require('sequelize');
+  const columns = Model.rawAttributes || {};
+  let own = null;
+  if (columns.hostel_id) own = { hostel_id: ctx.hostel.id };
+  else if (columns.tenant_id) {
+    const tenants = await ctx.models.Tenant.findAll({ where: { hostel_id: ctx.hostel.id }, attributes: ['id'], paranoid: false });
+    own = { tenant_id: { [Op.in]: tenants.map((row) => row.id) } };
+  }
+  return own ? { [Op.and]: [where || {}, own] } : where || {};
+};
+
 const listAcross = async (req, modelName, build) => {
   const contexts = await contextsFor(req);
   const perPg = await mapLimit(contexts, async (ctx) => {
     const Model = ctx.models?.[modelName];
     if (!Model) return [];
-    const rows = await Model.findAll(await build(ctx));
+    const options = await build(ctx);
+    const rows = await Model.findAll({ ...options, where: await ownRowsWhere(ctx, Model, options.where) });
     return rows.map((row) => (row.get ? row.get({ plain: true }) : row));
   });
   const merged = perPg.flat();
@@ -42,10 +57,16 @@ const listAcross = async (req, modelName, build) => {
 const findOne = async (req, modelName, id, hostelId) => {
   const contexts = await contextsFor(req, hostelId);
   const hits = await mapLimit(contexts, async (ctx) => {
-    const row = await ctx.models?.[modelName]?.findByPk(id);
+    const Model = ctx.models?.[modelName];
+    const row = Model ? await Model.findOne({ where: await ownRowsWhere(ctx, Model, { id: Number(id) || 0 }) }) : null;
     return row ? { ctx, row } : null;
   });
-  return hits.find(Boolean) || null;
+  const found = hits.filter(Boolean);
+  // Ids repeat between PG databases, so a change must name its PG when more than one has this id.
+  if (found.length > 1 && req.method !== 'GET') {
+    throw Object.assign(new Error('Choose the PG this record belongs to'), { statusCode: 409 });
+  }
+  return found[0] || null;
 };
 
 module.exports = {

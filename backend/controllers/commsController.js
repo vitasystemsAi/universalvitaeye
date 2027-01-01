@@ -40,10 +40,11 @@ exports.optIn = guard(async (req, res) => {
 
 exports.sendWhatsapp = guard(async (req, res) => {
   const { User, WhatsappMessage } = require('../models');
+  const { managesUser } = require('../helpers/recordAccess');
   const template = String(req.body.template || '');
   if (!TEMPLATES[template]) fail(422, 'template must be rent_due or booking_confirmed');
   const user = await User.findByPk(req.body.user_id || req.user.id);
-  if (!user) fail(404, 'User not found');
+  if (!user || !(await managesUser(req, user))) fail(404, 'User not found');
   if (!user.wa_opt_in) fail(422, 'WhatsApp needs an opt-in');
   const digits = String(user.phone || '').replace(/\D/g, '').slice(-10);
   const text = encodeURIComponent(TEMPLATES[template]);
@@ -73,17 +74,25 @@ exports.openThread = guard(async (req, res) => {
   return created(res, { id: thread.id });
 });
 
+/** A chat is open to the guest who started it and to the people who run that PG. */
+const threadFor = async (req) => {
+  const thread = await require('../models').ChatThread.findByPk(req.params.id);
+  if (!thread) return null;
+  if (req.user.role === 'seeker') return Number(thread.seeker_id) === Number(req.user.id) ? thread : null;
+  return (await require('../helpers/hostelAccess').guardHostelRecord(req, thread)).ok ? thread : null;
+};
+
 exports.threadMessages = guard(async (req, res) => {
-  const { ChatThread, ChatMessage } = require('../models');
-  const thread = await ChatThread.findByPk(req.params.id);
+  const { ChatMessage } = require('../models');
+  const thread = await threadFor(req);
   if (!thread) fail(404, 'Thread not found');
   const rows = await ChatMessage.findAll({ where: { thread_id: thread.id }, order: [['id', 'ASC']] });
   return success(res, { status: thread.status, messages: rows.map((row) => ({ id: row.id, body: row.body, sender_id: row.sender_id })) });
 });
 
 exports.replyThread = guard(async (req, res) => {
-  const { ChatThread, ChatMessage } = require('../models');
-  const thread = await ChatThread.findByPk(req.params.id);
+  const { ChatMessage } = require('../models');
+  const thread = await threadFor(req);
   if (!thread) fail(404, 'Thread not found');
   if (thread.status !== 'open') fail(422, 'Thread is closed');
   const body = stripPhones(req.body.body);
@@ -93,8 +102,7 @@ exports.replyThread = guard(async (req, res) => {
 });
 
 exports.closeThread = guard(async (req, res) => {
-  const { ChatThread } = require('../models');
-  const thread = await ChatThread.findByPk(req.params.id);
+  const thread = await threadFor(req);
   if (!thread) fail(404, 'Thread not found');
   await thread.update({ status: 'closed' });
   return success(res, { status: 'closed' });
@@ -118,6 +126,8 @@ exports.sendPush = guard(async (req, res) => {
   const message = String(req.body.body || '').slice(0, 240);
   const blob = `${title} ${message}`.toLowerCase();
   if (!title || /kyc|aadhaar|pan\b/.test(blob)) fail(422, 'Push cannot carry KYC');
+  const person = await require('../models').User.findByPk(Number(req.body.user_id) || 0);
+  if (!person || !(await require('../helpers/recordAccess').managesUser(req, person))) fail(404, 'User not found');
   const tokens = await DeviceToken.count({ where: { user_id: req.body.user_id } });
   if (!tokens) fail(422, 'No device token for that user');
   const note = await Notification.create({
@@ -141,6 +151,7 @@ exports.markNoticeRead = guard(async (req, res) => {
 
 exports.noticeReads = guard(async (req, res) => {
   const { NoticeRead } = require('../models');
+  if (!(await require('./noticeController').findNotice(req))) fail(404, 'Notice not found');
   const count = await NoticeRead.count({ where: { notice_id: req.params.id } });
   return success(res, { count });
 });
@@ -154,10 +165,10 @@ exports.setBoard = guard(async (req, res) => {
 });
 
 exports.createPost = guard(async (req, res) => {
-  const { Hostel, CommunityPost, Tenant } = require('../models');
+  const { Hostel, CommunityPost } = require('../models');
   let hostelId = Number(req.body.hostel_id);
   if (req.user.role === 'tenant') {
-    const tenant = await Tenant.findOne({ where: { user_id: req.user.id } });
+    const tenant = (await require('../helpers/deskRecord').locateTenant(req.user.id))?.tenant;
     if (!tenant) fail(404, 'Tenant profile not found');
     hostelId = tenant.hostel_id;
   }
@@ -173,8 +184,12 @@ exports.createPost = guard(async (req, res) => {
 
 exports.listPosts = guard(async (req, res) => {
   const { CommunityPost } = require('../models');
+  // Residents read the board of the PG they live in, whatever PG the request names.
+  const hostelId = req.user.role === 'tenant'
+    ? (await require('../helpers/deskRecord').locateTenant(req.user.id))?.tenant.hostel_id
+    : req.query.hostelId;
   const rows = await CommunityPost.findAll({
-    where: { hostel_id: Number(req.query.hostelId), hidden: false },
+    where: { hostel_id: Number(hostelId) || 0, hidden: false },
     order: [['id', 'DESC']],
   });
   return success(res, rows.map((row) => ({

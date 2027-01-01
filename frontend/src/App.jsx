@@ -10,6 +10,7 @@ import AppThemeProvider from './providers/AppThemeProvider';
 import ScrollToTop from './components/layout/ScrollToTop';
 import TermsConsent from './components/legal/TermsConsent';
 import IdleLogout from './components/auth/IdleLogout';
+import DesktopSiteNotice from './components/common/DesktopSiteNotice';
 import LoginPopups from './components/popups/LoginPopups';
 import authStorage from './utils/authStorage';
 import { isStaffSession } from './utils/staffSession';
@@ -218,6 +219,7 @@ const deskRoutes = (prefix) => [
 const App = () => (
   <AppThemeProvider>
     <ScrollToTop />
+    <DesktopSiteNotice />
     <TermsConsent />
     <IdleLogout />
     <LoginPopups />

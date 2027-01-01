@@ -83,9 +83,20 @@ test('the face from Vita Eye is saved and shows on the Staff page', async () => 
   expect(JSON.stringify(list)).not.toMatch(/embedding/);
 });
 
+test('the owner gets a signed link for that one person, steady while the dialog refreshes', async () => {
+  const { enrollInvite } = require('../services/eyeEnrollInvite');
+  const staff = await addStaff();
+  expect((await info(staff.id)).body.data.invite).toMatch(new RegExp(`^${staff.phone}\\.\\d{10}\\.[\\w-]{43}$`));
+  const start = Date.UTC(2027, 0, 5);
+  const at = (hours) => enrollInvite(hostel.eye_link_code, staff.phone, start + hours * 3_600_000);
+  expect(at(23)).toBe(at(0));
+  expect(at(24)).not.toBe(at(0));
+  expect(Number(at(23).split('.')[1]) * 1000 - (start + 23 * 3_600_000)).toBeGreaterThanOrEqual(24 * 3_600_000);
+});
+
 test('it says why someone cannot enroll', async () => {
   const none = await addStaff({ phone: '' });
-  expect((await info(none.id)).body.data).toMatchObject({ link_code: null, blocked_reason: expect.stringMatching(/mobile/) });
+  expect((await info(none.id)).body.data).toMatchObject({ link_code: null, invite: null, blocked_reason: expect.stringMatching(/mobile/) });
   const first = await addStaff({ first_name: 'First' });
   const second = await addStaff({ phone: first.phone });
   expect((await info(first.id)).body.data.blocked_reason).toBeNull();

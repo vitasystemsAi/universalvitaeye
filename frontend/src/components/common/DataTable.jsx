@@ -129,7 +129,7 @@ const DataTable = ({
             ) : (
               rows.map((row, index) => (
                 <TableRow
-                  key={row.key || row.id || index}
+                  key={row.key || (row.id && row.hostel_id ? `${row.hostel_id}-${row.id}` : row.id) || index}
                   hover
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   sx={{

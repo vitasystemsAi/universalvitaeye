@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   status: 'SUSPENDED',
+  alerts: true,
   reason: 'Rent due 2026-12-05 is unpaid after the 3-day grace' as string | null,
   rows: [] as any[],
   evidence: [] as any[],
@@ -34,7 +35,7 @@ vi.mock('./evidence.service', () => ({
 vi.mock('./notifications.service', () => ({ notifyForEvent: vi.fn(), countUnrecognizedToday: vi.fn() }));
 vi.mock('./scope', () => ({}));
 vi.mock('./settings.service', () => ({
-  getSettings: async () => ({ events: { captureEvidence: true, recordKnownEvents: false, knownCooldownSec: 300 }, retention: { evidenceDays: 30 } }),
+  getSettings: async () => ({ events: { captureEvidence: true, recordKnownEvents: false, knownCooldownSec: 300 }, notifications: { suspendedAlerts: h.alerts }, retention: { evidenceDays: 30 } }),
 }));
 vi.mock('./storageUsage.service', () => ({}));
 vi.mock('./suspensionReason', () => ({ suspensionReason: async () => h.reason }));
@@ -54,6 +55,16 @@ describe('a suspended person on camera', () => {
     await seen();
     expect(h.rows[0]).toMatchObject({ eventType: 'KNOWN', registeredPersonId: 'p1', resolution: 'SUSPENDED_RENT_DUE' });
     expect(h.emit).toHaveBeenCalledWith('org', 'event:new', expect.objectContaining({ suspension: 'RENT_DUE', faceEvidenceId: 'FACE', sceneEvidenceId: 'SNAPSHOT' }));
+  });
+
+  it('tells open pages whether to alert, and is recorded either way', async () => {
+    await seen();
+    expect(h.emit.mock.calls[0][2].suspendedAlert).toBe(true);
+    h.alerts = false;
+    await seen();
+    h.alerts = true;
+    expect(h.emit.mock.calls[1][2].suspendedAlert).toBe(false);
+    expect(h.rows).toHaveLength(2);
   });
 
   it('is no longer recorded or photographed once active again', async () => {

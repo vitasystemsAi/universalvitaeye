@@ -30,6 +30,7 @@ export const settingsSchema = z.object({
   notifications: z.object({
     unknownAlerts: z.boolean(),
     uncertainAlerts: z.boolean(),
+    suspendedAlerts: z.boolean(),
     channels: z.object({ inApp: z.boolean(), email: z.boolean(), push: z.boolean() }),
     recipientRoles: z.array(z.enum(ROLE_NAMES)).min(1),
     alertCooldownSec: z.number().int().min(0).max(86400),
@@ -72,6 +73,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifications: {
     unknownAlerts: true,
     uncertainAlerts: false,
+    suspendedAlerts: true,
     channels: { inApp: true, email: true, push: true },
     recipientRoles: ['SUPER_ADMIN', 'SECURITY_ADMIN', 'SECURITY_OPERATOR'],
     alertCooldownSec: 60,

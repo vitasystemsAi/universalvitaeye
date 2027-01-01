@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Typography } from '@mui/material';
+import { Alert, Box, Typography } from '@mui/material';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import { formatCurrency } from '../../utils/constants';
 
@@ -27,6 +27,11 @@ const OwnerToday = () => {
   return (
     <Box sx={{ display: 'grid', gap: 1.5, maxWidth: 720 }}>
       <Typography variant="h5" fontWeight={700}>Today</Typography>
+      {home.unavailable?.length > 0 && (
+        <Alert severity="warning">
+          Could not read the numbers for {home.unavailable.join(', ')}. The totals here leave it out. Please refresh in a minute.
+        </Alert>
+      )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(4, 1fr)' }, gap: 1.5 }}>
         {tiles.map(([key, label, to, isMoney]) => (
           <Box

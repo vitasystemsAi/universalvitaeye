@@ -1,11 +1,13 @@
 const { success, error } = require('../utils/response');
 const { assertTenantOwnsRecord } = require('../helpers/tenantScope');
+const { refuseIfSeparate } = require('../helpers/onlineRent');
 const { getGateway } = require('../services/paymentGateway');
 const { remainingOf } = require('../services/rentCollect');
 const { loadInvoice, createPayOrder, captureOrder } = require('../services/rentPay');
 
 exports.createOrder = async (req, res, next) => {
   try {
+    await refuseIfSeparate(req.user);
     const invoice = await loadInvoice(req.params.id);
     if (!invoice) return error(res, 'Payment not found', 404);
 
@@ -18,12 +20,14 @@ exports.createOrder = async (req, res, next) => {
     }
     return success(res, payload, 'Payment order created');
   } catch (err) {
+    if (err.statusCode) return error(res, err.message, err.statusCode);
     next(err);
   }
 };
 
 exports.confirm = async (req, res, next) => {
   try {
+    await refuseIfSeparate(req.user);
     const invoice = await loadInvoice(req.params.id);
     if (!invoice) return error(res, 'Payment not found', 404);
 

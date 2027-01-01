@@ -4,16 +4,17 @@ const expenseController = require('../controllers/expenseController');
 const authenticate = require('../middleware/auth');
 const { authorize } = require('../middleware/rbac');
 const upload = require('../middleware/upload');
+const { ownHostelOnly } = require('../helpers/recordAccess');
 
 router.use(authenticate);
 router.use(authorize('owner', 'supervisor'));
 
 router.get('/', expenseController.getAll);
-router.get('/budget', expenseController.budgetStatus);
+router.get('/budget', ownHostelOnly, expenseController.budgetStatus);
 router.put('/budget', expenseController.upsertBudget);
 router.post('/scan', (req, res, next) => { req.uploadFolder = 'expenses'; next(); }, upload.single('bill'), expenseController.scanBill);
 router.get('/:id', expenseController.getById);
-router.post('/', (req, res, next) => { req.uploadFolder = 'expenses'; next(); }, upload.single('bill'), expenseController.create);
+router.post('/', (req, res, next) => { req.uploadFolder = 'expenses'; next(); }, upload.single('bill'), ownHostelOnly, expenseController.create);
 router.put('/:id', expenseController.update);
 router.delete('/:id', expenseController.remove);
 

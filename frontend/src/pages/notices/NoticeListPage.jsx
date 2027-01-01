@@ -85,7 +85,7 @@ const NoticeListPage = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.delete(`/notices/${deleteTarget.id}`);
+      await api.delete(`/notices/${deleteTarget.id}`, { params: { hostelId: deleteTarget.hostel_id } });
       enqueueSnackbar('Notice deleted', { variant: 'success' });
       setDeleteTarget(null);
       fetchNotices();

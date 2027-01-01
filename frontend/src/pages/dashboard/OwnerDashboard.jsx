@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
-  Card, Typography, Box, Button, LinearProgress, alpha, useTheme,
+  Alert, Card, Typography, Box, Button, LinearProgress, alpha, useTheme,
 } from '@mui/material';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import ReportProblemIcon from '@mui/icons-material/ReportProblem';
@@ -200,6 +200,11 @@ const OwnerDashboard = () => {
 
   return (
     <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {data?.unavailable?.length > 0 && (
+        <Alert severity="warning">
+          Could not read the numbers for {data.unavailable.join(', ')}. The totals here leave it out. Please refresh in a minute.
+        </Alert>
+      )}
       <Box
         sx={{
           display: 'flex',

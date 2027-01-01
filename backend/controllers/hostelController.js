@@ -6,7 +6,7 @@ const { success, created, paginated, error } = require('../utils/response');
 const { getPagination, getSort, buildSearchWhere } = require('../utils/pagination');
 const { createAuditLog } = require('../helpers/audit');
 const { ensureHostelDatabase } = require('../services/ensureHostelDatabase');
-const { getModelsForHostel } = require('../helpers/hostelContext');
+const { getModelsForHostel, inPg, bedInPg } = require('../helpers/hostelContext');
 const { syncHostelJsonImagesSafe } = require('../services/legacyMedia');
 const { withEntitlements } = require('../services/ownerPlan');
 
@@ -711,7 +711,7 @@ exports.bookBed = async (req, res, next) => {
       return error(res, 'A written reason is required to take a held bed', 422);
     }
     const tenant = await ctx.models.Tenant.findByPk(req.body.tenant_id, { transaction: t });
-    if (!tenant || tenant.status === 'moved_out') {
+    if (!inPg(ctx, tenant) || tenant.status === 'moved_out') {
       await t.rollback();
       return error(res, 'Tenant not found', 404);
     }
@@ -783,7 +783,7 @@ exports.transferBed = async (req, res, next) => {
       return error(res, loaded.error, loaded.status);
     }
     const tenant = await ctx.models.Tenant.findByPk(req.body.tenant_id, { transaction: t });
-    if (!tenant || !tenant.bed_id) {
+    if (!inPg(ctx, tenant) || !tenant.bed_id) {
       await t.rollback();
       return error(res, 'Choose a tenant who already has a bed', 400);
     }
@@ -833,7 +833,7 @@ exports.shiftBed = async (req, res, next) => {
       include: [{ model: ctx.models.Room, as: 'room', required: false }],
       transaction: t,
     });
-    if (!bed) {
+    if (!(await bedInPg(ctx, bed, t))) {
       await t.rollback();
       return error(res, 'Bed not found', 404);
     }

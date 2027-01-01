@@ -25,13 +25,18 @@ const authenticate = async (req, res, next) => {
     }
 
     req.user = user;
-    next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
       return error(res, 'Token expired', 401);
     }
     return error(res, 'Invalid token', 401);
   }
+
+  // No desk login may write into a PG it does not run, whichever route it uses.
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return require('../helpers/recordAccess').ownHostelOnly(req, res, next);
+  }
+  return next();
 };
 
 module.exports = authenticate;

@@ -277,8 +277,16 @@ exports.manageLogin = async (req, res, next) => {
   }
 };
 
+/** The staff member named in the body, when they work at one of the caller's PGs. */
+const ownStaff = async (req) => {
+  const staff = await Staff.findByPk(Number(req.body.staff_id) || 0, { attributes: ['id', 'hostel_id'] });
+  return guardHostelRecord(req, staff, 'Staff');
+};
+
 exports.markAttendance = async (req, res, next) => {
   try {
+    const access = await ownStaff(req);
+    if (!access.ok) return error(res, access.message, access.status);
     const [attendance, created_] = await StaffAttendance.findOrCreate({
       where: { staff_id: req.body.staff_id, date: req.body.date },
       defaults: { ...req.body, marked_by: req.user.id },
@@ -316,6 +324,8 @@ exports.getAttendance = async (req, res, next) => {
 
 exports.requestLeave = async (req, res, next) => {
   try {
+    const access = await ownStaff(req);
+    if (!access.ok) return error(res, access.message, access.status);
     const leave = await StaffLeave.create(req.body);
     return created(res, leave);
   } catch (err) {

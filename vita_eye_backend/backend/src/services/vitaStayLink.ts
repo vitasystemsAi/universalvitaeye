@@ -68,11 +68,6 @@ async function stayPost<T>(path: string, payload: unknown): Promise<T> {
   });
 }
 
-/** Vita Stay sends the code to the mobile and email it already holds for this person. */
-export async function sendStayEnrollOtp(code: string, mobile: string, otp: string) {
-  return stayPost<{ registered: boolean; sent: boolean }>(`/api/integrations/vita-eye/${code}/enroll-otp`, { mobile, otp });
-}
-
 /** Removes the copy of the face that Vita Stay keeps. */
 export async function eraseStayEnrollment(code: string, mobile: string) {
   return stayPost<{ revoked: number }>(`/api/integrations/vita-eye/${code}/enrollments/erase`, { mobile });

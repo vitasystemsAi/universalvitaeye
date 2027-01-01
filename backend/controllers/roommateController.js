@@ -34,9 +34,9 @@ const scorePair = (mine, theirs) => {
 };
 
 const hostelFor = async (req) => {
-  const { Tenant, Hostel } = require('../models');
+  const { Hostel } = require('../models');
   if (req.user.role === 'tenant') {
-    const tenant = await Tenant.findOne({ where: { user_id: req.user.id } });
+    const tenant = (await require('../helpers/deskRecord').locateTenant(req.user.id))?.tenant;
     if (!tenant) fail(404, 'Tenant profile not found');
     return Hostel.findByPk(tenant.hostel_id);
   }

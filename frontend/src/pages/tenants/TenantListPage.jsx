@@ -13,6 +13,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import FaceIcon from '@mui/icons-material/Face';
 import LoginIcon from '@mui/icons-material/Login';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import { useSnackbar } from 'notistack';
@@ -29,6 +30,7 @@ import { useTableSort, SortableCell } from '../../utils/tableSort';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import useAuth from '../../hooks/useAuth';
 import { tenantDisplayName } from '../../utils/tenantDisplayName';
+import FaceEnrollDialog from '../../components/vitaeye/FaceEnrollDialog';
 import LazyAvatar from '../../components/common/LazyAvatar';
 
 const AVATAR_COLORS = ['#5B56D6', '#0F9F6E', '#D97706', '#DB2777', '#2563EB', '#7C3AED'];
@@ -156,6 +158,7 @@ const TenantListPage = () => {
   const [bedTarget, setBedTarget] = useState(null);
   const [rejoinTarget, setRejoinTarget] = useState(null);
   const [collectTarget, setCollectTarget] = useState(null);
+  const [faceTarget, setFaceTarget] = useState(null);
   const [extendTarget, setExtendTarget] = useState(null);
   const [moveInTarget, setMoveInTarget] = useState(null);
   const [movingIn, setMovingIn] = useState(false);
@@ -547,6 +550,11 @@ const TenantListPage = () => {
                       <IconButton size="small" onClick={() => navigate(withDemo(editPath(row)))}><EditOutlinedIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     {!['inactive', 'moved_out'].includes(row.status) && (
+                      <Tooltip title={row.vita_eye_face ? 'View face enrollment' : 'Enroll face'}>
+                        <IconButton size="small" onClick={() => setFaceTarget(row)}><FaceIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {!['inactive', 'moved_out'].includes(row.status) && (
                       <Tooltip title="Change bed">
                         <IconButton size="small" onClick={() => setBedTarget(row)}><MeetingRoomOutlinedIcon fontSize="small" /></IconButton>
                       </Tooltip>
@@ -603,6 +611,7 @@ const TenantListPage = () => {
         </Box>
       </Paper>
 
+      <FaceEnrollDialog path={faceTarget ? `/tenants/${faceTarget.id}/face-enrollment?hostelId=${faceTarget.hostel_id || ''}&source=${faceTarget.source || 'branch'}` : ''} bioId={faceTarget?.bio_id} onClose={() => setFaceTarget(null)} onEnrolled={fetchTenants} />
       <ChangeBedDialog tenant={bedTarget} open={Boolean(bedTarget)} onClose={() => setBedTarget(null)} onDone={fetchTenants} />
       <CollectStayDialog tenant={collectTarget} open={Boolean(collectTarget)} onClose={() => setCollectTarget(null)} onDone={fetchTenants} />
       <ExtendAccessDialog

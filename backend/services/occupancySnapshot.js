@@ -291,15 +291,25 @@ const refreshOccupancySnapshot = async (hostelOrId) => {
   return stats;
 };
 
+/** Numbers for the dashboard. The saved copy only helps when the live read fails, so it must never stop the page. */
 const loadHostelStats = async (hostel) => {
+  let stats;
   try {
-    return await refreshOccupancySnapshot(hostel);
+    stats = await computeHostelStats(hostel);
   } catch (err) {
-    logger.warn(`Occupancy live read failed for hostel ${hostel.id}: ${err.message}`);
-    const { OccupancySnapshot } = require('../models');
-    const row = await OccupancySnapshot.findOne({ where: { hostel_id: hostel.id } });
-    return snapshotToStats(row);
+    logger.error(`Occupancy live read failed for hostel ${hostel.id}: ${err.message}`);
+    try {
+      const { OccupancySnapshot } = require('../models');
+      return snapshotToStats(await OccupancySnapshot.findOne({ where: { hostel_id: hostel.id } }));
+    } catch (savedErr) {
+      logger.error(`Saved occupancy read failed for hostel ${hostel.id}: ${savedErr.message}`);
+      return null;
+    }
   }
+  await persistSnapshot(stats).catch((err) => {
+    logger.error(`Occupancy save failed for hostel ${hostel.id}: ${err.message}`);
+  });
+  return stats;
 };
 
 const scheduleOccupancyRefresh = (hostelId) => {

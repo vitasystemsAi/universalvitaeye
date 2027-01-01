@@ -10,7 +10,7 @@ import {
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import EnrollQrCard from '../../components/vitaeye/EnrollQrCard';
+import EnrollLinkCard from '../../components/vitaeye/EnrollLinkCard';
 import EyeLinkCodeCard from '../../components/vitaeye/EyeLinkCodeCard';
 import VitaEyeLinkStatus, { linkIsLive } from '../../components/vitaeye/VitaEyeLinkStatus';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
@@ -293,10 +293,12 @@ const HostelVitaEyePage = () => {
                     onRegenerated={(next) => setHostel((prev) => (prev ? { ...prev, eye_link_code: next } : prev))}
                   />
                 </Box>
-                <EnrollQrCard
-                  code={hostel.eye_link_code}
-                  hostelName={hostel?.name}
+                <EnrollLinkCard
+                  hostelId={id}
+                  residents={residents}
+                  staff={staffRows}
                   linkLive={linkIsLive(linkHealth)}
+                  onEnrolled={load}
                 />
               </CardContent>
             </Card>
@@ -428,7 +430,7 @@ const HostelVitaEyePage = () => {
           <Card>
             <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-                <Typography fontWeight={750}>Gallery</Typography>
+                <Typography fontWeight={750}>Registered faces</Typography>
                 <Chip size="small" label={`${status?.enrolled_count || 0} enrolled`} />
               </Box>
               {enrollments.length === 0 ? (
@@ -458,7 +460,9 @@ const HostelVitaEyePage = () => {
                         sx={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 1, bgcolor: 'action.hover' }}
                       />
                     ) : (
-                      <Box sx={{ width: 48, height: 48, borderRadius: 1, bgcolor: 'action.hover' }} />
+                      <Box title="The photos are in Vita Eye, under Face Registration" sx={{ width: 48, height: 48, borderRadius: 1, bgcolor: 'action.hover', display: 'grid', placeItems: 'center', fontWeight: 700 }}>
+                        {String(row.person_name || '?').charAt(0)}
+                      </Box>
                     )}
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography fontWeight={650} noWrap>

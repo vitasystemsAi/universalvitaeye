@@ -1062,7 +1062,7 @@ exports.create = async (req, res, next) => {
     let room = null;
     if (bed_id) {
       bed = await db.Bed.findByPk(bed_id, { transaction: hostelTx });
-      if (!bed || (room_id && bed.room_id !== room_id)) {
+      if (!(await require('../helpers/hostelContext').bedInPg(ctx, bed, hostelTx)) || (room_id && bed.room_id !== room_id)) {
         await t.rollback();
         if (ctx.isolated) await hostelTx.rollback();
         return error(res, 'Selected bed not found in this room', 404);
@@ -1087,6 +1087,11 @@ exports.create = async (req, res, next) => {
       await db.Room.update({ status: 'occupied' }, { where: { id: bed.room_id }, transaction: hostelTx });
     }
     if (room_id) room = await db.Room.findByPk(room_id, { transaction: hostelTx });
+    if (room && !require('../helpers/hostelContext').inPg(ctx, room)) {
+      await t.rollback();
+      if (ctx.isolated) await hostelTx.rollback();
+      return error(res, 'Room not found', 404);
+    }
 
     const tenantData = pickTenantFields(body);
     tenantData.full_name = storedName;
@@ -1321,7 +1326,7 @@ exports.update = async (req, res, next) => {
     if (nextBedId && Number(nextBedId) !== Number(tenant.bed_id)) {
       const bed = await db.Bed.findByPk(nextBedId, { transaction: hostelTx });
       const roomId = body.room_id ? Number(body.room_id) : null;
-      if (!bed || (roomId && bed.room_id !== roomId)) {
+      if (!(await require('../helpers/hostelContext').bedInPg(ctx, bed, hostelTx)) || (roomId && bed.room_id !== roomId)) {
         await rollback();
         return error(res, 'Selected bed not found in this room', 404);
       }
@@ -1428,7 +1433,7 @@ exports.update = async (req, res, next) => {
 exports.checkIn = async (req, res, next) => {
   try {
     const master = require('../models');
-    const { getModelsForHostel } = require('../helpers/hostelContext');
+    const { getModelsForHostel, inPg } = require('../helpers/hostelContext');
     const hostelId = Number(req.body.hostel_id || req.body.hostelId || req.query.hostelId || req.query.hostel_id) || null;
 
     let tenant = null;
@@ -1436,6 +1441,7 @@ exports.checkIn = async (req, res, next) => {
     if (hostelId) {
       ctx = await getModelsForHostel(hostelId);
       tenant = await ctx.models.Tenant.findByPk(req.params.id);
+      if (!inPg(ctx, tenant)) tenant = null;
     }
     if (!tenant) {
       tenant = await master.Tenant.findByPk(req.params.id);
@@ -1846,6 +1852,20 @@ exports.extendStay = async (req, res, next) => {
       try { await t.rollback(); } catch { /* ignore */ }
     }
     next(err);
+  }
+};
+
+/** One resident's own face-enrollment link. The link is shown to the owner only, the same as for staff. */
+exports.faceEnrollment = async (req, res, next) => {
+  try {
+    const located = await deskTenant(req);
+    const hostel = located && await require('../models').Hostel.findByPk(located.ctx.hostel?.id || located.tenant.hostel_id);
+    if (!hostel) return error(res, 'Tenant not found', 404);
+    const showCode = ['owner', 'super_admin'].includes(req.user.role);
+    const { tenantEnrollmentInfo } = require('../services/eyeEnrollInvite');
+    return success(res, await tenantEnrollmentInfo(hostel, located.ctx, located.tenant, { showCode }));
+  } catch (err) {
+    return next(err);
   }
 };
 
