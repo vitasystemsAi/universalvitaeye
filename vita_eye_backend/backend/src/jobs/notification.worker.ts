@@ -35,13 +35,14 @@ async function deliver(job: DeliverJob) {
         }<p style="color:#64748b;font-size:12px">This alert is decision support only. Verify before taking any action.</p></div>`,
       );
     } else if (n.channel === 'PUSH') {
-      const event = n.eventId ? await DetectionEvent.findByPk(n.eventId, { attributes: ['id', 'cameraId', 'eventType'] }) : null;
+      const event = n.eventId ? await DetectionEvent.findByPk(n.eventId, { attributes: ['id', 'cameraId', 'eventType', 'registeredPersonId'] }) : null;
       const delivered = await sendPushToUser(
         n.user.id,
         n.title,
         n.message.slice(0, 180),
         { notificationId: n.id, eventId: n.eventId ?? '', link: n.eventId ? eventLink(n.eventId) : '' },
-        event ? `${event.cameraId}:${event.eventType}` : undefined,
+        // Two suspended people are two alerts, so the person is part of the tag.
+        event ? [event.cameraId, event.eventType, event.registeredPersonId].filter(Boolean).join(':') : undefined,
       );
       if (delivered === 0) {
         await n.update({ deliveryStatus: 'SKIPPED', lastError: 'No valid push devices' });

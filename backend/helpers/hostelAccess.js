@@ -39,6 +39,8 @@ const assertHostelAccess = async (user, hostelId) => {
     });
     if (assignment) return { ok: true, hostel };
   }
+  // Staff reach this only on the pages their owner gave them, and only for the PG they work in.
+  if (user?.role === 'staff' && await Staff.count({ where: { user_id: user.id, hostel_id: hostel.id } })) return { ok: true, hostel };
   return { ok: false, status: 403, message: 'You cannot view another hostel’s records' };
 };
 
@@ -110,7 +112,8 @@ const hostelIdsFor = async (req) => {
       });
     }
   } else if (req.user.role === 'tenant') {
-    const tenant = await Tenant.findOne({ where: { user_id: req.user.id }, attributes: ['hostel_id'] });
+    const tenant = await Tenant.findOne({ where: { user_id: req.user.id }, attributes: ['hostel_id'] })
+      || (await require('./deskRecord').locateTenant(req.user.id))?.tenant;
     if (tenant?.hostel_id) {
       hostels = await Hostel.findAll({
         where: { id: tenant.hostel_id },

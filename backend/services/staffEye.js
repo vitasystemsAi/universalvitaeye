@@ -170,19 +170,13 @@ const enrollmentInfo = async (hostel, staff, { showCode }) => {
   else if (owner && Number(owner.stayStaffId) !== Number(staff.id)) {
     blocked = `${owner.name} uses the same mobile number. Give each staff member their own number first.`;
   }
-  let code = null;
-  if (showCode && !blocked) {
-    await require('./eyeLinkCode').ensureEyeLinkCode(hostel);
-    code = hostel.eye_link_code || null;
-  }
   return {
     id: staff.id,
     name: staffName(staff),
     mobile,
     hostel_name: hostel.name,
     vita_eye: faceStatus(face),
-    blocked_reason: blocked,
-    link_code: code,
+    ...await require('./eyeEnrollInvite').linkFor(hostel, mobile, { blocked, showCode }),
   };
 };
 

@@ -19,8 +19,7 @@ vi.mock('../models', () => ({
 vi.mock('./audit.service', () => ({ audit: h.audit }));
 vi.mock('./notifications.service', () => ({ notifyPrivacyAdmins: h.notify }));
 vi.mock('./enrollAccess.service', () => ({
-  requestEnrollOtp: vi.fn(),
-  verifyEnrollOtp: async () => ({ mobile: '9876543210', token: 'tok' }),
+  acceptEnrollInvite: async () => ({ mobile: '9876543210', token: 'tok' }),
   verifiedMobile: async (_code: string, token: string) => {
     if (token !== 'tok') throw Object.assign(new Error('expired'), { code: 'ENROLL_SESSION_EXPIRED' });
     return '9876543210';
@@ -32,7 +31,7 @@ vi.mock('./tenancy.service', () => ({ runInTenant: (_id: string, fn: () => unkno
 vi.mock('./ai.client', () => ({ policyFrom: vi.fn() }));
 vi.mock('./settings.service', () => ({ getSettings: vi.fn() }));
 
-import { requestPublicDeletion, submitPublicEnroll, verifyPublicTenant } from './publicEnroll.service';
+import { requestPublicDeletion, submitPublicEnroll, openPublicInvite } from './publicEnroll.service';
 
 const CODE = '123456789012';
 const files = ['straight', 'left', 'right'].map((pose) => ({ buffer: Buffer.from(pose), mimetype: 'image/jpeg', originalname: pose, pose })) as never;
@@ -53,7 +52,7 @@ describe('self-enrollment', () => {
 
   it('stores nothing for someone under 18', async () => {
     h.tenant.isMinor = true;
-    expect(await verifyPublicTenant(CODE, '9876543210', '123456')).toMatchObject({ isMinor: true });
+    expect(await openPublicInvite(CODE, 'link')).toMatchObject({ isMinor: true });
     expect(await codeOf(submitPublicEnroll(CODE, 'tok', files, null))).toBe('GUARDIAN_CONSENT_REQUIRED');
     expect(h.createPerson).not.toHaveBeenCalled();
     expect(h.enroll).not.toHaveBeenCalled();
@@ -62,7 +61,7 @@ describe('self-enrollment', () => {
   it('enrolls an adult and records which notice they saw', async () => {
     expect(await submitPublicEnroll(CODE, 'tok', files, null)).toMatchObject({ enrolled: true, accepted: 1 });
     const consent = (h.enroll.mock.calls as unknown[][])[0][3] as { consentReference: string };
-    expect(consent.consentReference).toMatch(/^tenant-self-enroll:9876543210:otp:18\+:notice-/);
+    expect(consent.consentReference).toMatch(/^tenant-self-enroll:9876543210:owner-link:18\+:notice-/);
   });
 });
 

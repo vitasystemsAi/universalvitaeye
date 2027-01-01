@@ -128,6 +128,8 @@ export interface EventSummary {
   createdAt: string;
   /** Present on a live unrecognized alert: how many double-verified unrecognized faces were counted today. */
   unrecognizedToday?: number;
+  /** Present on a live suspended-person event: whether the organization wants an alert for it. */
+  suspendedAlert?: boolean;
 }
 
 export interface EventDetail extends EventSummary {
@@ -275,6 +277,7 @@ export interface AppNotification {
 export interface NotificationSettings {
   unknownAlerts: boolean;
   uncertainAlerts: boolean;
+  suspendedAlerts: boolean;
   channels: { inApp: boolean; email: boolean; push: boolean };
   recipientRoles: RoleName[];
   alertCooldownSec: number;

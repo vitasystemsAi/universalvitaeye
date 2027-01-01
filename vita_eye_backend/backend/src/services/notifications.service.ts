@@ -2,13 +2,14 @@ import { Op, type WhereOptions } from 'sequelize';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { redis } from '../config/redis';
-import { Camera, DetectionEvent, Notification, Role, User, UserDevice } from '../models';
+import { Camera, DetectionEvent, Notification, RegisteredPerson, Role, User, UserDevice } from '../models';
 import { resolveTenant } from './tenancy.service';
 import type { NotificationChannel } from '../models/Notification';
 import { enqueueNotification } from '../jobs/queues';
 import { emitToUser } from '../sockets/emitter';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
+import { suspensionKind } from '../utils/suspension';
 import { audit } from './audit.service';
 import { emailConfigured } from './email.service';
 import { pushUnavailableReason } from './push.service';
@@ -152,11 +153,17 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
   try {
     const settings = await getSettings(event.organizationId);
     const n = settings.notifications;
-    const eligible = (event.eventType === 'UNKNOWN' && n.unknownAlerts) || (event.eventType === 'UNCERTAIN' && n.uncertainAlerts);
+    const suspension = suspensionKind(event.resolution);
+    const eligible =
+      (event.eventType === 'UNKNOWN' && n.unknownAlerts) ||
+      (event.eventType === 'UNCERTAIN' && n.uncertainAlerts) ||
+      (suspension !== null && n.suspendedAlerts);
     if (!eligible) return;
 
     if (n.alertCooldownSec > 0) {
-      const ok = await redis.set(`vita:alert:cooldown:${camera.id}:${event.eventType}`, event.id, 'EX', n.alertCooldownSec, 'NX');
+      // Each suspended person has their own cooldown, so one does not hide another.
+      const about = suspension ? `SUSPENDED:${event.registeredPersonId}` : event.eventType;
+      const ok = await redis.set(`vita:alert:cooldown:${camera.id}:${about}`, event.id, 'EX', n.alertCooldownSec, 'NX');
       if (!ok) {
         logger.info({ eventId: event.id }, 'Alert suppressed by cooldown (event persisted)');
         return;
@@ -165,11 +172,28 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
 
     const channels: NotificationChannel[] = [];
     if (n.channels.inApp) channels.push('IN_APP');
-    if (n.channels.email) channels.push('EMAIL');
+    // Suspended people are an app and web alert only.
+    if (n.channels.email && !suspension) channels.push('EMAIL');
     if (n.channels.push) channels.push('PUSH');
     if (!channels.length) return;
 
     const recipients = await recipientsFor(event.organizationId, n.recipientRoles, camera.site);
+    const when = event.eventTimestamp.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    const place = `${camera.location}${camera.site ? ` (${camera.site})` : ''}`;
+    if (suspension) {
+      const person = event.registeredPersonId
+        ? await RegisteredPerson.findByPk(event.registeredPersonId, { attributes: ['id', 'personName', 'department'] })
+        : null;
+      const who = `${person?.personName ?? 'A suspended person'}${person?.department ? ` (${person.department})` : ''}`;
+      await createAndDispatch(
+        recipients.map((u) => u.id),
+        event.id,
+        channels,
+        `Suspended person seen — ${camera.cameraName}`,
+        `${who} is suspended${suspension === 'RENT_DUE' ? ' for unpaid rent' : ''} and was seen at ${place} on ${when}. Review: ${eventLink(event.id)}`,
+      );
+      return;
+    }
     let tally: number | undefined;
     if (event.eventType === 'UNKNOWN') {
       try {
@@ -179,11 +203,10 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
       }
     }
     const label = event.eventType === 'UNKNOWN' ? 'Unrecognized person confirmed' : 'Uncertain detection requires review';
-    const when = event.eventTimestamp.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
     const title = `${label} — ${camera.cameraName}`;
     const verified = event.eventType === 'UNKNOWN' ? ' Confirmed on sight.' : '';
     const countLine = tally != null ? ` Unrecognized today: ${tally}.` : '';
-    const message = `${label} at ${camera.location}${camera.site ? ` (${camera.site})` : ''} on ${when}.${verified}${countLine} Event ID: ${event.id}. Review: ${eventLink(event.id)}`;
+    const message = `${label} at ${place} on ${when}.${verified}${countLine} Event ID: ${event.id}. Review: ${eventLink(event.id)}`;
     await createAndDispatch(recipients.map((u) => u.id), event.id, channels, title, message);
   } catch (err) {
     logger.error({ err, eventId: event.id }, 'Notification orchestration failed (event remains persisted)');

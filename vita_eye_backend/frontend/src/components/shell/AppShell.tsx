@@ -86,21 +86,21 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
   const router = useRouter();
   const { can, hasFeature } = useAuth();
   useSocketEvent<EventSummary>('event:new', (e) => {
-    if (!can('events:view') || !hasFeature('unknownAlerts') || e.eventType === 'KNOWN') return;
-    playAlert(e.eventType, e.id);
+    const suspended = Boolean(e.suspension && e.suspendedAlert);
+    if (!can('events:view') || !hasFeature('unknownAlerts') || (e.eventType === 'KNOWN' && !suspended)) return;
+    playAlert(e.eventType === 'UNCERTAIN' ? 'UNCERTAIN' : 'UNKNOWN', e.id);
     if (!toasts) return;
     const where = e.camera ? `${e.camera.name} · ${e.camera.location}` : 'Unknown camera';
     const tally = e.eventType === 'UNKNOWN' && e.unrecognizedToday != null ? ` Unrecognized today: ${e.unrecognizedToday}.` : '';
-    notify(
-      e.eventType === 'UNKNOWN' ? 'error' : 'warning',
-      e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review',
-      e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`,
-    );
+    const who = `${e.person?.name ?? 'A suspended person'}${e.suspension === 'RENT_DUE' ? ' (rent due)' : ''}`;
+    const title = suspended ? 'Suspended person seen' : e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review';
+    const detail = suspended ? `${who} at ${where}.` : e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`;
+    notify(e.eventType === 'UNCERTAIN' ? 'warning' : 'error', title, detail);
     // Android app: Firebase push shows the system pop-up in every state (open, background, closed).
     if (isNativeApp()) return;
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-      const body = e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : where;
-      const n = new Notification('VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
+      const body = suspended || e.eventType === 'UNKNOWN' ? detail : where;
+      const n = new Notification(suspended ? title : 'VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
       n.onclick = () => router.push(`/events/${e.id}`);
     }
   });

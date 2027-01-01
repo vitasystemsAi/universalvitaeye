@@ -36,7 +36,7 @@ const InventoryListPage = () => {
     },
   });
 
-  const { register: registerAdjust, handleSubmit: handleAdjustSubmit, reset: resetAdjust } = useForm({
+  const { register: registerAdjust, control: adjustControl, handleSubmit: handleAdjustSubmit, reset: resetAdjust } = useForm({
     defaultValues: { quantity: 0, type: 'in', remarks: '' },
   });
 
@@ -81,7 +81,7 @@ const InventoryListPage = () => {
   const onAdjust = async (formData) => {
     setSubmitting(true);
     try {
-      await api.post(`/inventory/${adjustDialog.id}/adjust`, formData);
+      await api.post(`/inventory/${adjustDialog.id}/adjust`, formData, { params: { hostelId: adjustDialog.hostel_id } });
       enqueueSnackbar('Stock adjusted', { variant: 'success' });
       setAdjustDialog(null);
       resetAdjust();
@@ -97,7 +97,7 @@ const InventoryListPage = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.delete(`/inventory/${deleteTarget.id}`);
+      await api.delete(`/inventory/${deleteTarget.id}`, { params: { hostelId: deleteTarget.hostel_id } });
       enqueueSnackbar('Item deleted', { variant: 'success' });
       setDeleteTarget(null);
       fetchInventory();
@@ -208,10 +208,12 @@ const InventoryListPage = () => {
           <DialogContent>
             <Grid container spacing={2}>
               <Grid item xs={12}>
-                <TextField select fullWidth label="Type" {...registerAdjust('type')}>
-                  <MenuItem value="in">Stock In</MenuItem>
-                  <MenuItem value="out">Stock Out</MenuItem>
-                </TextField>
+                <Controller name="type" control={adjustControl} defaultValue="in" render={({ field }) => (
+                  <TextField select fullWidth label="Type" {...field}>
+                    <MenuItem value="in">Stock In</MenuItem>
+                    <MenuItem value="out">Stock Out</MenuItem>
+                  </TextField>
+                )} />
               </Grid>
               <Grid item xs={12}>
                 <TextField fullWidth label="Quantity" type="number" {...registerAdjust('quantity', { valueAsNumber: true, required: true })} />

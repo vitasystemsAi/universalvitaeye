@@ -3,7 +3,7 @@ const createCrudController = require('../utils/crudController');
 const { success, paginated, error } = require('../utils/response');
 const { getPagination, getSort } = require('../utils/pagination');
 const { applyTenantScope } = require('../helpers/tenantScope');
-const { enforceHostel, guardHostelRecord } = require('../helpers/hostelAccess');
+const { guardHostelRecord } = require('../helpers/hostelAccess');
 
 const base = createCrudController(LeaveRequest, {
   includes: [{ model: Tenant, as: 'tenant', include: [{ model: User, as: 'user', attributes: ['first_name', 'last_name'] }] }],
@@ -62,19 +62,28 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const { created } = require('../utils/response');
-    let tenant = await Tenant.findByPk(req.body.tenant_id);
+    let ctx;
+    let tenant;
     if (req.user.role === 'tenant') {
-      const { getTenantProfile } = require('../helpers/tenantScope');
-      tenant = await getTenantProfile(req.user.id);
+      // A tenant asks for themselves only, whatever id the request carries.
+      const own = await require('../helpers/deskRecord').locateTenant(req.user.id);
+      if (!own) return error(res, 'Tenant not found', 404);
+      ({ ctx, tenant } = own);
+    } else {
+      const { inPg } = require('../helpers/hostelContext');
+      const hostelId = req.body.hostel_id || (await Tenant.findByPk(Number(req.body.tenant_id) || 0))?.hostel_id;
+      if (!hostelId) return error(res, 'Tenant not found', 404);
+      const access = await guardHostelRecord(req, { hostel_id: hostelId }, 'Tenant');
+      if (!access.ok) return error(res, access.message, access.status);
+      ctx = await require('../helpers/deskDb').modelsForHostel(hostelId);
+      tenant = await ctx.models.Tenant.findByPk(Number(req.body.tenant_id) || 0);
+      if (!inPg(ctx, tenant)) return error(res, 'Tenant not found', 404);
     }
-    const hostelId = tenant?.hostel_id || req.body.hostel_id;
-    if (!hostelId) return error(res, 'Tenant not found', 404);
-    const ctx = await require('../helpers/deskDb').modelsForHostel(hostelId);
-    const branchTenant = await ctx.models.Tenant.findByPk(req.body.tenant_id || tenant?.id);
-    if (!branchTenant && !tenant) return error(res, 'Tenant not found', 404);
-    const personId = branchTenant?.id || tenant?.id;
+    const { start_date: from, end_date: to } = req.body;
+    if (!from || !to) return error(res, 'Choose the first and last day of leave', 422);
+    if (new Date(to) < new Date(from)) return error(res, 'The last day cannot be before the first day', 422);
     const row = await ctx.models.LeaveRequest.create({
-      tenant_id: personId,
+      tenant_id: tenant.id,
       start_date: req.body.start_date,
       end_date: req.body.end_date,
       reason: req.body.reason,
@@ -101,8 +110,7 @@ exports.approve = async (req, res, next) => {
     const { findOne } = require('../helpers/deskDb');
     const found = await findOne(req, 'LeaveRequest', req.params.id, req.query.hostelId);
     const leave = found?.row;
-    const guard = await guardHostelRecord(req, leave?.tenant, 'Leave request');
-    if (!guard.ok) return error(res, guard.message, guard.status);
+    if (!leave) return error(res, 'Leave request not found', 404);
     await leave.update({
       status: req.body.status || 'approved',
       approved_by: req.user.id,
@@ -119,7 +127,8 @@ exports.update = async (req, res, next) => {
   try {
     const leave = await ownedLeave(req, res);
     if (!leave) return undefined;
-    await leave.update(req.body);
+    // The person never changes: a leave request cannot be moved to another tenant.
+    await leave.update(req.body, { fields: ['start_date', 'end_date', 'reason', 'status', 'rejection_reason'] });
     return success(res, leave, 'Updated successfully');
   } catch (err) {
     next(err);

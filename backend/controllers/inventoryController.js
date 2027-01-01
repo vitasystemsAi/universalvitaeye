@@ -1,18 +1,5 @@
-const { InventoryItem, InventoryTransaction, Hostel } = require('../models');
-const createCrudController = require('../utils/crudController');
-const { success } = require('../utils/response');
-
-const base = createCrudController(InventoryItem, {
-  includes: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
-  searchFields: ['name', 'location'],
-  filterBuilder: (req) => {
-    const where = {};
-    const clause = require('../helpers/hostelAccess').hostelIdClause(req.pgHostelIds, req.query.hostelId);
-    if (clause !== undefined) where.hostel_id = clause;
-    if (req.query.category) where.category = req.query.category;
-    return where;
-  },
-});
+const { InventoryItem } = require('../models');
+const { success, error } = require('../utils/response');
 
 exports.getAll = async (req, res, next) => {
   const { liveHostelsFor, listPlain } = require('../services/liveScope');
@@ -36,7 +23,15 @@ exports.getAll = async (req, res, next) => {
   const page = pageRows(listed, req.query);
   return paginated(res, page.rows, page);
 };
-exports.getById = base.getById;
+
+const findItem = (req) => require('../helpers/deskDb').findOne(req, 'InventoryItem', req.params.id);
+
+exports.getById = async (req, res, next) => {
+  try {
+    const found = await findItem(req);
+    return found ? success(res, found.row) : error(res, 'Item not found', 404);
+  } catch (err) { return next(err); }
+};
 exports.create = async (req, res, next) => {
   try {
     const { created } = require('../utils/response');
@@ -48,8 +43,24 @@ exports.create = async (req, res, next) => {
     next(err);
   }
 };
-exports.update = base.update;
-exports.remove = base.remove;
+exports.update = async (req, res, next) => {
+  try {
+    const found = await findItem(req);
+    if (!found) return error(res, 'Item not found', 404);
+    const changes = { ...req.body };
+    if (found.ctx.isolated) delete changes.hostel_id;
+    await found.row.update(changes);
+    return success(res, found.row, 'Updated successfully');
+  } catch (err) { return next(err); }
+};
+exports.remove = async (req, res, next) => {
+  try {
+    const found = await findItem(req);
+    if (!found) return error(res, 'Item not found', 404);
+    await found.row.destroy();
+    return success(res, null, 'Deleted successfully');
+  } catch (err) { return next(err); }
+};
 
 exports.adjustStock = async (req, res, next) => {
   try {
@@ -57,8 +68,14 @@ exports.adjustStock = async (req, res, next) => {
     const item = found?.row;
     if (!item) return require('../utils/response').error(res, 'Item not found', 404);
 
-    const { type, quantity, remarks } = req.body;
-    const prevQty = item.quantity;
+    const { type, remarks } = req.body;
+    const quantity = Number(req.body.quantity);
+    if (!['in', 'out', 'damage', 'adjustment'].includes(type)) return error(res, 'Choose what changed', 422);
+    if (!Number.isInteger(quantity) || quantity < 0 || (quantity === 0 && type !== 'adjustment')) {
+      return error(res, 'Enter a whole number for the quantity', 422);
+    }
+    const prevQty = Number(item.quantity) || 0;
+    if (['out', 'damage'].includes(type) && quantity > prevQty) return error(res, `Only ${prevQty} in stock`, 422);
     let newQty = prevQty;
 
     if (type === 'in') newQty += quantity;

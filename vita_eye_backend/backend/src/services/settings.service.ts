@@ -32,6 +32,7 @@ function applyPlatformPolicy(settings: AppSettings, tenant: TenantInfo | null): 
   if (!f.has('unknownAlerts')) {
     s.notifications.unknownAlerts = false;
     s.notifications.uncertainAlerts = false;
+    s.notifications.suspendedAlerts = false;
   }
   if (!f.has('notifications')) s.notifications.channels.inApp = false;
   if (!f.has('emailAlerts')) s.notifications.channels.email = false;

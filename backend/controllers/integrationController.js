@@ -218,40 +218,21 @@ exports.tenants = async (req, res, next) => {
   }
 };
 
-/** The person at this PG behind a mobile: `{ mobile, email, residentId, staffId }`, or null. */
+/** The person at this PG behind a mobile: `{ residentId, staffId }`, or null. */
 const personByMobile = async (hostel, raw) => {
   const mobile = mobileDigits(raw);
   if (!mobile) return null;
   const users = (await User.findAll({
-    where: { phone: { [Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone', 'email'], limit: 50,
+    where: { phone: { [Op.like]: `%${mobile}%` } }, attributes: ['id', 'phone'], limit: 50,
   })).filter((user) => mobileDigits(user.phone) === mobile);
   const rows = users.length ? await loadTenants(hostel, { user_id: { [Op.in]: users.map((user) => user.id) } }, 5) : [];
   const resident = rows.find((row) => mobileDigits(row.mobile) === mobile) || null;
   const staff = await staffEye.staffByMobile(hostel, mobile);
   if (!resident && !staff) return null;
   return {
-    mobile,
-    email: resident && users.length === 1 ? users[0].email || null : null,
     residentId: resident?.stayTenantId || null,
     staffId: staff?.stayStaffId || null,
   };
-};
-
-exports.sendEnrollOtp = async (req, res, next) => {
-  try {
-    const hostel = await findHostel(req.params.code);
-    if (!hostel) return unknownCode(res);
-    const otp = String(req.body?.otp || '');
-    if (!/^\d{6}$/.test(otp)) return linkError(res, 'A 6-digit code is required', 422, 'otp_required');
-    const person = await personByMobile(hostel, req.body?.mobile);
-    if (!person) return success(res, { registered: false, sent: false });
-    const sent = await require('../services/eyeEnrollOtp').deliverEnrollOtp({
-      hostelName: hostel.name, mobile: person.mobile, email: person.email, otp,
-    });
-    return success(res, { registered: true, sent });
-  } catch (err) {
-    next(err);
-  }
 };
 
 /** Vita Eye erased this person's face, so the copy kept here goes too. */

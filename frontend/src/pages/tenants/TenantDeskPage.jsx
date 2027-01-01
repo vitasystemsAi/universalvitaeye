@@ -15,6 +15,7 @@ import MeetingRoomOutlinedIcon from '@mui/icons-material/MeetingRoomOutlined';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import FingerprintIcon from '@mui/icons-material/Fingerprint';
+import FaceIcon from '@mui/icons-material/Face';
 import SyncIcon from '@mui/icons-material/Sync';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -30,6 +31,7 @@ import CollectStayDialog from './CollectStayDialog';
 import { invoiceName, isWaived, waivedNote } from '../rent/oldDues';
 import PendingDues from '../rent/PendingDues';
 import { printRentInvoice } from '../../utils/printRentInvoice';
+import FaceEnrollDialog from '../../components/vitaeye/FaceEnrollDialog';
 import ExtendAccessDialog from '../../components/gate/ExtendAccessDialog';
 
 const cardSx = { p: 2, border: '1px solid #E6E8EF', borderRadius: 3, bgcolor: '#fff', height: '100%' };
@@ -83,6 +85,7 @@ const TenantDeskPage = () => {
   const [changeBed, setChangeBed] = useState(false);
   const [rejoin, setRejoin] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
+  const [faceOpen, setFaceOpen] = useState(false);
   const [extendOpen, setExtendOpen] = useState(false);
   const [openDay, setOpenDay] = useState('');
   const [visibleDays, setVisibleDays] = useState(5);
@@ -223,6 +226,9 @@ const TenantDeskPage = () => {
               Record Payment
             </Button>
             <Button variant="outlined" startIcon={<EditOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => navigate(withDemo(`/tenants/${id}/edit?hostelId=${tenant.hostel_id || ''}&source=${tenant.source || 'branch'}`))}>Edit Profile</Button>
+            {!['inactive', 'moved_out'].includes(tenant.status) && (
+              <Button variant="outlined" startIcon={<FaceIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setFaceOpen(true)}>{log?.vita_eye?.enrolled ? 'View Face' : 'Enroll Face'}</Button>
+            )}
             {!['inactive', 'moved_out'].includes(tenant.status) && (
               <Button variant="outlined" startIcon={<MeetingRoomOutlinedIcon />} sx={{ textTransform: 'none', borderRadius: 2 }} onClick={() => setChangeBed(true)}>Change Bed</Button>
             )}
@@ -597,6 +603,7 @@ const TenantDeskPage = () => {
       </Paper>
 
       <ChangeBedDialog tenant={changeBed ? tenant : null} open={changeBed} onClose={() => setChangeBed(false)} onDone={load} />
+      <FaceEnrollDialog path={faceOpen ? `/tenants/${tenant.id}/face-enrollment?hostelId=${tenant.hostel_id || ''}&source=${tenant.source || 'branch'}` : ''} bioId={tenant.bio_id} onClose={() => { setFaceOpen(false); load(); }} />
       <CollectStayDialog tenant={tenant} payments={payments} open={collectOpen} onClose={() => setCollectOpen(false)} onDone={load} />
       <ExtendAccessDialog
         open={extendOpen}

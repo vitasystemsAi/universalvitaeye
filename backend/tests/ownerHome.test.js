@@ -18,4 +18,25 @@ describe('BIC-090 owner home', () => {
     expect(typeof row.occupancy_rate).toBe('number');
     expect(typeof row.outstanding).toBe('number');
   });
+
+  test('the dashboard still opens when the saved summary table or one PG cannot be read', async () => {
+    const { OccupancySnapshot, Room } = require('../models');
+    const get = async (path) => request(app).get(`/api/dashboard/owner${path}`).set(auth(await login(fx().owner.email, PASSWORD)));
+    const broken = () => Promise.reject(new Error('table is missing'));
+    const spies = [jest.spyOn(OccupancySnapshot, 'upsert').mockImplementation(broken), jest.spyOn(OccupancySnapshot, 'findOne').mockImplementation(broken)];
+    try {
+      const saved = await get('');
+      expect([saved.status, saved.body.data.unavailable]).toEqual([200, []]);
+      expect(saved.body.data.stats.vacantBeds).toBeGreaterThan(0);
+
+      spies.push(jest.spyOn(Room, 'findAll').mockImplementation(broken));
+      for (const path of ['', '/home']) {
+        const res = await get(path);
+        expect(res.status).toBe(200);
+        expect(res.body.data.unavailable).toContain(fx().hostel.name);
+      }
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  });
 });

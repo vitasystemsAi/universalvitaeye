@@ -34,6 +34,12 @@ const canAccessHostel = async (req, hostel) => {
   return true;
 };
 
+/** PGs without their own database share the room table, so the lookup must name the PG. */
+const roomIn = (ctx, roomId, include) => ctx.models.Room.findOne({
+  where: { id: Number(roomId) || 0, ...(ctx.isolated ? {} : { hostel_id: ctx.hostel?.id || 0 }) },
+  include: include(ctx.models),
+});
+
 /** Load a room from the right database (branch DB when hostelId is given). */
 const resolveRoom = async (req, roomId, include = () => []) => {
   const hostelId = Number(req.query.hostelId || req.body?.hostel_id) || null;
@@ -41,7 +47,7 @@ const resolveRoom = async (req, roomId, include = () => []) => {
     const ctx = await getModelsForHostel(hostelId);
     if (!ctx.hostel) return { status: 404, message: 'Hostel not found' };
     if (!(await canAccessHostel(req, ctx.hostel))) return { status: 403, message: 'Forbidden' };
-    const room = await ctx.models.Room.findByPk(roomId, { include: include(ctx.models) });
+    const room = await roomIn(ctx, roomId, include);
     if (room) return { ctx, room, hostel: ctx.hostel };
     if (ctx.isolated) {
       // Rooms created before the branch got its own database still live in the master DB
@@ -53,7 +59,7 @@ const resolveRoom = async (req, roomId, include = () => []) => {
   const { contextsFor } = require('../helpers/deskDb');
   const contexts = await contextsFor(req);
   const { mapLimit } = require('../utils/mapLimit');
-  const found = await mapLimit(contexts, (ctx) => ctx.models.Room.findByPk(roomId, { include: include(ctx.models) }));
+  const found = await mapLimit(contexts, (ctx) => roomIn(ctx, roomId, include));
   for (const [index, ctx] of contexts.entries()) {
     const branchRoom = found[index];
     if (branchRoom) {
@@ -65,7 +71,7 @@ const resolveRoom = async (req, roomId, include = () => []) => {
   const room = await Room.findByPk(roomId, { include: include(masterDb) });
   if (!room) return { status: 404, message: 'Room not found' };
   const hostel = await Hostel.findByPk(room.hostel_id);
-  if (!(await canAccessHostel(req, hostel))) return { status: 403, message: 'Forbidden' };
+  if (!(await canAccessHostel(req, hostel))) return { status: 404, message: 'Room not found' };
   return { ctx: { models: masterDb, isolated: false, hostel }, room, hostel };
 };
 
@@ -761,8 +767,10 @@ exports.removeFloor = async (req, res, next) => {
 exports.getVacant = async (req, res, next) => {
   try {
     const hostelId = req.query.hostelId ? Number(req.query.hostelId) : null;
+    const mine = await require('../helpers/hostelAccess').hostelIdsFor(req);
 
     if (hostelId) {
+      if (mine && !mine.includes(hostelId)) return error(res, 'This PG is not yours', 403);
       const ctx = await getModelsForHostel(hostelId);
       if (!ctx.hostel) return error(res, 'Hostel not found', 404);
 
@@ -775,7 +783,7 @@ exports.getVacant = async (req, res, next) => {
       return success(res, rooms);
     }
 
-    const where = { status: 'vacant' };
+    const where = { status: 'vacant', ...(mine ? { hostel_id: mine.length ? mine : [0] } : {}) };
     if (req.query.floor) where.floor = req.query.floor;
     const rooms = await Room.findAll({
       where,
@@ -791,12 +799,14 @@ exports.getVacant = async (req, res, next) => {
   }
 };
 
+const ownRoom = async (req) => (await require('../helpers/deskDb').findOne(req, 'Room', req.params.id))?.row || null;
+
 exports.listAssets = async (req, res, next) => {
   try {
-    const room = await Room.findByPk(req.params.id);
+    const room = await ownRoom(req);
     if (!room) return error(res, 'Room not found', 404);
     const rows = await require('../models').RoomAsset.findAll({
-      where: { room_id: room.id },
+      where: { room_id: room.id, hostel_id: room.hostel_id },
       order: [['name', 'ASC']],
     });
     return success(res, rows);
@@ -805,7 +815,7 @@ exports.listAssets = async (req, res, next) => {
 
 exports.addAsset = async (req, res, next) => {
   try {
-    const room = await Room.findByPk(req.params.id);
+    const room = await ownRoom(req);
     if (!room) return error(res, 'Room not found', 404);
     const name = String(req.body.name || '').trim();
     if (!name) return error(res, 'name is required', 422);

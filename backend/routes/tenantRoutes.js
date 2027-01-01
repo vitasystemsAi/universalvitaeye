@@ -24,6 +24,7 @@ router.use(authenticate);
 router.get('/', authorize('super_admin', 'owner', 'supervisor'), tenantController.getAll);
 router.get('/:id/dues', authorize('super_admin', 'owner', 'supervisor'), tenantController.getDues);
 router.get('/:id/access-log', authorize('super_admin', 'owner', 'supervisor'), tenantController.getAccessLog);
+router.get('/:id/face-enrollment', authorize('super_admin', 'owner', 'supervisor'), tenantController.faceEnrollment);
 router.get('/:id/payments', authorize('super_admin', 'owner', 'supervisor'), tenantController.getPayments);
 router.get('/:id/deposit', authorize('owner', 'supervisor', 'tenant'), require('../controllers/depositLedgerController').get);
 router.post('/:id/deposit', authorize('owner', 'supervisor'), require('../controllers/depositLedgerController').post);

@@ -25,9 +25,13 @@ const findNotice = async (req) => {
   const { findOne } = require('../helpers/deskDb');
   const found = await findOne(req, 'Notice', req.params.id, req.query.hostelId || req.body?.hostel_id);
   if (found) return found.row;
-  return Notice.findByPk(req.params.id, {
+  const notice = await Notice.findByPk(req.params.id, {
     include: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
   });
+  if (!notice || !['owner', 'supervisor'].includes(req.user.role)) return notice;
+  // A notice for every PG belongs to whoever wrote it. One for a single PG belongs to that PG.
+  if (notice.hostel_id == null) return req.method === 'GET' || Number(notice.created_by) === Number(req.user.id) ? notice : null;
+  return (await require('../helpers/hostelAccess').guardHostelRecord(req, notice)).ok ? notice : null;
 };
 
 exports.getAll = async (req, res, next) => {
@@ -106,6 +110,8 @@ exports.getAll = async (req, res, next) => {
   }
 };
 
+exports.findNotice = findNotice;
+
 exports.getById = async (req, res, next) => {
   try {
     const notice = await findNotice(req);
@@ -138,6 +144,17 @@ exports.create = async (req, res, next) => {
     const ownedIds = await require('../helpers/hostelAccess').hostelIdsFor(req);
     let hostelId = req.body.hostel_id ? Number(req.body.hostel_id) : null;
     if (!hostelId && Array.isArray(ownedIds) && ownedIds.length === 1) hostelId = ownedIds[0];
+    if (!hostelId && Array.isArray(ownedIds)) {
+      if (!ownedIds.length) return error(res, 'Add a PG before you publish a notice', 422);
+      // "All" means each PG of this owner: tenants only read notices that carry their own PG.
+      const { modelsForHostel } = require('../helpers/deskDb');
+      const rows = [];
+      for (const id of ownedIds) {
+        const own = await modelsForHostel(id);
+        rows.push(await (own?.models?.Notice || Notice).create({ ...req.body, hostel_id: id, created_by: req.user.id }));
+      }
+      return created(res, rows[0]);
+    }
     const ctx = hostelId ? await require('../helpers/deskDb').modelsForHostel(hostelId) : null;
     const Model = ctx?.models?.Notice || Notice;
     const record = await Model.create({

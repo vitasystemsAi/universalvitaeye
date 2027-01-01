@@ -87,7 +87,7 @@ const ExpenseListPage = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.delete(`/expenses/${deleteTarget.id}`);
+      await api.delete(`/expenses/${deleteTarget.id}`, { params: { hostelId: deleteTarget.hostel_id } });
       enqueueSnackbar('Expense deleted', { variant: 'success' });
       setDeleteTarget(null);
       fetchExpenses();

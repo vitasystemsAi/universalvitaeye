@@ -619,8 +619,7 @@ exports.alerts = async (req, res, next) => {
 
 exports.myStanding = async (req, res, next) => {
   try {
-    const { getTenantProfile } = require('../helpers/tenantScope');
-    const profile = await getTenantProfile(req.user.id);
+    const profile = (await require('../helpers/deskRecord').locateTenant(req.user.id))?.tenant;
     if (!profile) return error(res, 'No resident profile for this account', 404);
     const hostel = await Hostel.findByPk(profile.hostel_id);
     if (!hostel) return error(res, 'PG not found', 404);

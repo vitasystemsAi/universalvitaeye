@@ -117,7 +117,7 @@ export const FEATURES = {
   },
   unknownAlerts: {
     label: 'Unknown person alerts',
-    description: 'Alert page and notifications for unknown or uncertain detections',
+    description: 'Alert page and notifications for unknown, uncertain or suspended detections',
     category: 'Detection',
     supported: true,
     legalNote: null,

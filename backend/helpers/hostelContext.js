@@ -45,4 +45,16 @@ const getModelsForHostels = async (ids) => {
   return mapLimit(list, (id) => getModelsForHostel(byId.get(Number(id)) || null));
 };
 
-module.exports = { getModelsForHostel, getModelsForHostels };
+/**
+ * True when the record belongs to this PG. PGs without their own database share tables,
+ * so a number sent by the browser can point at another owner's record.
+ */
+const inPg = (ctx, record) => Boolean(record) && (ctx.isolated || Number(record.hostel_id) === Number(ctx.hostel?.id));
+
+/** Same check for a bed, which belongs to a PG through its room. */
+const bedInPg = async (ctx, bed, transaction) => {
+  if (!bed || ctx.isolated) return Boolean(bed);
+  return inPg(ctx, await ctx.models.Room.findByPk(bed.room_id, { attributes: ['id', 'hostel_id'], transaction }));
+};
+
+module.exports = { getModelsForHostel, getModelsForHostels, inPg, bedInPg };

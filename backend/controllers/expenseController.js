@@ -1,26 +1,6 @@
+const fs = require('fs');
 const { Op } = require('sequelize');
-const { Expense, Hostel } = require('../models');
-const createCrudController = require('../utils/crudController');
-const { FinanceTransaction } = require('../models');
-const dayjs = require('dayjs');
-
-const base = createCrudController(Expense, {
-  includes: [{ model: Hostel, as: 'hostel', attributes: ['id', 'name'] }],
-  searchFields: ['description', 'vendor'],
-  sortFields: ['expense_date', 'amount', 'created_at'],
-  filterBuilder: (req) => {
-    const where = {};
-    const clause = require('../helpers/hostelAccess').hostelIdClause(req.pgHostelIds, req.query.hostelId);
-    if (clause !== undefined) where.hostel_id = clause;
-    if (req.query.category) where.category = req.query.category;
-    return where;
-  },
-  beforeCreate: async (req) => ({
-    ...req.body,
-    created_by: req.user.id,
-    bill_path: req.file ? `/uploads/expenses/${req.file.filename}` : null,
-  }),
-});
+const { error, success } = require('../utils/response');
 
 exports.getAll = async (req, res, next) => {
   const { liveHostelsFor, listPlain } = require('../services/liveScope');
@@ -45,8 +25,24 @@ exports.getAll = async (req, res, next) => {
   const page = pageRows(listed, req.query);
   return paginated(res, page.rows, page);
 };
-exports.getById = base.getById;
-exports.remove = base.remove;
+
+const findExpense = async (req) => (await require('../helpers/deskDb').findOne(req, 'Expense', req.params.id))?.row || null;
+
+exports.getById = async (req, res, next) => {
+  try {
+    const expense = await findExpense(req);
+    return expense ? success(res, expense) : error(res, 'Expense not found', 404);
+  } catch (err) { return next(err); }
+};
+
+exports.remove = async (req, res, next) => {
+  try {
+    const expense = await findExpense(req);
+    if (!expense) return error(res, 'Expense not found', 404);
+    await expense.destroy();
+    return success(res, null, 'Deleted successfully');
+  } catch (err) { return next(err); }
+};
 
 exports.create = async (req, res, next) => {
   try {
@@ -75,10 +71,17 @@ exports.create = async (req, res, next) => {
   }
 };
 
-exports.update = base.update;
-
-const fs = require('fs');
-const { error, success } = require('../utils/response');
+exports.update = async (req, res, next) => {
+  try {
+    const found = await require('../helpers/deskDb').findOne(req, 'Expense', req.params.id);
+    if (!found) return error(res, 'Expense not found', 404);
+    const changes = { ...req.body };
+    // A PG with its own database keeps its own expenses. They cannot move to another PG.
+    if (found.ctx.isolated) delete changes.hostel_id;
+    await found.row.update(changes);
+    return success(res, found.row, 'Updated successfully');
+  } catch (err) { return next(err); }
+};
 
 exports.scanBill = async (req, res, next) => {
   try {

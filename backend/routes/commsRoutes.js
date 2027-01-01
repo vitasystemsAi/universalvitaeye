@@ -3,6 +3,9 @@ const router = express.Router();
 const comms = require('../controllers/commsController');
 const authenticate = require('../middleware/auth');
 const { authorize } = require('../middleware/rbac');
+const { ownHostelOnly, ownRecord } = require('../helpers/recordAccess');
+
+const ownPost = ownRecord('CommunityPost', (req) => req.params.id, 'Post');
 
 router.use(authenticate);
 
@@ -19,8 +22,8 @@ router.post('/push', authorize('owner', 'supervisor'), comms.sendPush);
 
 router.post('/board', authorize('owner'), comms.setBoard);
 router.post('/posts', authorize('tenant', 'owner', 'staff'), comms.createPost);
-router.get('/posts', authorize('tenant', 'owner', 'staff', 'supervisor'), comms.listPosts);
-router.post('/posts/:id/report', authorize('tenant', 'owner', 'staff'), comms.reportPost);
-router.post('/posts/:id/hide', authorize('owner', 'supervisor'), comms.hidePost);
+router.get('/posts', authorize('tenant', 'owner', 'staff', 'supervisor'), ownHostelOnly, comms.listPosts);
+router.post('/posts/:id/report', authorize('tenant', 'owner', 'staff'), ownPost, comms.reportPost);
+router.post('/posts/:id/hide', authorize('owner', 'supervisor'), ownPost, comms.hidePost);
 
 module.exports = router;

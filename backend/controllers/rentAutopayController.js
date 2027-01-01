@@ -1,10 +1,11 @@
 const { success, error } = require('../utils/response');
 const rentAutopay = require('../services/rentAutopay');
-const { getTenantProfile } = require('../helpers/tenantScope');
+const { locateTenant } = require('../helpers/deskRecord');
+const { refuseIfSeparate } = require('../helpers/onlineRent');
 
 const status = async (req, res, next) => {
   try {
-    const tenant = await getTenantProfile(req.user.id);
+    const tenant = (await locateTenant(req.user.id))?.tenant;
     if (!tenant) return error(res, 'Tenant profile not found', 404);
     return success(res, rentAutopay.serialize(tenant));
   } catch (err) {
@@ -15,6 +16,7 @@ const status = async (req, res, next) => {
 
 const enable = async (req, res, next) => {
   try {
+    await refuseIfSeparate(req.user);
     const data = await rentAutopay.createMandate({
       user: req.user,
       maxAmount: req.body?.max_amount,
@@ -28,6 +30,7 @@ const enable = async (req, res, next) => {
 
 const revoke = async (req, res, next) => {
   try {
+    await refuseIfSeparate(req.user);
     const data = await rentAutopay.revokeMandate({ user: req.user });
     return success(res, data, data.message || 'Autopay revoked');
   } catch (err) {

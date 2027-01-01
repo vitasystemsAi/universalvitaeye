@@ -1,10 +1,8 @@
-/** The code for face self-registration goes to the mobile on file, and an erased face leaves Vita Stay too. */
-jest.mock('../services/smsService', () => ({ sendSms: jest.fn(async () => ({ success: true })), isConfigured: () => true }));
+/** Each resident has their own enrollment link, and an erased face leaves Vita Stay too. */
 const dayjs = require('dayjs');
-const { request, app } = require('./helpers/http');
+const { request, app, login, auth } = require('./helpers/http');
 const { PASSWORD } = require('./helpers/fixtures');
 const { hashPassword } = require('../helpers/password');
-const { sendSms } = require('../services/smsService');
 const db = require('../models');
 
 const KEY = 'test-vita-link-key';
@@ -37,16 +35,27 @@ afterAll(() => {
   if (previousKey === undefined) delete process.env.VITA_LINK_SECRET;
   else process.env.VITA_LINK_SECRET = previousKey;
 });
-beforeEach(() => sendSms.mockClear());
 
-test('the code goes only to a mobile registered at this PG', async () => {
-  await addTenant('9811200001', '1998-01-01');
-  expect((await call('/enroll-otp', { mobile: '9811200001', otp: '123456' })).body.data).toEqual({ registered: true, sent: true });
-  expect(sendSms).toHaveBeenCalledWith({ to: '9811200001', text: expect.stringContaining('123456') });
-  sendSms.mockClear();
-  expect((await call('/enroll-otp', { mobile: '9811299999', otp: '123456' })).body.data).toEqual({ registered: false, sent: false });
-  expect(sendSms).not.toHaveBeenCalled();
-  expect((await call('/enroll-otp', { mobile: '9811200001', otp: 'hello' })).status).toBe(422);
+test('the owner gets one resident their own link, and no code route is left', async () => {
+  const token = await login(global.__erp.owner.email, PASSWORD);
+  const tenant = await addTenant('9811200001', '1998-01-01');
+  const info = async () => (await request(app).get(`/api/tenants/${tenant.id}/face-enrollment`).query({ hostelId: hostel.id }).set(auth(token))).body.data;
+  const mine = await info();
+  expect(mine).toMatchObject({ name: 'Ten Ant', mobile: '9811200001', blocked_reason: null, link_code: hostel.eye_link_code, vita_eye: { enrolled: false } });
+  expect(mine.invite).toMatch(/^9811200001\.\d{10}\.[\w-]{43}$/);
+  expect((await call('/enroll-otp', { mobile: '9811200001', otp: '123456' })).status).toBe(404);
+  await tenant.update({ status: 'inactive' });
+  expect(await info()).toMatchObject({ link_code: null, invite: null, blocked_reason: expect.stringMatching(/current residents/) });
+});
+
+test('another owner cannot get the link', async () => {
+  const tenant = await addTenant('9811200006', '1998-01-01');
+  await db.User.create({
+    email: 'outsider@eye-link.test', password: await hashPassword(PASSWORD), first_name: 'Out', last_name: 'Sider', role: 'owner', is_active: true, email_verified: true,
+  });
+  const res = await request(app).get(`/api/tenants/${tenant.id}/face-enrollment`).query({ hostelId: hostel.id }).set(auth(await login('outsider@eye-link.test', PASSWORD)));
+  expect([403, 404]).toContain(res.status);
+  expect(JSON.stringify(res.body)).not.toContain('invite');
 });
 
 test('Vita Eye learns whether someone is under 18, not their date of birth', async () => {

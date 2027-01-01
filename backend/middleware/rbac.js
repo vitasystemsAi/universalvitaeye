@@ -11,7 +11,8 @@ const authorize = (...roles) => {
     if (req.user.role === 'staff' && roles.includes('supervisor')) {
       const { Staff } = require('../models');
       const staff = await Staff.findOne({ where: { user_id: req.user.id }, attributes: ['allowed_pages'] });
-      if (staff && Array.isArray(staff.allowed_pages) && staff.allowed_pages.length > 0) {
+      const pages = Array.isArray(staff?.allowed_pages) ? staff.allowed_pages : [];
+      if (require('../helpers/staffPages').staffMayUse(req, pages)) {
         return next();
       }
     }

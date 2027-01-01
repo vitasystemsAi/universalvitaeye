@@ -13,7 +13,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, errorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDate } from '@/lib/format';
-import { useApi, useDebounced } from '@/lib/hooks';
+import { useApi, useDebounced, useInterval } from '@/lib/hooks';
 import type { Person, PersonStatus } from '@/lib/types';
 
 type Tab = PersonStatus;
@@ -65,6 +65,8 @@ function PersonsView() {
   const [deleteText, setDeleteText] = useState('');
   const q = useDebounced(search);
   const { data, meta, loading, error, reload } = useApi<Person[]>('/persons', { search: q, status: tab, enrollmentStatus: enrollment, page, pageSize: 20 });
+  // People register from their own phones, so new faces appear without a reload.
+  useInterval(() => { if (!document.hidden) void reload(); }, 15_000);
   const manage = can('persons:manage');
   const remove = can('persons:delete');
 

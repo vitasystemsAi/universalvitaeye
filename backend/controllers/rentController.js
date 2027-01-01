@@ -399,7 +399,8 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const tenant = await Tenant.findByPk(req.body.tenant_id);
-    if (!tenant) return error(res, 'Tenant not found', 404);
+    const access = await require('../helpers/hostelAccess').guardHostelRecord(req, tenant, 'Tenant');
+    if (!access.ok) return error(res, access.message, access.status);
 
     const total = parseFloat(req.body.amount || 0)
       + parseFloat(req.body.penalty_amount || 0)
@@ -441,7 +442,8 @@ exports.create = async (req, res, next) => {
 exports.setLines = async (req, res, next) => {
   try {
     const payment = await RentPayment.findByPk(req.params.id);
-    if (!payment) return error(res, 'Payment not found', 404);
+    const access = await require('../helpers/hostelAccess').guardHostelRecord(req, payment, 'Payment');
+    if (!access.ok) return error(res, access.message, access.status);
     if (!UNPAID_STATUSES.includes(payment.status)) {
       return error(res, 'Only unpaid invoices can change line items', 422);
     }
@@ -464,7 +466,7 @@ exports.recordCharge = async (req, res, next) => {
   const ctx = await getModelsForHostel(hostelId);
   if (!ctx.hostel) return error(res, 'Hostel not found', 404);
   const tenant = await ctx.models.Tenant.findByPk(tenantId);
-  if (!tenant) return error(res, 'Tenant not found', 404);
+  if (!require('../helpers/hostelContext').inPg(ctx, tenant)) return error(res, 'Tenant not found', 404);
   const amount = round2(req.body.amount);
   if (!(amount > 0)) return error(res, 'Amount must be greater than 0', 400);
   const paidNow = req.body.paid_amount === undefined || req.body.paid_amount === ''
@@ -561,7 +563,7 @@ exports.collectStay = async (req, res, next) => {
   const ctx = await getModelsForHostel(hostelId);
   if (!ctx.hostel) return error(res, 'Hostel not found', 404);
   const tenant = await ctx.models.Tenant.findByPk(tenantId);
-  if (!tenant) return error(res, 'Tenant not found', 404);
+  if (!require('../helpers/hostelContext').inPg(ctx, tenant)) return error(res, 'Tenant not found', 404);
 
   const t = await ctx.sequelize.transaction();
   try {
@@ -1241,7 +1243,7 @@ exports.exportExcel = async (req, res, next) => {
 exports.getPending = async (req, res, next) => {
   try {
     const where = { status: { [Op.in]: ['pending', 'partial', 'overdue'] } };
-    if (req.query.hostelId) where.hostel_id = req.query.hostelId;
+    await require('../helpers/hostelAccess').applyHostelScope(req, where);
 
     const payments = await RentPayment.findAll({
       where,

@@ -9,29 +9,28 @@ import { eyeEnrollUrl, eyeUrlMissing, qrDataUrl } from '../../utils/eyeEnroll';
 const POLL_MS = 5000;
 
 /**
- * Face enrollment for one staff member, using the mobile on their record. It is the same Vita Eye
- * page tenants use. The dialog keeps checking, so it turns green as soon as the face is saved.
+ * One tenant's or staff member's own face-enrollment QR. `path` is their face-enrollment address in
+ * the API. The dialog keeps checking, so it turns green as soon as the face is saved.
  */
-export default function StaffFaceDialog({ staff, onClose, onEnrolled }) {
+export default function FaceEnrollDialog({ path, bioId, onClose, onEnrolled }) {
   const { enqueueSnackbar } = useSnackbar();
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [qr, setQr] = useState('');
   const wasEnrolled = useRef(null);
-  const staffId = staff?.id;
 
   const load = useCallback(async () => {
-    const data = extractData(await api.get(`/staff/${staffId}/face-enrollment`));
+    const data = extractData(await api.get(path));
     if (wasEnrolled.current === false && data.vita_eye.enrolled) {
       enqueueSnackbar(`${data.name}'s face is registered`, { variant: 'success' });
       onEnrolled?.();
     }
     wasEnrolled.current = data.vita_eye.enrolled;
     return data;
-  }, [staffId, enqueueSnackbar, onEnrolled]);
+  }, [path, enqueueSnackbar, onEnrolled]);
 
   useEffect(() => {
-    if (!staffId) return undefined;
+    if (!path) return undefined;
     let stopped = false;
     let timer = null;
     wasEnrolled.current = null;
@@ -55,10 +54,10 @@ export default function StaffFaceDialog({ staff, onClose, onEnrolled }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [staffId, load]);
+  }, [path, load]);
 
   const enrolled = Boolean(info?.vita_eye.enrolled);
-  const url = info?.link_code ? eyeEnrollUrl(info.link_code, info.mobile) : '';
+  const url = eyeEnrollUrl(info?.link_code, info?.invite);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,10 +75,8 @@ export default function StaffFaceDialog({ staff, onClose, onEnrolled }) {
     }
   };
 
-  const bioId = staff?.bio_id;
-
   return (
-    <Dialog open={Boolean(staff)} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+    <Dialog open={Boolean(path)} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
       <DialogTitle>Face enrollment</DialogTitle>
       <DialogContent>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -94,12 +91,12 @@ export default function StaffFaceDialog({ staff, onClose, onEnrolled }) {
               <Chip size="small" color={enrolled ? 'success' : 'default'} label={enrolled ? 'Enrolled' : 'Not enrolled'} />
             </Box>
             {enrolled && (
-              <Alert severity="success">{info.vita_eye.face_count} face photos are saved in Vita Eye. Nothing more to do.</Alert>
+              <Alert severity="success">{info.vita_eye.face_count} face photos are saved. They are listed in Vita Eye under Face Registration.</Alert>
             )}
             {!enrolled && info.blocked_reason && <Alert severity="warning">{info.blocked_reason}</Alert>}
             {!enrolled && !info.blocked_reason && !info.link_code && (
               <Alert severity="info">
-                Ask them to scan the enrollment QR at the desk and enter {info.mobile}. Only the PG owner can open the link from here.
+                Only the PG owner can open this person&apos;s enrollment QR.
               </Alert>
             )}
             {!enrolled && info.link_code && eyeUrlMissing && (
@@ -116,8 +113,8 @@ export default function StaffFaceDialog({ staff, onClose, onEnrolled }) {
                   />
                 )}
                 <Typography variant="body2" color="text.secondary" sx={{ my: 1.5, textAlign: 'left' }}>
-                  They scan this with their phone. Their mobile is already filled in. They confirm their name, capture
-                  straight, left and right, tick consent and finish. This window updates on its own.
+                  This QR is only for {info.name}. They scan it, or open the link you send them, then agree, take the
+                  face photos and finish. It works for at least 24 hours, and this window updates on its own.
                 </Typography>
                 <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center' }}>
                   <Button size="small" variant="outlined" onClick={copy}>Copy link</Button>

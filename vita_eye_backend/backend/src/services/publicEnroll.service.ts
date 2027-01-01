@@ -3,7 +3,7 @@ import type { AuthContext } from '../types/auth';
 import { MAX_ENROLL_FACES, REQUIRED_POSES } from '../utils/enrollPose';
 import { AppError } from '../utils/errors';
 import { requestDeletion } from './deletionRequest.service';
-import { requestEnrollOtp, verifiedMobile, verifyEnrollOtp } from './enrollAccess.service';
+import { acceptEnrollInvite, verifiedMobile } from './enrollAccess.service';
 import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
 import { LINK_CODE, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { createPerson, enroll, type EnrollFile } from './persons.service';
@@ -65,11 +65,6 @@ export async function publicEnrollInfo(code: string) {
   };
 }
 
-export async function sendPublicEnrollOtp(code: string, mobile: string) {
-  await resolvePublicEnrollOrg(code);
-  return requestEnrollOtp(code, mobile);
-}
-
 const POLICY_TTL_MS = 60_000;
 const policyCache = new Map<string, { at: number; policy: RecognitionPolicy }>();
 
@@ -99,9 +94,10 @@ async function stayTenantForMobile(code: string, mobileRaw: string) {
   return { mobile, tenant };
 }
 
-export async function verifyPublicTenant(code: string, mobileRaw: string, otp: string) {
+/** Opens one person's own link. Their name and mobile come from Vita Stay. */
+export async function openPublicInvite(code: string, invite: string) {
   const org = await resolvePublicEnrollOrg(code);
-  const { mobile: checked, token } = await verifyEnrollOtp(code, mobileRaw, otp);
+  const { mobile: checked, token } = await acceptEnrollInvite(code, invite);
   const { mobile, tenant } = await stayTenantForMobile(code, checked);
   return runInTenant(org.organizationId, async () => {
     const person = await RegisteredPerson.findOne({
@@ -159,7 +155,7 @@ export async function submitPublicEnroll(
       ctx,
       person.id,
       files,
-      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}:otp:18+:notice-${ENROLL_NOTICE_VERSION}`, replaceExisting: false, requireAngles: true },
+      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}:owner-link:18+:notice-${ENROLL_NOTICE_VERSION}`, replaceExisting: false, requireAngles: true },
       ip,
     );
     return {
