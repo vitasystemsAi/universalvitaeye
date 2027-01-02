@@ -16,14 +16,10 @@ vi.mock('./settings.service', () => ({ getSettings: vi.fn() }));
 vi.mock('./ai.client', () => ({ policyFrom: vi.fn() }));
 vi.mock('./vitaStayLink', () => ({ lookupStayHostel: async () => ({ name: 'PG' }), fetchStayTenantByMobile: async () => h.stay }));
 vi.mock('./deletionRequest.service', () => ({ requestDeletion: vi.fn() }));
-vi.mock('./enrollAccess.service', () => ({
-  acceptEnrollInvite: async () => ({ mobile: '9000000001', token: 'tok' }),
-  verifiedMobile: async () => '9000000001',
-}));
 vi.mock('./faceErase.service', () => ({ eraseFaceIfLeft: h.erase }));
 vi.mock('./persons.service', () => ({ createPerson: h.create, enroll: h.enroll }));
 
-import { openPublicInvite, submitPublicEnroll } from './publicEnroll.service';
+import { lookupPublicTenant, submitPublicEnroll } from './publicEnroll.service';
 import { applyStayEvent } from './vitaStayEvents';
 import { isStaffPlace, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 
@@ -55,8 +51,8 @@ describe('staff self-enrollment', () => {
   });
 
   it('confirms who they are, then registers them as staff', async () => {
-    expect(await openPublicInvite('123456789012', 'link')).toMatchObject({ name: 'Ravi', personType: 'staff', role: 'Cook', alreadyEnrolled: false });
-    expect(await submitPublicEnroll('123456789012', 'tok', files, null)).toMatchObject({ enrolled: true, accepted: 3 });
+    expect(await lookupPublicTenant('123456789012', '9000000001')).toMatchObject({ name: 'Ravi', personType: 'staff', role: 'Cook', alreadyEnrolled: false });
+    expect(await submitPublicEnroll('123456789012', '9000000001', files, null)).toMatchObject({ enrolled: true, accepted: 3 });
     expect(h.create.mock.calls[0][1]).toEqual({ personName: 'Ravi', referenceId: '9000000001', department: 'Staff · Cook' });
     expect(h.enroll.mock.calls[0][3].consentReference).toMatch(/^staff-self-enroll:9000000001:/);
   });

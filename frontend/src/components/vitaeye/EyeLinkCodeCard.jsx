@@ -30,7 +30,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
       const next = extractData(res)?.eye_link_code;
       if (next) onRegenerated?.(next);
       setConfirmOpen(false);
-      enqueueSnackbar('New Vita Eye link code issued. Show people a new enrollment QR.', { variant: 'success' });
+      enqueueSnackbar('New Vita Eye link code issued. Print the enrollment QR again.', { variant: 'success' });
     } catch (err) {
       enqueueSnackbar(getErrorMessage(err), { variant: 'error' });
     } finally {
@@ -49,7 +49,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
       )}
       {!compact && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Regenerating this code updates Vita Eye automatically. Enrollment links already sent stop working after a regenerate.
+          Regenerating this code updates Vita Eye automatically. The printed enrollment QR stops working, so print it again.
         </Typography>
       )}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: compact ? 0 : 1 }}>
@@ -74,7 +74,7 @@ export default function EyeLinkCodeCard({ hostelId, code, onRegenerated, compact
         <DialogTitle>Issue a new link code?</DialogTitle>
         <DialogContent>
           <Typography variant="body2">
-            The current code and every enrollment link already sent will stop working. Vita Eye will receive the new code automatically.
+            The current code and the printed enrollment QR will stop working. Vita Eye will receive the new code automatically.
           </Typography>
         </DialogContent>
         <DialogActions>

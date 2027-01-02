@@ -42,7 +42,7 @@ export default function PrivacyPage() {
       <h2 id="your-rights">Your choices and rights</h2>
       <ul>
         <li><strong>Refuse:</strong> giving your face is your choice. Ask the hostel office for another way to enter.</li>
-        <li><strong>Withdraw consent or delete:</strong> open your own enrollment link from the hostel office, and choose &quot;Ask to delete my face data&quot;. You can also ask the hostel office or email us.</li>
+        <li><strong>Withdraw consent or delete:</strong> scan the hostel enrollment QR, enter your mobile, and choose &quot;Ask to delete my face data&quot;. You can also ask the hostel office or email us.</li>
         <li><strong>See or correct:</strong> ask the hostel office or email us for a copy of your data or to correct it.</li>
       </ul>
 

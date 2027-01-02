@@ -18,20 +18,13 @@ vi.mock('../models', () => ({
 }));
 vi.mock('./audit.service', () => ({ audit: h.audit }));
 vi.mock('./notifications.service', () => ({ notifyPrivacyAdmins: h.notify }));
-vi.mock('./enrollAccess.service', () => ({
-  acceptEnrollInvite: async () => ({ mobile: '9876543210', token: 'tok' }),
-  verifiedMobile: async (_code: string, token: string) => {
-    if (token !== 'tok') throw Object.assign(new Error('expired'), { code: 'ENROLL_SESSION_EXPIRED' });
-    return '9876543210';
-  },
-}));
 vi.mock('./vitaStayLink', () => ({ lookupStayHostel: async () => ({ name: 'Test PG' }), fetchStayTenantByMobile: async () => h.tenant }));
 vi.mock('./persons.service', () => ({ enroll: h.enroll, createPerson: h.createPerson }));
 vi.mock('./tenancy.service', () => ({ runInTenant: (_id: string, fn: () => unknown) => fn() }));
 vi.mock('./ai.client', () => ({ policyFrom: vi.fn() }));
 vi.mock('./settings.service', () => ({ getSettings: vi.fn() }));
 
-import { requestPublicDeletion, submitPublicEnroll, openPublicInvite } from './publicEnroll.service';
+import { requestPublicDeletion, submitPublicEnroll, lookupPublicTenant } from './publicEnroll.service';
 
 const CODE = '123456789012';
 const files = ['straight', 'left', 'right'].map((pose) => ({ buffer: Buffer.from(pose), mimetype: 'image/jpeg', originalname: pose, pose })) as never;
@@ -45,23 +38,23 @@ beforeEach(() => {
 });
 
 describe('self-enrollment', () => {
-  it('needs a verified mobile', async () => {
-    expect(await codeOf(submitPublicEnroll(CODE, 'nope', files, null))).toBe('ENROLL_SESSION_EXPIRED');
+  it('needs a valid mobile', async () => {
+    expect(await codeOf(submitPublicEnroll(CODE, 'nope', files, null))).toBe('VALIDATION_ERROR');
     expect(h.enroll).not.toHaveBeenCalled();
   });
 
   it('stores nothing for someone under 18', async () => {
     h.tenant.isMinor = true;
-    expect(await openPublicInvite(CODE, 'link')).toMatchObject({ isMinor: true });
-    expect(await codeOf(submitPublicEnroll(CODE, 'tok', files, null))).toBe('GUARDIAN_CONSENT_REQUIRED');
+    expect(await lookupPublicTenant(CODE, '9876543210')).toMatchObject({ isMinor: true });
+    expect(await codeOf(submitPublicEnroll(CODE, '9876543210', files, null))).toBe('GUARDIAN_CONSENT_REQUIRED');
     expect(h.createPerson).not.toHaveBeenCalled();
     expect(h.enroll).not.toHaveBeenCalled();
   });
 
   it('enrolls an adult and records which notice they saw', async () => {
-    expect(await submitPublicEnroll(CODE, 'tok', files, null)).toMatchObject({ enrolled: true, accepted: 1 });
+    expect(await submitPublicEnroll(CODE, '9876543210', files, null)).toMatchObject({ enrolled: true, accepted: 1 });
     const consent = (h.enroll.mock.calls as unknown[][])[0][3] as { consentReference: string };
-    expect(consent.consentReference).toMatch(/^tenant-self-enroll:9876543210:owner-link:18\+:notice-/);
+    expect(consent.consentReference).toMatch(/^tenant-self-enroll:9876543210:18\+:notice-/);
   });
 });
 
@@ -72,14 +65,14 @@ describe('someone who left and came back', () => {
 
   it('enrolls again, with fresh consent', async () => {
     h.person = returning('INACTIVE', 'REVOKED');
-    expect(await submitPublicEnroll(CODE, 'tok', files, null)).toMatchObject({ enrolled: true });
+    expect(await submitPublicEnroll(CODE, '9876543210', files, null)).toMatchObject({ enrolled: true });
     expect(h.person).toMatchObject({ status: 'ACTIVE', department: '101' });
     expect(h.createPerson).not.toHaveBeenCalled();
   });
 
   it('does not let a suspended person back in this way', async () => {
     h.person = returning('SUSPENDED', 'REVOKED');
-    await expect(submitPublicEnroll(CODE, 'tok', files, null)).rejects.toThrow(/not active/);
+    await expect(submitPublicEnroll(CODE, '9876543210', files, null)).rejects.toThrow(/not active/);
     expect(h.enroll).not.toHaveBeenCalled();
   });
 });
@@ -89,26 +82,26 @@ describe('deletion request', () => {
 
   it('is saved and sent to the administrators once', async () => {
     h.person = enrolled;
-    expect(await requestPublicDeletion(CODE, 'tok', null)).toMatchObject({ alreadyRequested: false });
+    expect(await requestPublicDeletion(CODE, '9876543210', null)).toMatchObject({ alreadyRequested: false });
     expect(h.audit.mock.calls[0][0]).toMatchObject({ action: 'FACE_DELETION_REQUESTED', entityId: 'p1' });
     expect(h.notify).toHaveBeenCalledTimes(1);
     h.request = { createdAt: new Date() };
-    expect(await requestPublicDeletion(CODE, 'tok', null)).toMatchObject({ alreadyRequested: true });
+    expect(await requestPublicDeletion(CODE, '9876543210', null)).toMatchObject({ alreadyRequested: true });
     expect(h.audit).toHaveBeenCalledTimes(1);
   });
 
-  it('needs a verified mobile and a face on file', async () => {
+  it('needs a valid mobile and a face on file', async () => {
     h.person = enrolled;
-    expect(await codeOf(requestPublicDeletion(CODE, 'nope', null))).toBe('ENROLL_SESSION_EXPIRED');
+    expect(await codeOf(requestPublicDeletion(CODE, 'nope', null))).toBe('VALIDATION_ERROR');
     h.person = null;
-    expect(await codeOf(requestPublicDeletion(CODE, 'tok', null))).toBe('NO_FACE_ON_FILE');
+    expect(await codeOf(requestPublicDeletion(CODE, '9876543210', null))).toBe('NO_FACE_ON_FILE');
     expect(h.audit).not.toHaveBeenCalled();
   });
 
   it('does not claim success when the request was not saved', async () => {
     h.person = enrolled;
     h.audit.mockRejectedValueOnce(new Error('db down'));
-    await expect(requestPublicDeletion(CODE, 'tok', null)).rejects.toThrow('db down');
+    await expect(requestPublicDeletion(CODE, '9876543210', null)).rejects.toThrow('db down');
     expect(h.notify).not.toHaveBeenCalled();
   });
 });

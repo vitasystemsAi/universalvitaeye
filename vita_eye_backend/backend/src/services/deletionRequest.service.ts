@@ -41,7 +41,7 @@ export async function requestDeletion(organizationId: string, mobile: string, ip
   await notifyPrivacyAdmins(
     organizationId,
     'Face deletion requested',
-    `${person.personName}${person.department ? ` (${person.department})` : ''} asked for their face data to be deleted. Open the registration to delete it: ${env.PUBLIC_APP_URL.replace(/\/$/, '')}/persons/${person.id}`,
+    `${person.personName}${person.department ? ` (${person.department})` : ''} asked for their face data to be deleted, using only their mobile number. Check with them first, then open the registration to delete it: ${env.PUBLIC_APP_URL.replace(/\/$/, '')}/persons/${person.id}`,
   );
   return { requestedAt: new Date(), alreadyRequested: false };
 }

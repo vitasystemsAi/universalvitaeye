@@ -8,11 +8,10 @@ import { POSE_ORDER, posesField } from '../utils/enrollPose';
 import { poseTargetSchema } from '../validators/persons.validators';
 
 const codeParam = z.object({ code: z.string().regex(/^\d{12}$/) });
-const tokenField = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Scan your enrollment QR again');
-const inviteSchema = z.object({ invite: z.string().regex(/^\d{10}\.\d{10}\.[A-Za-z0-9_-]{43}$/, 'This enrollment link is not valid') });
-const deletionSchema = z.object({ token: tokenField });
+const mobileField = z.string().trim().min(10).max(20);
+const lookupSchema = z.object({ mobile: mobileField });
 const enrollBodySchema = z.object({
-  token: tokenField,
+  mobile: mobileField,
   consentConfirmed: z.enum(['true']).transform(() => true as const),
   adultConfirmed: z.enum(['true']).transform(() => true as const),
   poses: posesField,
@@ -23,16 +22,16 @@ export async function hostel(req: Request, res: Response) {
   ok(res, await publicEnroll.publicEnrollInfo(code));
 }
 
-export async function openInvite(req: Request, res: Response) {
+export async function lookup(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const { invite } = parse(inviteSchema, req.body);
-  ok(res, await publicEnroll.openPublicInvite(code, invite));
+  const { mobile } = parse(lookupSchema, req.body);
+  ok(res, await publicEnroll.lookupPublicTenant(code, mobile));
 }
 
 export async function requestDeletion(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const { token } = parse(deletionSchema, req.body);
-  ok(res, await publicEnroll.requestPublicDeletion(code, token, clientIp(req)));
+  const { mobile } = parse(lookupSchema, req.body);
+  ok(res, await publicEnroll.requestPublicDeletion(code, mobile, clientIp(req)));
 }
 
 export async function poseGuide(req: Request, res: Response) {
@@ -46,13 +45,13 @@ export async function poseGuide(req: Request, res: Response) {
 
 export async function enroll(req: Request, res: Response) {
   const { code } = parse(codeParam, req.params);
-  const { token, poses } = parse(enrollBodySchema, req.body);
+  const { mobile, poses } = parse(enrollBodySchema, req.body);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   ok(
     res,
     await publicEnroll.submitPublicEnroll(
       code,
-      token,
+      mobile,
       // A page opened before this release sends no poses; it captured them in the guided order.
       files.map((f, i) => ({ buffer: f.buffer, mimetype: f.mimetype, originalname: f.originalname, pose: poses ? poses[i] : POSE_ORDER[i] })),
       clientIp(req),

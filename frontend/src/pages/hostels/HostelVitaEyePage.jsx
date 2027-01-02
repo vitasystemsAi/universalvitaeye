@@ -10,9 +10,9 @@ import {
 import { useSnackbar } from 'notistack';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import EnrollLinkCard from '../../components/vitaeye/EnrollLinkCard';
+import EnrollQrCard from '../../components/vitaeye/EnrollQrCard';
 import EyeLinkCodeCard from '../../components/vitaeye/EyeLinkCodeCard';
-import VitaEyeLinkStatus, { linkIsLive } from '../../components/vitaeye/VitaEyeLinkStatus';
+import VitaEyeLinkStatus from '../../components/vitaeye/VitaEyeLinkStatus';
 import api, { extractData, extractPaginated, getErrorMessage } from '../../services/api';
 import { getMediaUrl } from '../../utils/constants';
 import useAuth from '../../hooks/useAuth';
@@ -45,7 +45,6 @@ const HostelVitaEyePage = () => {
   const [savingWatch, setSavingWatch] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [erasing, setErasing] = useState(false);
-  const [linkHealth, setLinkHealth] = useState(null);
 
   const load = useCallback(async () => {
     const eyeRes = await api.get(`/hostels/${id}/vita-eye`);
@@ -281,7 +280,7 @@ const HostelVitaEyePage = () => {
             Doors are not locked. Embeddings are not sold. Do not upload KYC.
           </Alert>
 
-          <VitaEyeLinkStatus hostelId={id} onHealth={setLinkHealth} />
+          <VitaEyeLinkStatus hostelId={id} />
 
           {(isOwner || isSuperAdmin) && /^\d{12}$/.test(hostel?.eye_link_code || '') && (
             <Card sx={{ mb: 2 }}>
@@ -293,13 +292,7 @@ const HostelVitaEyePage = () => {
                     onRegenerated={(next) => setHostel((prev) => (prev ? { ...prev, eye_link_code: next } : prev))}
                   />
                 </Box>
-                <EnrollLinkCard
-                  hostelId={id}
-                  residents={residents}
-                  staff={staffRows}
-                  linkLive={linkIsLive(linkHealth)}
-                  onEnrolled={load}
-                />
+                <EnrollQrCard code={hostel.eye_link_code} hostelName={hostel?.name} />
               </CardContent>
             </Card>
           )}

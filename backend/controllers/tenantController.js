@@ -1855,14 +1855,14 @@ exports.extendStay = async (req, res, next) => {
   }
 };
 
-/** One resident's own face-enrollment link. The link is shown to the owner only, the same as for staff. */
+/** Face enrollment for one resident, by the mobile on their record. The link code is shown to the owner only, the same as for staff. */
 exports.faceEnrollment = async (req, res, next) => {
   try {
     const located = await deskTenant(req);
     const hostel = located && await require('../models').Hostel.findByPk(located.ctx.hostel?.id || located.tenant.hostel_id);
     if (!hostel) return error(res, 'Tenant not found', 404);
     const showCode = ['owner', 'super_admin'].includes(req.user.role);
-    const { tenantEnrollmentInfo } = require('../services/eyeEnrollInvite');
+    const { tenantEnrollmentInfo } = require('../services/eyeEnrollLink');
     return success(res, await tenantEnrollmentInfo(hostel, located.ctx, located.tenant, { showCode }));
   } catch (err) {
     return next(err);

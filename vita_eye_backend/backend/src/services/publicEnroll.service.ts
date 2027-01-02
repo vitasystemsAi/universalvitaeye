@@ -3,7 +3,6 @@ import type { AuthContext } from '../types/auth';
 import { MAX_ENROLL_FACES, REQUIRED_POSES } from '../utils/enrollPose';
 import { AppError } from '../utils/errors';
 import { requestDeletion } from './deletionRequest.service';
-import { acceptEnrollInvite, verifiedMobile } from './enrollAccess.service';
 import { lookupStayHostel, fetchStayTenantByMobile } from './vitaStayLink';
 import { LINK_CODE, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { createPerson, enroll, type EnrollFile } from './persons.service';
@@ -94,11 +93,10 @@ async function stayTenantForMobile(code: string, mobileRaw: string) {
   return { mobile, tenant };
 }
 
-/** Opens one person's own link. Their name and mobile come from Vita Stay. */
-export async function openPublicInvite(code: string, invite: string) {
+/** Finds the tenant or staff member by the mobile they typed after scanning the hostel QR. */
+export async function lookupPublicTenant(code: string, mobileRaw: string) {
   const org = await resolvePublicEnrollOrg(code);
-  const { mobile: checked, token } = await acceptEnrollInvite(code, invite);
-  const { mobile, tenant } = await stayTenantForMobile(code, checked);
+  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
   return runInTenant(org.organizationId, async () => {
     const person = await RegisteredPerson.findOne({
       where: { organizationId: org.organizationId, referenceId: mobile },
@@ -114,14 +112,13 @@ export async function openPublicInvite(code: string, invite: string) {
       mobile,
       alreadyEnrolled,
       isMinor: tenant.isMinor ?? null,
-      token,
     };
   });
 }
 
 export async function submitPublicEnroll(
   code: string,
-  token: string,
+  mobileRaw: string,
   files: EnrollFile[],
   ip: string | null,
 ) {
@@ -129,7 +126,7 @@ export async function submitPublicEnroll(
     throw AppError.validation([{ path: 'images', message: 'Capture the straight, left and right face angles before finishing' }]);
   }
   const org = await resolvePublicEnrollOrg(code);
-  const { mobile, tenant } = await stayTenantForMobile(code, await verifiedMobile(code, token));
+  const { mobile, tenant } = await stayTenantForMobile(code, mobileRaw);
   if (tenant.isMinor) {
     throw new AppError(422, 'GUARDIAN_CONSENT_REQUIRED', 'You are under 18, so a parent or guardian must give consent. Ask them to come with you to the hostel office.');
   }
@@ -155,7 +152,7 @@ export async function submitPublicEnroll(
       ctx,
       person.id,
       files,
-      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}:owner-link:18+:notice-${ENROLL_NOTICE_VERSION}`, replaceExisting: false, requireAngles: true },
+      { legalBasis: 'CONSENT', consentReference: `${tenant.personType === 'staff' ? 'staff' : 'tenant'}-self-enroll:${mobile}:18+:notice-${ENROLL_NOTICE_VERSION}`, replaceExisting: false, requireAngles: true },
       ip,
     );
     return {
@@ -167,8 +164,8 @@ export async function submitPublicEnroll(
   });
 }
 
-export async function requestPublicDeletion(code: string, token: string, ip: string | null) {
+export async function requestPublicDeletion(code: string, mobileRaw: string, ip: string | null) {
   const org = await resolvePublicEnrollOrg(code);
-  const mobile = await verifiedMobile(code, token);
+  const { mobile } = await stayTenantForMobile(code, mobileRaw);
   return runInTenant(org.organizationId, () => requestDeletion(org.organizationId, mobile, ip));
 }

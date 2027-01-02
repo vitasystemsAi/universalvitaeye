@@ -176,7 +176,7 @@ const enrollmentInfo = async (hostel, staff, { showCode }) => {
     mobile,
     hostel_name: hostel.name,
     vita_eye: faceStatus(face),
-    ...await require('./eyeEnrollInvite').linkFor(hostel, mobile, { blocked, showCode }),
+    ...await require('./eyeEnrollLink').linkFor(hostel, { blocked, showCode }),
   };
 };
 

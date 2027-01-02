@@ -9,7 +9,7 @@ import { eyeEnrollUrl, eyeUrlMissing, qrDataUrl } from '../../utils/eyeEnroll';
 const POLL_MS = 5000;
 
 /**
- * One tenant's or staff member's own face-enrollment QR. `path` is their face-enrollment address in
+ * The hostel's face-enrollment QR with one tenant's or staff member's mobile filled in. `path` is their face-enrollment address in
  * the API. The dialog keeps checking, so it turns green as soon as the face is saved.
  */
 export default function FaceEnrollDialog({ path, bioId, onClose, onEnrolled }) {
@@ -57,7 +57,7 @@ export default function FaceEnrollDialog({ path, bioId, onClose, onEnrolled }) {
   }, [path, load]);
 
   const enrolled = Boolean(info?.vita_eye.enrolled);
-  const url = eyeEnrollUrl(info?.link_code, info?.invite);
+  const url = eyeEnrollUrl(info?.link_code, info?.mobile);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,7 +96,7 @@ export default function FaceEnrollDialog({ path, bioId, onClose, onEnrolled }) {
             {!enrolled && info.blocked_reason && <Alert severity="warning">{info.blocked_reason}</Alert>}
             {!enrolled && !info.blocked_reason && !info.link_code && (
               <Alert severity="info">
-                Only the PG owner can open this person&apos;s enrollment QR.
+                Ask them to scan the enrollment QR at the desk and enter {info.mobile}.
               </Alert>
             )}
             {!enrolled && info.link_code && eyeUrlMissing && (
@@ -113,8 +113,8 @@ export default function FaceEnrollDialog({ path, bioId, onClose, onEnrolled }) {
                   />
                 )}
                 <Typography variant="body2" color="text.secondary" sx={{ my: 1.5, textAlign: 'left' }}>
-                  This QR is only for {info.name}. They scan it, or open the link you send them, then agree, take the
-                  face photos and finish. It works for at least 24 hours, and this window updates on its own.
+                  They scan this with their phone. Their mobile is already filled in. They confirm their name, take the
+                  face photos and finish. The printed QR at the desk does the same. This window updates on its own.
                 </Typography>
                 <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center' }}>
                   <Button size="small" variant="outlined" onClick={copy}>Copy link</Button>

@@ -69,13 +69,13 @@ export const publicEnrollLimiter = rateLimit({
   handler,
 });
 
-/** Counts by address alone: a session is free to invent. */
-export const publicEnrollInviteLimiter = rateLimit({
+/** Counts by address alone, so nobody can try mobile after mobile to read names. */
+export const publicEnrollLookupLimiter = rateLimit({
   windowMs: 15 * 60_000,
   limit: 60,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  store: store('public-enroll-invite'),
+  store: store('public-enroll-lookup'),
   keyGenerator: (req) => enrollIp(req),
   handler,
 });

@@ -1,31 +1,15 @@
 /**
- * One person's own face-enrollment link. The signed-in owner vouches for the person, so there is no
- * code to send. Vita Eye checks the signature in enrollAccess.service.ts, and both sides must build
- * it the same way.
+ * Face enrollment from the Staff and Tenant pages. Everyone uses the hostel's one QR, which Vita Eye
+ * opens by link code. These pages only add the person's mobile to it.
  */
-const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { mobileDigits } = require('./eyeStanding');
 
-const STEP_SEC = 24 * 60 * 60;
-
-/** Good for 1 to 2 days. The time moves in steps, so the QR stays the same while the dialog refreshes. */
-const enrollInvite = (code, mobile, now = Date.now()) => {
-  const secret = String(process.env.VITA_LINK_SECRET || '').trim();
-  if (!secret || !code || !mobile) return null;
-  const expires = (Math.floor(now / 1000 / STEP_SEC) + 2) * STEP_SEC;
-  const signature = crypto.createHmac('sha256', secret).update(`enroll-invite:${code}:${mobile}:${expires}`).digest('base64url');
-  return `${mobile}.${expires}.${signature}`;
-};
-
-/** The link parts for the dialog, or why there is no link. Only the owner gets the link. */
-const linkFor = async (hostel, mobile, { blocked, showCode }) => {
-  let reason = blocked;
-  if (!reason && !String(process.env.VITA_LINK_SECRET || '').trim()) reason = 'The Vita Eye link is not set up on this server yet.';
-  if (reason || !showCode) return { blocked_reason: reason || null, link_code: null, invite: null };
+/** The hostel's enrollment code for the dialog, or why this person cannot enroll. Only the owner gets the code. */
+const linkFor = async (hostel, { blocked, showCode }) => {
+  if (blocked || !showCode) return { blocked_reason: blocked || null, link_code: null };
   await require('./eyeLinkCode').ensureEyeLinkCode(hostel);
-  const code = hostel.eye_link_code || null;
-  return { blocked_reason: null, link_code: code, invite: enrollInvite(code, mobile) };
+  return { blocked_reason: null, link_code: hostel.eye_link_code || null };
 };
 
 /** What the tenant pages need to start face enrollment for one resident. */
@@ -62,8 +46,8 @@ const tenantEnrollmentInfo = async (hostel, ctx, tenant, { showCode }) => {
     mobile,
     hostel_name: hostel.name,
     vita_eye: await gate.enrollmentStatusOf(hostel.id, tenant.id),
-    ...await linkFor(hostel, mobile, { blocked, showCode }),
+    ...await linkFor(hostel, { blocked, showCode }),
   };
 };
 
-module.exports = { enrollInvite, linkFor, tenantEnrollmentInfo };
+module.exports = { linkFor, tenantEnrollmentInfo };
