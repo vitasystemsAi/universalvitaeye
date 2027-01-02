@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { EnrollmentBadge, PersonStatusBadge } from '@/components/badges';
 import { EnrolledFaces } from '@/components/persons/EnrolledFaces';
+import { NotEnrolled } from '@/components/persons/NotEnrolled';
 import { PersonForm } from '@/components/persons/PersonForm';
 import { RequirePermission } from '@/components/RequirePermission';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorBanner, Input, LoadingBlock, Modal, PageHeader, Pagination, Select, Tabs } from '@/components/ui/primitives';
@@ -17,6 +18,7 @@ import { useApi, useDebounced, useInterval } from '@/lib/hooks';
 import type { Person, PersonStatus } from '@/lib/types';
 
 type Tab = PersonStatus;
+type View = Tab | 'NOT_ENROLLED';
 
 const TABS: Array<{ value: Tab; label: string }> = [
   { value: 'ACTIVE', label: 'Active' },
@@ -52,6 +54,8 @@ function PersonsView() {
   const { can, user } = useAuth();
   const tenant = user?.organization?.organizationType === 'HOSTEL';
   const notify = useToast();
+  const canListMissing = Boolean(tenant && user?.organization?.vitaStayLinked && can('persons:enroll'));
+  const [missing, setMissing] = useState(false);
   const searchParams = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get('search')?.trim() ?? '');
   const [tab, setTab] = useState<Tab>('ACTIVE');
@@ -141,14 +145,20 @@ function PersonsView() {
         }
       />
       <Card>
-        <Tabs
-          value={tab}
+        <Tabs<View>
+          value={missing && canListMissing ? 'NOT_ENROLLED' : tab}
           onChange={(value) => {
+            setMissing(value === 'NOT_ENROLLED');
+            if (value === 'NOT_ENROLLED') return;
             setTab(value);
             setPage(1);
           }}
-          tabs={TABS}
+          tabs={[...TABS, { value: 'NOT_ENROLLED', label: 'Not enrolled', hidden: !canListMissing }]}
         />
+        {missing && canListMissing ? (
+          <NotEnrolled />
+        ) : (
+          <>
         <p className="border-b border-ink-700/70 px-4 py-3 text-sm text-ink-300">{TAB_NOTE[tab]}</p>
         <div className="flex flex-wrap gap-3 border-b border-ink-700/70 p-4">
           <div className="relative min-w-[220px] flex-1">
@@ -245,6 +255,8 @@ function PersonsView() {
           </div>
         )}
         <Pagination meta={meta} onPage={setPage} />
+          </>
+        )}
       </Card>
 
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing ? `Edit ${editing.personName}` : 'Edit registration'}>

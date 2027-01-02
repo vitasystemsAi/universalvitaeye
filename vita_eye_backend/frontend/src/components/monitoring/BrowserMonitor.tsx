@@ -19,12 +19,12 @@ const PILL: Partial<Record<MonitorStatus, { text: string; className: string }>> 
   paused: { text: 'PAUSED · OUTSIDE SCHEDULE', className: 'bg-sky-700/90' },
 };
 
-function FaceOverlay({ frameSize, faces, fit, mirror = false }: { frameSize: [number, number]; faces: FrameFace[]; fit: 'stretch' | 'contain'; mirror?: boolean }) {
+function FaceOverlay({ frameSize, faces, fit, mirror = false }: { frameSize: [number, number]; faces: FrameFace[]; fit: 'stretch' | 'contain' | 'cover'; mirror?: boolean }) {
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${frameSize[0]} ${frameSize[1]}`}
-      preserveAspectRatio={fit === 'contain' ? 'xMidYMid meet' : 'none'}
+      preserveAspectRatio={fit === 'contain' ? 'xMidYMid meet' : fit === 'cover' ? 'xMidYMid slice' : 'none'}
     >
       {faces.map((f) => {
         const [, y, w, h] = f.bbox;
@@ -154,6 +154,8 @@ export function RemotePreview({
   embedded = false,
   bare = false,
   passthrough = false,
+  onFrame: onPainted,
+  cover = false,
 }: {
   cameras: Camera[];
   fill?: boolean;
@@ -162,6 +164,10 @@ export function RemotePreview({
   bare?: boolean;
   /** Stay transparent until the first shared frame, so a local picture can show underneath. */
   passthrough?: boolean;
+  /** Called each time a new picture is painted. */
+  onFrame?: () => void;
+  /** Fill the box by cropping the edges instead of showing the whole picture. */
+  cover?: boolean;
 }) {
   const { socket } = useSocket();
   const live = cameras.filter((c) => c.monitoringEnabled);
@@ -172,6 +178,8 @@ export function RemotePreview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const epoch = useRef(0);
   const facesKey = useRef('');
+  const painted = useRef(onPainted);
+  painted.current = onPainted;
 
   const [faces, setFaces] = useState<FrameFace[]>([]);
   const [frameSize, setFrameSize] = useState<[number, number] | null>(null);
@@ -224,6 +232,7 @@ export function RemotePreview({
         }
         canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
         bitmap.close();
+        painted.current?.();
         setHasFrame(true);
         if (payload.faces && payload.frameSize) {
           const key = payload.faces.map((face) => `${face.trackId}:${face.label}:${face.bbox.join(',')}:${face.personName ?? ''}`).join('|');
@@ -271,8 +280,8 @@ export function RemotePreview({
   const waiting = !hasFrame;
   return (
     <div className={fill || bare ? `absolute inset-0 ${waiting && passthrough ? 'pointer-events-none' : 'bg-black'}` : 'relative aspect-video w-full overflow-hidden bg-black'}>
-      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${camera.cameraType === 'BROWSER' ? 'scale-x-[-1]' : ''} ${waiting ? 'invisible' : ''}`} />
-      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit="contain" mirror={camera.cameraType === 'BROWSER'} />}
+      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full ${cover ? 'object-cover' : 'object-contain'} ${camera.cameraType === 'BROWSER' ? 'scale-x-[-1]' : ''} ${waiting ? 'invisible' : ''}`} />
+      {hasFrame && frameSize && <FaceOverlay frameSize={frameSize} faces={faces} fit={cover ? 'cover' : 'contain'} mirror={camera.cameraType === 'BROWSER'} />}
       {hasFrame && !bare && (
         <span className="absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1.5 text-sm font-semibold text-white">
           <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE · {camera.cameraName}
@@ -315,7 +324,7 @@ export function RemotePreview({
 }
 
 /** Local picture for a browser webcam or a USB / USB-C cable camera. Controls live on the camera wall. */
-export function BrowserStage({ camera, mirror = true }: { camera: Camera; mirror?: boolean }) {
+export function BrowserStage({ camera, mirror = true, cover = false }: { camera: Camera; mirror?: boolean; cover?: boolean }) {
   const monitor = useMonitor();
   const { session, status, stream, faces, frameSize } = monitor;
   const mine = session?.cameraId === camera.id;
@@ -326,8 +335,8 @@ export function BrowserStage({ camera, mirror = true }: { camera: Camera; mirror
   return (
     <div className="absolute inset-0 bg-black">
       <video ref={videoRef} playsInline muted className="pointer-events-none absolute h-px w-px opacity-0" />
-      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full object-contain ${mirror ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'invisible'}`} />
-      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit="contain" mirror={mirror} />}
+      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full ${cover ? 'object-cover' : 'object-contain'} ${mirror ? 'scale-x-[-1]' : ''} ${showVideo ? '' : 'invisible'}`} />
+      {showVideo && frameSize && status === 'running' && <FaceOverlay frameSize={frameSize} faces={smoothFaces} fit={cover ? 'cover' : 'contain'} mirror={mirror} />}
       {!showVideo && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-ink-500">
           <CameraIcon className="h-8 w-8" />

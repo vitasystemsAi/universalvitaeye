@@ -75,7 +75,9 @@ export async function logout(req: Request, res: Response) {
 }
 
 export async function me(req: Request, res: Response) {
-  ok(res, { user: await presentUser(authOf(req)) });
+  const ctx = authOf(req);
+  const [user, sessionExpiresAt] = await Promise.all([presentUser(ctx), authService.sessionExpiry(ctx)]);
+  ok(res, { user: { ...user, sessionExpiresAt } });
 }
 
 export async function forgotPassword(req: Request, res: Response) {

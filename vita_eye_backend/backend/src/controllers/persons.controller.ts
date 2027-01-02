@@ -19,6 +19,10 @@ export async function stayTenants(req: Request, res: Response) {
   ok(res, await persons.searchStayTenants(authOf(req), q));
 }
 
+export async function enrollmentCoverage(req: Request, res: Response) {
+  ok(res, await persons.enrollmentCoverage(authOf(req)));
+}
+
 export async function createFromStay(req: Request, res: Response) {
   const from = parse(fromStaySchema, req.body);
   created(res, await persons.createPersonFromStay(authOf(req), from, clientIp(req)));

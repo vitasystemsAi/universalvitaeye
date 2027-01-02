@@ -81,7 +81,7 @@ function ConnectionPill() {
   );
 }
 
-function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
+function RealtimeAlerts() {
   const notify = useToast();
   const router = useRouter();
   const { can, hasFeature } = useAuth();
@@ -89,7 +89,6 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
     const suspended = Boolean(e.suspension && e.suspendedAlert);
     if (!can('events:view') || !hasFeature('unknownAlerts') || (e.eventType === 'KNOWN' && !suspended)) return;
     playAlert(e.eventType === 'UNCERTAIN' ? 'UNCERTAIN' : 'UNKNOWN', e.id);
-    if (!toasts) return;
     const where = e.camera ? `${e.camera.name} · ${e.camera.location}` : 'Unknown camera';
     const tally = e.eventType === 'UNKNOWN' && e.unrecognizedToday != null ? ` Unrecognized today: ${e.unrecognizedToday}.` : '';
     const who = `${e.person?.name ?? 'A suspended person'}${e.suspension === 'RENT_DUE' ? ' (rent due)' : ''}`;
@@ -103,9 +102,8 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
 
 const PREVIEW_HOME = '/monitoring';
 
-/** Kiosk layout for the PREVIEW role: live monitoring only, no navigation chrome. */
+/** Kiosk layout for the PREVIEW role: live monitoring only, no navigation chrome. The page has its own sound, alert and sign-out controls. */
 function PreviewShell({ children }: { children: ReactNode }) {
-  const { logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const onHome = pathname === PREVIEW_HOME;
@@ -116,19 +114,7 @@ function PreviewShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-screen flex-col bg-black">
       <ImpersonationBanner />
-      <div className="fixed top-3 right-3 z-30 flex items-center gap-2">
-        <AlertSoundToggle className="bg-ink-900/80 ring-1 ring-ink-800" />
-        <button
-          onClick={() => void logout()}
-          className="rounded-lg bg-ink-900/80 p-2 text-ink-400 ring-1 ring-ink-800 hover:text-ink-100"
-          title="Sign out"
-          aria-label="Sign out"
-        >
-          <LogOut className="h-4 w-4" />
-        </button>
-      </div>
       <main className="relative min-h-0 flex-1">{children}</main>
-      <RealtimeAlerts toasts={false} />
     </div>
   );
 }

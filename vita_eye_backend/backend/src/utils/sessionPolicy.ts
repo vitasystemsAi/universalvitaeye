@@ -17,6 +17,11 @@ export function newSessionExpiry(userAgent: string | null, impersonatedBy: strin
   return new Date(now.getTime() + days * DAY_MS);
 }
 
+/** Whether using this session keeps extending it. */
+export function sessionSlides(session: { userAgent: string | null; impersonatedBy: string | null }): boolean {
+  return !session.impersonatedBy && isAppClient(session.userAgent);
+}
+
 /**
  * App sessions slide forward on every refresh; browser and "view as" sessions keep their original
  * end date. Both the original sign-in and this request must come from the app, so a browser session
@@ -27,6 +32,6 @@ export function refreshedSessionExpiry(
   userAgent: string | null,
   now = new Date(),
 ): Date {
-  const slides = !session.impersonatedBy && isAppClient(session.userAgent) && isAppClient(userAgent);
+  const slides = sessionSlides(session) && isAppClient(userAgent);
   return slides ? new Date(now.getTime() + APP_IDLE_DAYS * DAY_MS) : session.expiresAt;
 }

@@ -43,6 +43,8 @@ export interface ConfirmedEvent {
   framesObserved: number;
   timestamp: string;
   modelVersion: string;
+  /** Same value on two events: the same unregistered person. Missing from an older AI service. */
+  faceKey?: string | null;
   /** Full scene with the face outlined. */
   evidenceJpegB64?: string | null;
   /** Zoomed face close-up. */

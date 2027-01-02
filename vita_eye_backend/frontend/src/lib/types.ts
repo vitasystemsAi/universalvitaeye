@@ -78,6 +78,8 @@ export interface CurrentUser {
   siteScope: string[] | null;
   /** Platform admin email when this is a "view as" session opened from the platform console. */
   impersonatedBy: string | null;
+  /** When this browser has to sign in again. Null when it stays signed in while it is used. */
+  sessionExpiresAt?: string | null;
   organization: {
     id: string;
     name: string;
@@ -130,6 +132,22 @@ export interface EventSummary {
   unrecognizedToday?: number;
   /** Present on a live suspended-person event: whether the organization wants an alert for it. */
   suspendedAlert?: boolean;
+}
+
+/** One unrecognized person today. The event itself is their latest sighting. */
+export interface FaceToday extends EventSummary {
+  /** Missing when this sighting could not be matched with others. */
+  faceKey?: string | null;
+  beingChecked: boolean;
+  sightings: number;
+  firstSeenAt: string;
+  /** Latest first, and not always all of them. */
+  recentSightings: Array<{ id: string; at: string; cameraName: string | null }>;
+}
+
+export interface FacesToday {
+  items: FaceToday[];
+  totals: { people: number; sightings: number; waiting: number; checking: number; resolved: number };
 }
 
 export interface EventDetail extends EventSummary {

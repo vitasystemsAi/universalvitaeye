@@ -57,14 +57,14 @@ function IconButton({ title, onClick, children }: { title: string; onClick: () =
   );
 }
 
-function Picture({ camera }: { camera: Camera }) {
+export function Picture({ camera, onFrame, cover }: { camera: Camera; onFrame?: () => void; cover?: boolean }) {
   const { session, status } = useMonitor();
   const localHere = isLocalCamera(camera.cameraType) && session?.cameraId === camera.id && status !== 'other-tab';
   if (camera.monitoringEnabled) {
-    if (localHere) return <BrowserStage camera={camera} mirror={camera.cameraType === 'BROWSER'} />;
-    return <RemotePreview cameras={[camera]} bare />;
+    if (localHere) return <BrowserStage camera={camera} mirror={camera.cameraType === 'BROWSER'} cover={cover} />;
+    return <RemotePreview cameras={[camera]} bare onFrame={onFrame} cover={cover} />;
   }
-  if (isLocalCamera(camera.cameraType)) return <BrowserStage camera={camera} mirror={camera.cameraType === 'BROWSER'} />;
+  if (isLocalCamera(camera.cameraType)) return <BrowserStage camera={camera} mirror={camera.cameraType === 'BROWSER'} cover={cover} />;
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-black text-ink-500">
       <CameraIcon className="h-8 w-8" />
@@ -125,7 +125,7 @@ export function CameraWall({
   }, []);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !active.length) return;
     const known = new Set(active.map((c) => c.id));
     const next = selected.filter((id) => known.has(id));
     if (next.length !== selected.length) setSelected(next);
@@ -179,6 +179,16 @@ export function CameraWall({
       const current = prev ?? active.map((c) => c.id);
       return current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
     });
+  }
+
+  /** No saved choice means every camera, including ones added later. */
+  function showAll() {
+    setSelected(null);
+    try {
+      sessionStorage.removeItem(PREFS_KEY);
+    } catch {
+      /* private mode */
+    }
   }
 
   function watchAlone(camera: Camera) {
@@ -282,7 +292,7 @@ export function CameraWall({
               <div className="flex items-center justify-between border-b border-ink-800 px-3 py-2 text-xs">
                 <span className="text-ink-300">Show in this window</span>
                 <span className="flex gap-2">
-                  <button type="button" className="text-brand-300 hover:text-brand-200" onClick={() => setSelected(active.map((c) => c.id))}>
+                  <button type="button" className="text-brand-300 hover:text-brand-200" onClick={showAll}>
                     All
                   </button>
                   <button type="button" className="text-ink-400 hover:text-ink-200" onClick={() => setSelected([])}>
