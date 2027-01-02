@@ -73,6 +73,7 @@ class ConfirmedEvent(CamelModel):
     frames_observed: int
     timestamp: str
     model_version: str
+    face_key: Optional[str] = None
     evidence_jpeg_b64: Optional[str] = None
     evidence_face_jpeg_b64: Optional[str] = None
 

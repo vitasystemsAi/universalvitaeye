@@ -11,17 +11,23 @@ import { fmtDateTime } from '@/lib/format';
 import type { EventSummary } from '@/lib/types';
 
 const BATCH = 50;
+const RETRY_MS = 60_000;
+const MAX_ATTEMPTS = 3;
 
-type ImageState = string | 'error';
+export type ImageState = string | 'error';
 
 /**
  * Loads evidence snapshots for a list of events. Signed URLs are requested in one audited batch and
  * the decrypted images are held as blob URLs, so they survive the short signed-link TTL.
+ * `longRunning` is for screens left open for days: images that left the list are freed, and failed
+ * ones are tried again.
  */
-export function useEvidenceImages(events: EventSummary[], enabled: boolean): Record<string, ImageState> {
+export function useEvidenceImages(events: EventSummary[], enabled: boolean, longRunning = false): Record<string, ImageState> {
   const [images, setImages] = useState<Record<string, ImageState>>({});
   const requested = useRef(new Set<string>());
-  const blobs = useRef<string[]>([]);
+  const blobs = useRef(new Map<string, string>());
+  const attempts = useRef(new Map<string, number>());
+  const [retry, setRetry] = useState(0);
   const mounted = useRef(true);
 
   const key = useMemo(
@@ -34,7 +40,7 @@ export function useEvidenceImages(events: EventSummary[], enabled: boolean): Rec
     return () => {
       mounted.current = false;
       blobs.current.forEach((u) => URL.revokeObjectURL(u));
-      blobs.current = [];
+      blobs.current.clear();
     };
   }, []);
 
@@ -50,8 +56,9 @@ export function useEvidenceImages(events: EventSummary[], enabled: boolean): Rec
         const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
         if (!res.ok) throw new Error(String(res.status));
         const blobUrl = URL.createObjectURL(await res.blob());
-        if (!mounted.current) return URL.revokeObjectURL(blobUrl);
-        blobs.current.push(blobUrl);
+        // Gone from the list, or the page closed, while the photo was loading.
+        if (!mounted.current || !requested.current.has(id)) return URL.revokeObjectURL(blobUrl);
+        blobs.current.set(id, blobUrl);
         mark({ [id]: blobUrl });
       } catch {
         mark({ [id]: 'error' });
@@ -68,7 +75,36 @@ export function useEvidenceImages(events: EventSummary[], enabled: boolean): Rec
           mark(Object.fromEntries(chunk.map((id) => [id, 'error' as const])));
         });
     }
-  }, [key]);
+  }, [key, retry]);
+
+  useEffect(() => {
+    if (!longRunning) return;
+    const wanted = new Set(key.split(','));
+    const gone = [...requested.current].filter((id) => !wanted.has(id));
+    if (!gone.length) return;
+    gone.forEach((id) => {
+      const url = blobs.current.get(id);
+      if (url) URL.revokeObjectURL(url);
+      blobs.current.delete(id);
+      requested.current.delete(id);
+      attempts.current.delete(id);
+    });
+    setImages((m) => Object.fromEntries(Object.entries(m).filter(([id]) => wanted.has(id))));
+  }, [key, longRunning]);
+
+  useEffect(() => {
+    if (!longRunning) return;
+    const failed = Object.keys(images).filter((id) => images[id] === 'error' && (attempts.current.get(id) ?? 1) < MAX_ATTEMPTS);
+    if (!failed.length) return;
+    const t = setTimeout(() => {
+      failed.forEach((id) => {
+        attempts.current.set(id, (attempts.current.get(id) ?? 1) + 1);
+        requested.current.delete(id);
+      });
+      setRetry((n) => n + 1);
+    }, RETRY_MS);
+    return () => clearTimeout(t);
+  }, [images, longRunning]);
 
   return images;
 }
@@ -92,7 +128,7 @@ export function EvidenceThumb({ event, image, onOpen }: { event: EventSummary; i
   );
 }
 
-function useSceneImage(event: EventSummary | null): ImageState | undefined {
+export function useSceneImage(event: EventSummary | null): ImageState | undefined {
   const sceneId = event?.faceEvidenceId && event.sceneEvidenceId ? event.sceneEvidenceId : null;
   const [scene, setScene] = useState<{ id: string; src: ImageState } | null>(null);
   useEffect(() => {
@@ -109,7 +145,7 @@ function useSceneImage(event: EventSummary | null): ImageState | undefined {
   return sceneId && scene?.id === sceneId ? scene.src : undefined;
 }
 
-function Tile({ label, src, className }: { label: string; src: ImageState | undefined; className: string }) {
+export function EvidenceTile({ label, src, className }: { label: string; src: ImageState | undefined; className: string }) {
   return (
     <figure className="space-y-1.5">
       <div className={cn('flex items-center justify-center overflow-hidden rounded-lg border border-ink-700 bg-ink-950', className)}>

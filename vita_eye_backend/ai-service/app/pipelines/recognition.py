@@ -16,6 +16,7 @@ import numpy as np
 
 from app.models.schemas import Policy
 from app.pipelines.classifier import classify
+from app.pipelines.face_groups import FaceGroups
 from app.pipelines.object_guard import ObjectGuard
 from app.pipelines.person_tracker import PersonTracker, is_weak_face
 from app.pipelines.tracker import PHOTO_WAIT_SEC, CameraTracker, Decision, Observation, Track, iou
@@ -70,6 +71,7 @@ class RecognitionPipeline:
         self.engine = engine
         self.galleries = galleries
         self.persons = persons
+        self.groups = FaceGroups()
         self._people: dict[str, PersonTracker] = {}
         self._guards: dict[str, ObjectGuard] = {}
         self._trackers: dict[str, CameraTracker] = {}
@@ -153,7 +155,7 @@ class RecognitionPipeline:
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
-                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery))
+                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery, organization_id))
                 elif gone.emitted:
                     photos += self._better_photo(gone, gallery, now, last=True)
             tracks = tracker.assign(
@@ -227,7 +229,7 @@ class RecognitionPipeline:
 
                 decision = tracker.evaluate(track, policy, now)
                 if decision:
-                    events.append(self._event(track, decision, now, policy, gallery))
+                    events.append(self._event(track, decision, now, policy, gallery, organization_id))
                 elif track.emitted:
                     photos += self._better_photo(track, gallery, now)
 
@@ -252,7 +254,7 @@ class RecognitionPipeline:
             for gone in tracker.left(now):
                 decision = tracker.finalize(gone, policy)
                 if decision:
-                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery))
+                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery, organization_id))
 
             if people is not None:
                 face_results.extend(people.link(face_results, gallery.name_for, now)[: max(0, MAX_OVERLAY_BOXES - len(face_results))])
@@ -284,7 +286,7 @@ class RecognitionPipeline:
         track.drop_photo()
         return [photo]
 
-    def _event(self, track: Track, decision: Decision, at: float, policy: Policy, gallery: Gallery) -> dict:
+    def _event(self, track: Track, decision: Decision, at: float, policy: Policy, gallery: Gallery, organization_id: str) -> dict:
         scene = face = None
         track.sent_quality, track.photo_at, track.photo_updates = None, at, 0
         # Photos of registered people are never taken, except for someone suspended in Vita Stay.
@@ -303,6 +305,8 @@ class RecognitionPipeline:
             "framesObserved": decision.frames_observed,
             "timestamp": datetime.fromtimestamp(at, tz=timezone.utc).isoformat(),
             "modelVersion": self.engine.model_version,
+            # The same key on two events means the same unregistered person.
+            "faceKey": None if decision.event_type == "KNOWN" else self.groups.key_for(organization_id, track.appearance(), at),
             "evidenceJpegB64": scene,
             "evidenceFaceJpegB64": face,
         }

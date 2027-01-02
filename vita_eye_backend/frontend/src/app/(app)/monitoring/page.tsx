@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import { EventTypeBadge, SuspensionBadge } from '@/components/badges';
 import { EvidenceLightbox, EvidenceThumb, useEvidenceImages } from '@/components/events/EvidenceThumbnails';
 import { CameraWall } from '@/components/monitoring/CameraWall';
+import { TvMonitor } from '@/components/monitoring/TvMonitor';
 import { RequirePermission } from '@/components/RequirePermission';
 import { Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
@@ -35,8 +36,7 @@ function DetectionRow({ e }: { e: EventSummary }) {
 }
 
 function MonitoringView() {
-  const { can, user } = useAuth();
-  const preview = user?.role === 'PREVIEW';
+  const { can } = useAuth();
   const notify = useToast();
   const monitor = useMonitor();
   const cams = useApi<Camera[]>('/cameras', { pageSize: 200 });
@@ -90,15 +90,9 @@ function MonitoringView() {
         {rows?.map((e) => (
           <li key={e.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-ink-800/50">
             {can('evidence:view') && <EvidenceThumb event={e} image={e.evidenceId ? images[e.evidenceId] : undefined} onOpen={() => setViewing(e)} />}
-            {preview ? (
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                <DetectionRow e={e} />
-              </div>
-            ) : (
-              <Link href={`/events/${e.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                <DetectionRow e={e} />
-              </Link>
-            )}
+            <Link href={`/events/${e.id}`} className="flex min-w-0 flex-1 items-center justify-between gap-3">
+              <DetectionRow e={e} />
+            </Link>
           </li>
         ))}
       </ul>
@@ -106,47 +100,6 @@ function MonitoringView() {
   const detections = eventList(recent.data, 'Waiting for detections');
   const suspendedList = eventList(suspended.data, 'No suspended people seen');
   const lightbox = <EvidenceLightbox event={viewing} image={viewing?.evidenceId ? images[viewing.evidenceId] : undefined} onClose={() => setViewing(null)} />;
-
-  if (preview) {
-    return (
-      <>
-      <div className="absolute inset-0 bg-black">
-        {cams.error && (
-          <div className="absolute top-4 left-4 z-20 max-w-md">
-            <ErrorBanner error={cams.error} onRetry={cams.reload} />
-          </div>
-        )}
-        {cams.loading && !cams.data ? (
-          <div className="flex h-full items-center justify-center">
-            <LoadingBlock />
-          </div>
-        ) : (
-          <CameraWall
-            className="h-full rounded-none border-0"
-            cameras={cams.data ?? []}
-            busyId={busy}
-            canMonitor={can('cameras:monitor')}
-            onToggle={(camera) => void toggle(camera)}
-            onCameraChange={replace}
-          />
-        )}
-        {pictured.length > 0 && (
-          <aside className="absolute top-16 right-4 bottom-20 z-20 w-96 overflow-y-auto rounded-xl bg-ink-950/80 ring-1 ring-white/10 backdrop-blur">
-            {!!suspended.data?.length && (
-              <>
-                <p className="border-b border-white/10 bg-ink-950/90 px-4 py-3 text-sm font-semibold text-red-300">Suspended people</p>
-                {suspendedList}
-              </>
-            )}
-            <p className="sticky top-0 border-y border-white/10 bg-ink-950/90 px-4 py-3 text-sm font-semibold text-ink-100">Live detections</p>
-            {detections}
-          </aside>
-        )}
-      </div>
-      {lightbox}
-      </>
-    );
-  }
 
   return (
     <>
@@ -196,6 +149,8 @@ function MonitoringView() {
 }
 
 export default function MonitoringPage() {
+  const { user } = useAuth();
+  if (user?.role === 'PREVIEW') return <TvMonitor />;
   return (
     <RequirePermission permission="cameras:view">
       <MonitoringView />

@@ -16,6 +16,8 @@ r.use(restoreTenant);
 
 r.get('/', requirePermission('persons:view'), c.list);
 r.get('/stay-tenants', requirePermission('persons:view'), c.stayTenants);
+// Lists people who are not registered here yet, so viewing registrations is not enough.
+r.get('/not-enrolled', requirePermission('persons:enroll'), c.enrollmentCoverage);
 r.post('/from-stay', requirePermission('persons:manage'), c.createFromStay);
 r.post('/pose-guide', requirePermission('persons:enroll'), upload.single('image'), restoreTenant, c.poseGuide);
 r.post('/', requirePermission('persons:manage'), c.create);

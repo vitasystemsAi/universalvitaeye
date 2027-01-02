@@ -7,7 +7,7 @@ import { Organization, PasswordResetRequest, PasswordResetToken, RefreshToken, U
 import type { OrganizationStatus } from '../models/Organization';
 import { AppError } from '../utils/errors';
 import { randomToken, sha256 } from '../utils/crypto';
-import { newSessionExpiry, refreshedSessionExpiry } from '../utils/sessionPolicy';
+import { newSessionExpiry, refreshedSessionExpiry, sessionSlides } from '../utils/sessionPolicy';
 import { hashPassword, needsRehash, verifyPassword } from '../utils/password';
 import { audit } from './audit.service';
 import { roleById } from './rbac.service';
@@ -115,6 +115,13 @@ export async function buildAuthContext(
     sessionId,
     impersonatedBy: opts.impersonatedBy ?? null,
   };
+}
+
+/** When this browser has to sign in again. Null when it stays signed in for as long as it is used. */
+export async function sessionExpiry(ctx: AuthContext): Promise<Date | null> {
+  if (!ctx.sessionId) return null;
+  const session = await RefreshToken.findByPk(ctx.sessionId, { attributes: ['expiresAt', 'userAgent', 'impersonatedBy'] });
+  return session && !sessionSlides(session) ? session.expiresAt : null;
 }
 
 export async function login(emailRaw: string, password: string, client: ClientInfo) {

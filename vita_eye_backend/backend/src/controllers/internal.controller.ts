@@ -19,6 +19,7 @@ const eventSchema = z.object({
   framesObserved: z.number().int().min(1).max(1000),
   timestamp: z.string().max(64),
   modelVersion: z.string().max(128),
+  faceKey: z.string().regex(/^[\w-]{8,64}$/).nullable().optional(),
   evidenceJpegB64: z.string().max(8 * 1024 * 1024).nullable().optional(),
   evidenceFaceJpegB64: z.string().max(2 * 1024 * 1024).nullable().optional(),
 });

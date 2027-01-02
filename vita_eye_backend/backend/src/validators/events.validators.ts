@@ -17,6 +17,14 @@ export const listEventsSchema = paginationSchema.extend({
   sort: z.enum(['eventTimestamp', 'eventType', 'reviewStatus', 'confidenceScore']).default('eventTimestamp'),
 });
 
+export const facesTodaySchema = z.object({
+  /** Midnight on the screen that asks; the server's own day may differ. */
+  from: z.coerce.date(),
+  type: csvEnum(['UNKNOWN', 'UNCERTAIN'] as const).default(['UNKNOWN']),
+  cameraId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(24),
+});
+
 export const exportEventsSchema = listEventsSchema.extend({
   pageSize: z.coerce.number().int().min(1).max(10000).default(5000),
   format: z.enum(['csv', 'xlsx', 'pdf']).default('csv'),

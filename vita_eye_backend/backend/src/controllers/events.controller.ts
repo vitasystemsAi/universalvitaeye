@@ -2,16 +2,21 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { authOf } from '../middleware/auth';
 import * as detections from '../services/detections.service';
+import { facesToday } from '../services/facesToday.service';
 import * as eventExport from '../services/eventExport.service';
 import * as evidence from '../services/evidence.service';
 import { parse } from '../utils/errors';
 import { clientIp, ok } from '../utils/http';
 import { idParam } from '../validators/users.validators';
-import { exportEventsSchema, listEventsSchema, noteSchema, resolveSchema } from '../validators/events.validators';
+import { exportEventsSchema, facesTodaySchema, listEventsSchema, noteSchema, resolveSchema } from '../validators/events.validators';
 
 export async function list(req: Request, res: Response) {
   const { items, meta } = await detections.listEvents(authOf(req), parse(listEventsSchema, req.query));
   ok(res, items, meta);
+}
+
+export async function faces(req: Request, res: Response) {
+  ok(res, await facesToday(authOf(req), parse(facesTodaySchema, req.query)));
 }
 
 export async function exportEvents(req: Request, res: Response) {

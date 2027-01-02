@@ -64,6 +64,12 @@ def test_one_look_is_reported_soon_after_leaving_and_only_once():
     assert all(run(p, t)["events"] == [] for t in (1.0, 3.0, 9.0))
 
 
+def test_same_stranger_has_one_face_key_on_every_camera():
+    p = pipe(Engine())
+    events = [e for camera in ("gate", "lift") for t in (0.0, 0.1, 0.2) for e in p.process(IMG, "o", camera, "1", POLICY, t)["events"]]
+    assert len(events) == 2 and events[0]["faceKey"] and events[0]["faceKey"] == events[1]["faceKey"]
+
+
 def test_clearer_photo_follows_the_event():
     engine = Engine()
     p = pipe(engine)

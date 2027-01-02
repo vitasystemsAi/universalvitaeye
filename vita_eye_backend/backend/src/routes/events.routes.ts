@@ -6,6 +6,7 @@ import { sensitiveLimiter } from '../middleware/rateLimit';
 export const eventsRouter = Router();
 eventsRouter.use(authenticate);
 eventsRouter.get('/', requirePermission('events:view'), c.list);
+eventsRouter.get('/faces', requirePermission('events:view'), c.faces);
 eventsRouter.get('/export', sensitiveLimiter, requirePermission('events:view', 'events:export'), requireFeature('exportDownload'), c.exportEvents);
 eventsRouter.get('/:id', requirePermission('events:view'), c.get);
 eventsRouter.post('/:id/acknowledge', requirePermission('events:review'), c.acknowledge);

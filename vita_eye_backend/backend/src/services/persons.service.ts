@@ -17,7 +17,8 @@ import { syncPolicyToStreams } from './ingestion.service';
 import type { AuthContext } from '../types/auth';
 import { canDiscardRegistration, deletionHold, statusAuditAction, type PersonStatus } from '../utils/personStatus';
 import { deletionRequestedAt } from './deletionRequest.service';
-import { eraseStayEnrollment, fetchStayStaff, fetchStayTenant, fetchStayTenantByMobile, fetchStayTenants } from './vitaStayLink';
+import { missingFaces } from '../utils/enrollmentCoverage';
+import { eraseStayEnrollment, fetchStayStaff, fetchStayStandings, fetchStayTenant, fetchStayTenantByMobile, fetchStayTenants } from './vitaStayLink';
 import { isStaffPlace, mobileDigits, stayPersonReady, stayPlace } from './vitaStayLinkCode';
 import { notifyStayOfEnrollment } from './vitaStaySync.service';
 
@@ -201,6 +202,16 @@ export async function searchStayTenants(ctx: AuthContext, q: string) {
       enrolledPersonId: mobile ? byMobile.get(mobile) ?? null : null,
     };
   });
+}
+
+/** Everyone living or working here according to Vita Stay, and who of them the cameras cannot recognise yet. */
+export async function enrollmentCoverage(ctx: AuthContext) {
+  const standings = await fetchStayStandings(await linkedStayCode(ctx.organizationId));
+  const registered = await RegisteredPerson.findAll({
+    where: { organizationId: ctx.organizationId },
+    attributes: ['id', 'referenceId', 'status', 'enrollmentStatus'],
+  });
+  return missingFaces(standings, registered);
 }
 
 export async function createPersonFromStay(

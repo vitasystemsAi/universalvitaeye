@@ -9,6 +9,7 @@ import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
 import { audit } from './audit.service';
 import type { BetterPhoto, ConfirmedEvent } from './ai.client';
+import { rememberFaceKey } from './faceKeys';
 import { createEvidenceRow, deleteEvidenceFile, writeEvidenceFile } from './evidence.service';
 import { countUnrecognizedToday, notifyForEvent } from './notifications.service';
 import { assertCameraInScope, cameraScopeWhere } from './scope';
@@ -141,6 +142,8 @@ export async function recordEvents(organizationId: string, camera: Camera, event
         return row;
       });
       saved.push(event);
+      const faceKey = eventType === 'KNOWN' ? null : ev.faceKey ?? null;
+      if (faceKey) rememberFaceKey(event.id, faceKey);
 
       const full = await DetectionEvent.findByPk(event.id, {
         include: [
@@ -159,6 +162,7 @@ export async function recordEvents(organizationId: string, camera: Camera, event
       if (full) {
         emitToOrg(organizationId, 'event:new', {
           ...presentEventSummary(full),
+          ...(faceKey ? { faceKey } : {}),
           ...(unrecognizedToday != null ? { unrecognizedToday } : {}),
           ...(suspendedAs ? { suspendedAlert: settings.notifications.suspendedAlerts } : {}),
         });
@@ -271,7 +275,7 @@ function buildQuery(ctx: AuthContext, f: EventFilters) {
   return { where: where as WhereOptions<DetectionEvent>, include, order };
 }
 
-function redactPerson<T extends ReturnType<typeof presentEventSummary>>(ctx: AuthContext, e: T): T {
+export function redactPerson<T extends ReturnType<typeof presentEventSummary>>(ctx: AuthContext, e: T): T {
   if (ctx.permissions.has('persons:view') || !e.person) return e;
   return { ...e, person: { id: e.person.id, name: 'Registered person', referenceId: '', department: null, deleted: e.person.deleted } };
 }
