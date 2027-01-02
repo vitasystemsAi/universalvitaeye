@@ -48,8 +48,10 @@ const isTransientFailure = (error) => {
   return !error.response && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ERR_NETWORK'].includes(code);
 };
 
-const clearAuthStorage = () => {
-  if (isStaffSession(authStorage.getUser())) authStorage.markSessionEnded();
+const clearAuthStorage = (request) => {
+  // Someone who pressed Log out was not cut off, so they get no "session has ended" message.
+  const choseToLeave = request?.url?.includes('/auth/logout');
+  if (!choseToLeave && isStaffSession(authStorage.getUser())) authStorage.markSessionEnded();
   authStorage.clearAuth();
   delete api.defaults.headers.common.Authorization;
   if (isGuestPublicPath()) return;
@@ -118,7 +120,7 @@ api.interceptors.response.use(
 
       const refreshToken = authStorage.getRefreshToken();
       if (!refreshToken) {
-        clearAuthStorage();
+        clearAuthStorage(originalRequest);
         return Promise.reject(error);
       }
 
@@ -133,7 +135,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         processQueue(refreshError, null);
         // A restart or a lost connection is not a finished login. Only the server's refusal is.
-        if ([400, 401, 403].includes(refreshError.response?.status)) clearAuthStorage();
+        if ([400, 401, 403].includes(refreshError.response?.status)) clearAuthStorage(originalRequest);
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;

@@ -425,7 +425,7 @@ def _rtsp_reply_message(host: str, path: str, code: int, reason: str, username: 
     if code == 404:
         return (
             f"The camera at {host} is online, but the path {path} was not found ({via} 404). "
-            "CP Plus cameras use /cam/realmonitor?channel=1&subtype=1. "
+            "CP Plus cameras use /cam/realmonitor?channel=1&subtype=0. "
             "Other cameras often use /Streaming/Channels/101."
             + switch
         )
@@ -472,14 +472,15 @@ def explain_connect_failure(url: str) -> str:
 
 
 # Tried when the typed path is missing. Newer CP Plus cameras publish the ONVIF path
-# over RTSPS. Older CP Plus (Dahua) cameras use the realmonitor substream.
+# over RTSPS. Older CP Plus (Dahua) cameras use realmonitor.
+# The main stream comes before the small one, which has too little detail for a clear face.
 VENDOR_RTSP_PATHS = (
     "/video/live?channel=1&subtype=0&unicast=true&proto=Onvif",
     "/video/live?channel=1&subtype=1&unicast=true&proto=Onvif",
-    "/cam/realmonitor?channel=1&subtype=1",
     "/cam/realmonitor?channel=1&subtype=0",
-    "/Streaming/Channels/102",
+    "/cam/realmonitor?channel=1&subtype=1",
     "/Streaming/Channels/101",
+    "/Streaming/Channels/102",
     "/h264/ch1/main/av_stream",
     "/stream1",
 )

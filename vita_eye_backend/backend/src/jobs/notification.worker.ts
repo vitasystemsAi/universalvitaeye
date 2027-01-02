@@ -6,6 +6,7 @@ import { NOTIFICATION_QUEUE } from './queues';
 import { escapeHtml, sendEmail } from '../services/email.service';
 import { sendPushToUser } from '../services/push.service';
 import { eventLink } from '../services/notifications.service';
+import { alertKind } from '../utils/alertKind';
 import { runInTenant } from '../services/tenancy.service';
 
 type DeliverJob = Job<{ notificationId: string; organizationId?: string | null }>;
@@ -43,6 +44,7 @@ async function deliver(job: DeliverJob) {
         { notificationId: n.id, eventId: n.eventId ?? '', link: n.eventId ? eventLink(n.eventId) : '' },
         // Two suspended people are two alerts, so the person is part of the tag.
         event ? [event.cameraId, event.eventType, event.registeredPersonId].filter(Boolean).join(':') : undefined,
+        alertKind(n.title) === 'SUSPENDED',
       );
       if (delivered === 0) {
         await n.update({ deliveryStatus: 'SKIPPED', lastError: 'No valid push devices' });

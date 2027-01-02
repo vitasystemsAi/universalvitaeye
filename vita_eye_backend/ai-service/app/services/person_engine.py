@@ -1,4 +1,4 @@
-"""YOLOX person detector (Apache-2.0). Optional: face recognition never depends on it.
+"""YOLOX person detector (Apache-2.0). Face recognition also works without it, with a simpler object check.
 
 One network is shared by every camera. A camera that finds it busy skips person detection for that
 frame instead of waiting, so faces are never delayed by another camera.
@@ -68,9 +68,9 @@ class PersonDetector:
     def available(self) -> bool:
         return self.path.exists()
 
-    def detect(self, img: np.ndarray) -> Optional[list[PersonBox]]:
-        """People in the frame, or None when no answer is available (busy, missing model, error)."""
-        if time.monotonic() < self._blocked_until or not self._lock.acquire(blocking=False):
+    def detect(self, img: np.ndarray, wait: float = 0.0) -> Optional[list[PersonBox]]:
+        """People in the frame, or None when no answer is available (busy for longer than wait seconds, missing model, error)."""
+        if time.monotonic() < self._blocked_until or not self._lock.acquire(timeout=wait):
             return None
         try:
             if self._net is None:

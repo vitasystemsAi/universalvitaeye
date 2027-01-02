@@ -34,6 +34,7 @@ function EventDetailView() {
   } = useForm<{ note: string }>({ resolver: zodResolver(noteSchema) });
 
   useSocketEvent<{ id: string }>('event:updated', (u) => u.id === id && void reload());
+  useSocketEvent<{ id: string }>('event:photo', (u) => u.id === id && void reload());
 
   if (loading && !e) return <LoadingBlock />;
   if (!e) return <ErrorBanner error={error ?? { message: 'Event not found' }} onRetry={reload} />;

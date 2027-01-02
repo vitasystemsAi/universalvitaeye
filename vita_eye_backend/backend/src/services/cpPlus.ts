@@ -29,7 +29,7 @@ export async function addCpPlusCameras(ctx: AuthContext, input: CpPlusInput, ip:
   const failed: Array<{ ip: string; error: string }> = [];
 
   for (const camera of wanted) {
-    const streamUrl = `rtsp://${camera.ip}:554/cam/realmonitor?channel=1&subtype=1`;
+    const streamUrl = `rtsp://${camera.ip}:554/cam/realmonitor?channel=1&subtype=0`;
     if (known.some((ref) => ref === streamUrl || ref.includes(`://${camera.ip}:`) || ref.includes(`@${camera.ip}:`))) {
       failed.push({ ip: camera.ip, error: 'This camera is already added.' });
       continue;

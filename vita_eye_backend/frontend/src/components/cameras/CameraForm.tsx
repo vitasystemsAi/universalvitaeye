@@ -514,7 +514,7 @@ export function CameraForm({ camera, onSubmit, onCancel }: { camera?: Camera; on
                   if (event.target.value !== 'cpplus') return;
                   setValue('lanProtocol', 'rtsp');
                   setValue('lanPort', '554');
-                  setValue('lanPath', '/cam/realmonitor?channel=1&subtype=1');
+                  setValue('lanPath', '/cam/realmonitor?channel=1&subtype=0');
                 }}
               >
                 <option value="">General</option>
@@ -546,7 +546,7 @@ export function CameraForm({ camera, onSubmit, onCancel }: { camera?: Camera; on
             <Field label="Port" error={errors.lanPort?.message}>
               <Input {...register('lanPort')} className="font-mono" inputMode="numeric" placeholder="554" />
             </Field>
-            <Field label="Stream path" error={errors.lanPath?.message} hint="CP Plus: /cam/realmonitor?channel=1&subtype=1. Others: /stream1 or /Streaming/Channels/101">
+            <Field label="Stream path" error={errors.lanPath?.message} hint="CP Plus: /cam/realmonitor?channel=1&subtype=0. Others: /stream1 or /Streaming/Channels/101">
               <Input {...register('lanPath')} className="font-mono" placeholder="/stream1" autoComplete="off" />
             </Field>
           </div>

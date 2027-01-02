@@ -49,9 +49,17 @@ export interface ConfirmedEvent {
   evidenceFaceJpegB64?: string | null;
 }
 
+/** A clearer photo of the same person, taken after their event was sent. */
+export interface BetterPhoto {
+  trackId: string;
+  evidenceJpegB64: string;
+  evidenceFaceJpegB64: string;
+}
+
 export interface FrameResult {
   faces: FrameFace[];
   events: ConfirmedEvent[];
+  photos?: BetterPhoto[];
   frameSize: [number, number];
   modelVersion: string;
 }

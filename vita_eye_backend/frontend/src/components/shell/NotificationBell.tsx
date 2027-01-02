@@ -14,7 +14,16 @@ import type { AppNotification } from '@/lib/types';
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const { data, raw, reload, setData } = useApi<AppNotification[]>('/notifications', { pageSize: 8 });
+  // Two lists, so suspended people are always on top and neither kind can push the other out of view.
+  const suspended = useApi<AppNotification[]>('/notifications', { pageSize: 4, kind: 'SUSPENDED' });
+  const others = useApi<AppNotification[]>('/notifications', { pageSize: 6, kind: 'NOT_SUSPENDED' });
+  const { raw } = others;
+  const data = [...(suspended.data ?? []), ...(others.data ?? [])];
+  const setData = (change: (list: AppNotification[]) => AppNotification[]) => {
+    suspended.setData((prev) => change(prev ?? []));
+    others.setData((prev) => change(prev ?? []));
+  };
+  const reload = () => Promise.all([suspended.reload(), others.reload()]);
   const [unread, setUnread] = useState(0);
   const notify = useToast();
 
@@ -23,7 +32,8 @@ export function NotificationBell() {
   }, [raw]);
 
   useSocketEvent<AppNotification>('notification:new', (n) => {
-    setData((prev) => [n, ...(prev ?? [])].slice(0, 8));
+    const [list, size] = n.kind === 'SUSPENDED' ? [suspended, 4] as const : [others, 6] as const;
+    list.setData((prev) => [n, ...(prev ?? [])].slice(0, size));
     setUnread((u) => u + 1);
   });
 
@@ -40,24 +50,24 @@ export function NotificationBell() {
   }, [open]);
 
   async function markAll() {
-    const ids = new Set((data ?? []).filter((n) => !n.readAt).map((n) => n.id));
+    const ids = new Set(data.filter((n) => !n.readAt).map((n) => n.id));
     const count = unread;
     const now = new Date().toISOString();
     setUnread(0);
-    setData((prev) => (prev ?? []).map((n) => (n.readAt ? n : { ...n, readAt: now })));
+    setData((prev) => prev.map((n) => (n.readAt ? n : { ...n, readAt: now })));
     try {
       await api.post('/notifications/read-all');
       void reload();
     } catch (err) {
       setUnread((u) => u + count);
-      setData((prev) => (prev ?? []).map((n) => (ids.has(n.id) ? { ...n, readAt: null } : n)));
+      setData((prev) => prev.map((n) => (ids.has(n.id) ? { ...n, readAt: null } : n)));
       notify('error', 'Could not mark as read', errorMessage(err));
     }
   }
 
   async function markOne(n: AppNotification) {
     if (n.readAt) return;
-    const show = (readAt: string | null) => setData((prev) => (prev ?? []).map((x) => (x.id === n.id ? { ...x, readAt } : x)));
+    const show = (readAt: string | null) => setData((prev) => prev.map((x) => (x.id === n.id ? { ...x, readAt } : x)));
     setUnread((u) => Math.max(0, u - 1));
     show(new Date().toISOString());
     try {
@@ -77,29 +87,32 @@ export function NotificationBell() {
         )}
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
+        <div className="fixed inset-x-4 top-16 z-50 overflow-hidden sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-96 rounded-xl border border-ink-700 bg-ink-900 shadow-2xl">
           <div className="flex items-center justify-between border-b border-ink-700/70 px-4 py-3">
             <p className="text-sm font-semibold">Notifications</p>
             <button onClick={() => void markAll()} className="inline-flex items-center gap-1 text-xs text-brand-400 hover:text-brand-300" disabled={!unread}>
               <CheckCheck className="h-3.5 w-3.5" /> Mark all read
             </button>
           </div>
-          <ul className="max-h-96 divide-y divide-ink-800 overflow-y-auto">
-            {(data ?? []).length === 0 && <li className="px-4 py-8 text-center text-sm text-ink-400">No notifications yet</li>}
-            {(data ?? []).map((n) => (
+          <ul className="max-h-[70vh] divide-y divide-ink-800 overflow-y-auto">
+            {data.length === 0 && <li className="px-4 py-8 text-center text-sm text-ink-400">No notifications yet</li>}
+            {data.map((n, i) => (
               <li key={n.id}>
+                {Boolean(suspended.data?.length) && (i === 0 || i === suspended.data?.length) && (
+                  <p className={cn('px-4 pt-3 pb-1 text-[11px] font-semibold uppercase', i === 0 ? 'text-red-300' : 'text-ink-400')}>{i === 0 ? 'Suspended people' : 'Other alerts'}</p>
+                )}
                 <Link
                   href={n.eventId ? `/events/${n.eventId}` : '/notifications'}
                   onClick={() => {
                     void markOne(n);
                     setOpen(false);
                   }}
-                  className={cn('block px-4 py-3 hover:bg-ink-800', !n.readAt && 'bg-brand-500/5')}
+                  className={cn('block px-4 py-3 hover:bg-ink-800', !n.readAt && 'bg-brand-500/5', n.kind === 'SUSPENDED' && 'border-l-4 border-red-500', n.kind === 'SUSPENDED' && !n.readAt && 'bg-red-500/10')}
                 >
                   <div className="flex items-start gap-2">
-                    {!n.readAt && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />}
+                    {!n.readAt && <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', n.kind === 'SUSPENDED' ? 'bg-red-500' : 'bg-brand-400')} />}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink-100">{n.title}</p>
+                      <p className={cn('truncate text-sm font-medium', n.kind === 'SUSPENDED' ? 'text-red-300' : 'text-ink-100')}>{n.title}</p>
                       <p className="line-clamp-2 text-xs text-ink-300">{n.message}</p>
                       <p className="mt-1 text-[11px] text-ink-400">{fmtRelative(n.createdAt)}</p>
                     </div>

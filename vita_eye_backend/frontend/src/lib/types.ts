@@ -263,6 +263,7 @@ export interface AppNotification {
   id: string;
   eventId: string | null;
   channel: NotificationChannel;
+  kind: 'SUSPENDED' | 'UNRECOGNIZED' | 'OTHER';
   title: string;
   message: string;
   deliveryStatus: DeliveryStatus;

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import threading
 import time
 from dataclasses import dataclass
@@ -40,6 +41,13 @@ PREVIEW_CLIMB_AFTER = 20
 PREVIEW_CLIMB_AFTER_MAX = 1280
 PREVIEW_INTERVAL_SEC = 0.08
 PREVIEW_PROBE_SEC = 1.0
+# A still picture with nobody in it is only searched this often, which leaves the CPU to cameras where somebody moves.
+STILL_CHECK_SEC = 1.0
+MOTION_SIZE = (192, 108)
+MOTION_PIXEL_DELTA = 12
+MOTION_MIN_SHARE = 0.001
+FRAME_WAIT_SEC = 1.0
+MAX_WAITING_REPORTS = 50
 
 
 def redact(url: str) -> str:
@@ -47,6 +55,51 @@ def redact(url: str) -> str:
         return url
     scheme, _, rest = url.partition("://")
     return f"{scheme}://***@{rest.split('@', 1)[1]}"
+
+
+class LatestFrame:
+    """Hands over the newest picture. The reader converts a frame only when somebody is waiting for one,
+    because converting every frame of a large stream takes the CPU that recognition needs."""
+
+    def __init__(self) -> None:
+        self._ready = threading.Condition()
+        self._waiting = 0
+        self._count = 0
+        self._frame = None
+        self._at = 0.0
+
+    def wanted(self) -> bool:
+        return self._waiting > 0
+
+    def put(self, frame) -> None:
+        with self._ready:
+            self._frame, self._at = frame, time.time()
+            self._count += 1
+            self._ready.notify_all()
+
+    def next(self, timeout: float = FRAME_WAIT_SEC):
+        """(frame, time) of the next picture from the camera, or None. Callers must not draw on it."""
+        with self._ready:
+            seen = self._count
+            self._waiting += 1
+            try:
+                return (self._frame, self._at) if self._ready.wait_for(lambda: self._count != seen, timeout) else None
+            finally:
+                self._waiting -= 1
+
+
+class MotionGate:
+    def __init__(self) -> None:
+        self._last = None
+        self._checked = float("-inf")
+
+    def should_search(self, frame, now: float, watching: bool) -> bool:
+        small = cv2.cvtColor(cv2.resize(frame, MOTION_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        moved = self._last is None or float((cv2.absdiff(small, self._last) > MOTION_PIXEL_DELTA).mean()) >= MOTION_MIN_SHARE
+        if not (moved or watching or now - self._checked >= STILL_CHECK_SEC):
+            return False
+        self._last, self._checked = small, now
+        return True
 
 
 class PreviewQuality:
@@ -152,6 +205,8 @@ class StreamWorker(threading.Thread):
         self._preview_quality = PreviewQuality()
         self._marks: list[dict] = []
         self._marks_lock = threading.Lock()
+        self._motion = MotionGate()
+        self._reports: queue.Queue = queue.Queue(MAX_WAITING_REPORTS)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -178,7 +233,25 @@ class StreamWorker(threading.Thread):
             "lastFrameAt": self.last_frame_at,
         }
 
+    def _report_loop(self) -> None:
+        """Sends results in order, apart from recognition, so a slow save does not cost frames."""
+        while True:
+            result = self._reports.get()
+            if result is None:
+                return
+            self._deliver(result)
+
     def run(self) -> None:
+        threading.Thread(target=self._report_loop, name=f"report-{self.cfg.camera_id[:8]}", daemon=True).start()
+        try:
+            self._run()
+        finally:
+            try:
+                self._reports.put(None, timeout=30)
+            except queue.Full:
+                log.error("Camera %s: results could not be delivered before stopping", self.cfg.camera_id)
+
+    def _run(self) -> None:
         backoff = 2.0
         while not self._stop_event.is_set():
             cap, resolved, error = open_working_capture(self.cfg.url)
@@ -197,8 +270,7 @@ class StreamWorker(threading.Thread):
             last_heartbeat = time.time()
             interval = 1.0 / max(self.cfg.sampling_fps, 0.1)
             next_sample = 0.0
-            latest: dict = {"frame": None}
-            frame_lock = threading.Lock()
+            latest = LatestFrame()
             failure: list[BaseException] = []
             stop_read = threading.Event()
             infer_gate = threading.Lock()
@@ -209,12 +281,13 @@ class StreamWorker(threading.Thread):
                         if not cap.grab():
                             failure.append(ConnectionError("Stream read failed"))
                             return
+                        if not latest.wanted():
+                            continue
                         ok, frame = cap.retrieve()
                         if not ok or frame is None:
                             failure.append(ConnectionError("Frame decode failed"))
                             return
-                        with frame_lock:
-                            latest["frame"] = frame.copy()
+                        latest.put(frame.copy())
                 except Exception as exc:  # noqa: BLE001
                     failure.append(exc)
                 finally:
@@ -239,25 +312,27 @@ class StreamWorker(threading.Thread):
                         and not self._preview_busy.locked()
                     )
                     want_infer = now >= next_sample and not infer_gate.locked()
-                    with frame_lock:
-                        src = latest["frame"]
-                        snap = src.copy() if src is not None and (want_preview or want_infer) else None
-                        have_frame = src is not None
-                    if not have_frame:
-                        self._stop_event.wait(0.02)
-                        continue
-                    if snap is not None and want_preview:
-                        self._publish_latest(snap, now)
-                    if snap is not None and want_infer and infer_gate.acquire(blocking=False):
+                    if want_infer and infer_gate.acquire(blocking=False):
                         next_sample = now + interval
 
-                        def recognize(img=snap, seen=now) -> None:
+                        def recognize(source=latest) -> None:
                             try:
-                                self._recognize(img, seen)
+                                # Anything that waits for the backend happens before a model is taken.
+                                self._refresh_gallery(time.time())
+                                # Wait for a free model first and take the picture after that. The other way
+                                # round, a busy server recognises a picture that is already old.
+                                with self.pipeline.engine.slot():
+                                    taken = source.next(0.3)
+                                    if taken and self._motion.should_search(*taken, self.pipeline.watching(self.cfg.camera_id)):
+                                        self._recognize(*taken)
                             finally:
                                 infer_gate.release()
 
                         threading.Thread(target=recognize, name=f"infer-{self.cfg.camera_id[:8]}", daemon=True).start()
+                    if want_preview:
+                        taken = latest.next(0.5)
+                        if taken:
+                            self._publish_latest(taken[0], time.time())
                     if now - last_heartbeat > HEARTBEAT_SEC:
                         self.backend.post_camera_status(self.cfg.camera_id, "ONLINE", None, self.cfg.organization_id)
                         last_heartbeat = now
@@ -275,12 +350,15 @@ class StreamWorker(threading.Thread):
         self._set_status("OFFLINE")
         self.pipeline.reset_camera(self.cfg.camera_id)
 
-    def _recognize(self, frame, now: float) -> None:
+    def _refresh_gallery(self, now: float) -> None:
         if now - self._last_gallery_poll > GALLERY_POLL_SEC:
             self._last_gallery_poll = now
             latest = self.probe(self.cfg.organization_id, self.cfg.gallery_version)
             if latest:
                 self.cfg.gallery_version = latest
+        self.pipeline.galleries.get(self.cfg.organization_id, self.cfg.gallery_version)
+
+    def _recognize(self, frame, now: float) -> None:
         try:
             result = self.pipeline.process(
                 frame, self.cfg.organization_id, self.cfg.camera_id, self.cfg.gallery_version, self.cfg.policy, now
@@ -292,6 +370,13 @@ class StreamWorker(threading.Thread):
         self.last_frame_at = now
         with self._marks_lock:
             self._marks = list(result.get("faces") or [])
+        if result["events"] or result["photos"]:
+            try:
+                self._reports.put_nowait(result)
+            except queue.Full:
+                log.error("Camera %s: backend too slow, %d event(s) dropped", self.cfg.camera_id, len(result["events"]))
+
+    def _deliver(self, result: dict) -> None:
         if result["events"]:
             try:
                 self.backend.post_detections(
@@ -304,6 +389,13 @@ class StreamWorker(threading.Thread):
                 self.events_sent += len(result["events"])
             except Exception as exc:  # noqa: BLE001
                 log.error("Camera %s: failed to deliver %d event(s): %s", self.cfg.camera_id, len(result["events"]), exc)
+        if result["photos"]:
+            try:
+                self.backend.post_photos(
+                    {"organizationId": self.cfg.organization_id, "cameraId": self.cfg.camera_id, "photos": result["photos"]}
+                )
+            except Exception as exc:  # noqa: BLE001 - the event keeps its first photo
+                log.warning("Camera %s: clearer photo not saved: %s", self.cfg.camera_id, exc)
 
     def _publish_latest(self, frame, now: float) -> None:
         """Send the newest picture on a steady clock. Face boxes update when recognition finishes."""

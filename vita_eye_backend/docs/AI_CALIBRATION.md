@@ -54,11 +54,35 @@ simply someone without a matching registration, not an intruder.
    `knownCooldownSec`; an unrecognized face that matches one reported within `unknownCooldownSec`
    counts as the same event. Alerts per camera are additionally limited by `alertCooldownSec`.
 
+The capture page takes three guided photos: straight, left and right. Enrollment photos use
+`detect_enroll`, which looks at a close-up face in smaller views, because YuNet scores a face that fills
+a full-size photo too low. Live cameras use `detect`.
+
 At enrollment each guided angle is compared with the straight photo, at 0.363 or `knownThreshold` if
-that is lower. An optional angle (chin up, chin down) that does not match is left out; a required one
+that is lower. An optional angle (chin up, chin down, still accepted by the API) that does not match is left out; a required one
 is refused (`INCONSISTENT_IDENTITY`). Photos with no guided angle, or sent without a straight photo,
 must match each other using `knownThreshold`. Also, a face that matches another registration is refused
 (`DUPLICATE_IDENTITY`).
+
+### Live speed and photo clarity
+
+* Use the camera's **main** stream (`subtype=0` on CP Plus). The small stream has too little detail for a clear
+  face photo, also when a relay forwards it. H.264, 1080p, 12-15 fps and a fast shutter (1/100 or faster) work well.
+* Recognition takes the picture after a model is free, so a busy server never works on an old picture. A still
+  picture with nobody in it is searched once a second.
+* An unrecognized or uncertain face is reported after three looks, or two looks 0.6 s apart, or within about a
+  second of leaving the view.
+* The event is sent at once with the best photo so far. If a clearly better one follows while the person is still
+  in view, it replaces the photo (`POST /internal/detections/photos`, at most twice). Reviewed and held events
+  keep their photo.
+
+### Objects taken for faces (always on)
+
+A plant or pot can pass the face detector. `app/pipelines/object_guard.py` checks each face before it is
+tracked, using the length of its SFace vector (test plants under 7, clear faces 12-14). From 9 the face is
+accepted. Under 6 it is dropped. In between, the YOLOX person model must find a person whose head is at that
+place. This does not depend on the `personDetection` setting. If the person model is missing, faces under 7
+are dropped, so run `python scripts/download_models.py` on the server.
 
 ### Person detection (optional, off by default)
 

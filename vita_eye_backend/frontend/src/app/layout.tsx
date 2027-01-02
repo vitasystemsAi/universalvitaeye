@@ -23,8 +23,9 @@ export const viewport: Viewport = { themeColor: '#05080f' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body>
+    // Browser extensions such as Grammarly add attributes to these two tags before React loads.
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <ToastProvider>
           <MonitorProvider>
             {children}

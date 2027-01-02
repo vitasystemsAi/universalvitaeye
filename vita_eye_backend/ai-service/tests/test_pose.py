@@ -47,7 +47,7 @@ def test_chin_up_and_down():
     assert "up" in poses_ready(0.0, 0.50, 0.0)
     matched, nudge = pose_nudge("up", 0.0, 0.50, 0.0, [])
     assert matched and nudge == "Hold still"
-    assert poses_ready(0.0, -0.20, 0.0) == ["down"]
+    assert "down" in poses_ready(0.0, -0.20, 0.0)
     matched, nudge = pose_nudge("up", 0.0, 0.13, 0.0, [])
     assert not matched and nudge == "Lift your chin a little"
 
@@ -69,3 +69,9 @@ def test_tilt_and_blockers_do_not_match():
     assert not matched and nudge == "Look into the guide"
     matched, nudge = pose_nudge("left", 0.0, 0.0, 0.0, [])
     assert not matched and "left" in nudge
+
+
+def test_straight_ignores_the_shading_under_the_nose():
+    # A moustache or side light moved this reading from -0.8 to 1.4 on clear straight photos.
+    for pitch in (-0.8, 0.5, 1.4):
+        assert pose_nudge("straight", 0.05, pitch, 0.05, []) == (True, "Hold still")

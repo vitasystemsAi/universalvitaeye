@@ -58,7 +58,7 @@ def test_commanded_turn_is_not_scored_as_a_failed_frontal():
     assert unlabelled.score < turned.score - 0.1
 
 
-@pytest.mark.parametrize("target,yaw", [("left", 0.5), ("right", -0.5), ("straight", 0.5)])
+@pytest.mark.parametrize("target,yaw", [("left", 0.55), ("right", -0.55), ("straight", 0.5)])
 def test_profile_is_still_refused(target, yaw):
     assert "POSE_NOT_FRONTAL" in verdict(target=target, yaw=yaw)[1]
 
@@ -150,3 +150,32 @@ def test_two_people_and_unknown_pose_are_refused(client):
     r = embed(client, jpeg(np.hstack([a, b])), "straight")
     assert r.status_code == 422 and r.json()["detail"]["reasons"] == ["MULTIPLE_FACES"]
     assert embed(client, jpeg(a), "sideways").status_code == 400
+
+
+def close_up(name, engine, width=1080):
+    """The face cropped to fill the guide and saved at phone resolution."""
+    img = load(name)
+    x, y, w, h = engine.detect(img)[0].bbox
+    crop = img[max(0, y - int(0.12 * h)):y + int(1.1 * h), max(0, x - int(0.1 * w)):x + int(1.1 * w)]
+    return cv2.resize(crop, (width, int(width * crop.shape[0] / crop.shape[1])), interpolation=cv2.INTER_CUBIC)
+
+
+@pytest.mark.parametrize("name", PEOPLE)
+def test_face_filling_the_guide_enrolls(client, engine, name):
+    # At full size the detector scored these 0.60-0.69 and the clear photo was refused.
+    img = close_up(name, engine)
+    r = embed(client, jpeg(img), "straight")
+    assert r.status_code == 200, r.text
+    assert r.json()["quality"]["detectionScore"] >= 0.9
+    small = cv2.resize(img, None, fx=0.45, fy=0.45, interpolation=cv2.INTER_AREA)
+    assert guide(client, jpeg(small), "straight", sourceWidth=str(img.shape[1]))["matched"]
+
+
+def test_close_up_still_tells_people_apart(client, engine):
+    a1, a2, b = (np.array(embed(client, jpeg(close_up(n, engine)), "straight").json()["embedding"]) for n in PEOPLE)
+    assert a1 @ a2 > 0.7
+    assert max(a1 @ b, a2 @ b) < 0.28
+
+
+def test_plant_pot_does_not_enroll(client):
+    assert embed(client, fixture_bytes("plant_pot.png"), "straight").status_code == 422

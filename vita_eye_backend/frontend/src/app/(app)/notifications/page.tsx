@@ -20,8 +20,9 @@ function Inbox() {
   const notify = useToast();
   const [page, setPage] = useState(1);
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const { data, meta, raw, loading, error, reload, setData } = useApi<AppNotification[]>('/notifications', { page, pageSize: 20, unread: unreadOnly ? 'true' : undefined });
-  useSocketEvent<AppNotification>('notification:new', (n) => page === 1 && setData((prev) => [n, ...(prev ?? [])].slice(0, 20)));
+  const [kind, setKind] = useState<'' | 'SUSPENDED' | 'UNRECOGNIZED'>('');
+  const { data, meta, raw, loading, error, reload, setData } = useApi<AppNotification[]>('/notifications', { page, pageSize: 20, unread: unreadOnly ? 'true' : undefined, kind: kind || undefined });
+  useSocketEvent<AppNotification>('notification:new', (n) => page === 1 && (!kind || n.kind === kind) && setData((prev) => [n, ...(prev ?? [])].slice(0, 20)));
 
   async function read(n: AppNotification) {
     if (n.readAt) return;
@@ -55,6 +56,11 @@ function Inbox() {
           <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={unreadOnly} onChange={(e) => { setUnreadOnly(e.target.checked); setPage(1); }} /> Unread only
           {typeof raw?.unread === 'number' && <Badge tone="blue">{raw.unread as number} unread</Badge>}
         </label>
+        <Select className="w-52" value={kind} onChange={(e) => { setKind(e.target.value as typeof kind); setPage(1); }} aria-label="Alert type">
+          <option value="">All alerts</option>
+          <option value="SUSPENDED">Suspended people</option>
+          <option value="UNRECOGNIZED">Unrecognized people</option>
+        </Select>
         <Button size="sm" variant="secondary" icon={<CheckCheck className="h-4 w-4" />} onClick={() => void readAll()}>
           Mark all read
         </Button>
@@ -67,10 +73,10 @@ function Inbox() {
       ) : (
         <ul className="divide-y divide-ink-800">
           {data.map((n) => (
-            <li key={n.id} className={`flex items-start gap-3 px-5 py-4 ${n.readAt ? '' : 'bg-brand-500/5'}`}>
-              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-brand-400'}`} />
+            <li key={n.id} className={`flex items-start gap-3 px-5 py-4 ${n.kind === 'SUSPENDED' ? 'border-l-4 border-red-500' : ''} ${n.readAt ? '' : n.kind === 'SUSPENDED' ? 'bg-red-500/10' : 'bg-brand-500/5'}`}>
+              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : n.kind === 'SUSPENDED' ? 'bg-red-500' : 'bg-brand-400'}`} />
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-ink-100">{n.title}</p>
+                <p className={`text-sm font-medium ${n.kind === 'SUSPENDED' ? 'text-red-300' : 'text-ink-100'}`}>{n.title}</p>
                 <p className="mt-0.5 text-sm break-words text-ink-300">{n.message}</p>
                 <p className="mt-1 text-xs text-ink-400">{fmtDateTime(n.createdAt)}</p>
               </div>
@@ -242,9 +248,9 @@ function SettingsPanel() {
     <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-2">
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">Alert triggers</h3>
+        <Switch label="Suspended person alerts" description="Notify in the app and on the web when a suspended person is seen on camera. Not sent by email" checked={d.suspendedAlerts} onChange={(v) => set({ suspendedAlerts: v })} disabled={!editable} />
         <Switch label="Unrecognized person alerts" description="Notify after a face stays unrecognized across two verification passes, including today's tally" checked={d.unknownAlerts} onChange={(v) => set({ unknownAlerts: v })} disabled={!editable} />
         <Switch label="Uncertain match alerts" description="Notify for low-confidence matches requiring review" checked={d.uncertainAlerts} onChange={(v) => set({ uncertainAlerts: v })} disabled={!editable} />
-        <Switch label="Suspended person alerts" description="Notify in the app and on the web when a suspended person is seen on camera. Not sent by email" checked={d.suspendedAlerts} onChange={(v) => set({ suspendedAlerts: v })} disabled={!editable} />
         <h3 className="pt-4 text-sm font-semibold">Channels</h3>
         <Switch label="In-app" description="Real-time notification center and toasts" checked={d.channels.inApp} onChange={(v) => set({ channels: { ...d.channels, inApp: v } })} disabled={!editable} />
         <Switch

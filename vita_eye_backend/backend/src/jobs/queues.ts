@@ -31,11 +31,12 @@ export function getMaintenanceQueue(): Queue {
 
 /**
  * Notification jobs use the notification id as jobId, so the same alert is never queued twice.
+ * Urgent alerts skip the queue: BullMQ runs jobs without a priority before those with one.
  * The organization travels with the job so the worker reads the right tenant database.
  */
-export async function enqueueNotification(notificationId: string) {
+export async function enqueueNotification(notificationId: string, urgent = false) {
   const organizationId = currentTenant()?.organizationId ?? null;
-  await getNotificationQueue().add('deliver', { notificationId, organizationId }, { jobId: `n-${notificationId}` });
+  await getNotificationQueue().add('deliver', { notificationId, organizationId }, { jobId: `n-${notificationId}`, ...(urgent ? {} : { priority: 10 }) });
 }
 
 export async function scheduleMaintenance() {

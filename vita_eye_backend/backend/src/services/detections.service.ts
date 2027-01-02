@@ -8,8 +8,8 @@ import { emitToOrg } from '../sockets/emitter';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
 import { audit } from './audit.service';
-import type { ConfirmedEvent } from './ai.client';
-import { createEvidenceRow, writeEvidenceFile } from './evidence.service';
+import type { BetterPhoto, ConfirmedEvent } from './ai.client';
+import { createEvidenceRow, deleteEvidenceFile, writeEvidenceFile } from './evidence.service';
 import { countUnrecognizedToday, notifyForEvent } from './notifications.service';
 import { assertCameraInScope, cameraScopeWhere } from './scope';
 import { getSettings } from './settings.service';
@@ -172,6 +172,53 @@ export async function recordEvents(organizationId: string, camera: Camera, event
     }
   }
   return saved;
+}
+
+/** A track lasts seconds. Older events are never touched. */
+const PHOTO_WINDOW_MS = 5 * 60_000;
+
+/** Swaps an event's photos for clearer ones of the same person. An event somebody has reviewed or put on hold keeps its photos. */
+export async function improveEventPhotos(organizationId: string, camera: Camera, photos: BetterPhoto[]) {
+  const settings = await getSettings(organizationId);
+  if (!settings.events.captureEvidence) return 0;
+  let improved = 0;
+  for (const photo of photos) {
+    const event = await DetectionEvent.findOne({
+      where: { organizationId, cameraId: camera.id, trackId: photo.trackId, createdAt: { [Op.gte]: new Date(Date.now() - PHOTO_WINDOW_MS) } },
+      order: [['createdAt', 'DESC']],
+    });
+    if (!event || photoHidden(event) || event.legalHold || event.acknowledgedBy || event.resolvedBy) continue;
+    const old = await EventEvidence.scope('withStorage').findAll({ where: { eventId: event.id, evidenceType: { [Op.in]: ['FACE', 'SNAPSHOT'] } } });
+    // No photo was kept for this event, for example because storage is full.
+    if (!old.length) continue;
+    const images: Array<[EvidenceType, Buffer | null]> = [
+      ['FACE', decodeJpeg(photo.evidenceFaceJpegB64)],
+      ['SNAPSHOT', decodeJpeg(photo.evidenceJpegB64)],
+    ];
+    if (images.some(([, jpeg]) => !jpeg)) continue;
+    const files: Array<{ type: EvidenceType; file: Awaited<ReturnType<typeof writeEvidenceFile>> }> = [];
+    try {
+      for (const [type, jpeg] of images) files.push({ type, file: await writeEvidenceFile(organizationId, jpeg!) });
+      await sequelize.transaction(async (transaction) => {
+        for (const { type, file } of files) await createEvidenceRow(file, event.id, settings.retention.evidenceDays, transaction, type);
+        await EventEvidence.destroy({ where: { id: { [Op.in]: old.map((row) => row.id) } }, transaction });
+      });
+    } catch (err) {
+      await Promise.all(files.map(({ file }) => file.cleanup().catch(() => undefined)));
+      throw err;
+    }
+    improved += 1;
+    await Promise.all(old.map((row) => deleteEvidenceFile(row.storageReference)));
+    const full = await DetectionEvent.findByPk(event.id, {
+      include: [
+        { model: Camera, as: 'camera', paranoid: false },
+        { model: RegisteredPerson, as: 'person', paranoid: false },
+        { model: EventEvidence, as: 'evidence' },
+      ],
+    });
+    if (full) emitToOrg(organizationId, 'event:photo', presentEventSummary(full));
+  }
+  return improved;
 }
 
 export interface EventFilters {

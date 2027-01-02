@@ -11,6 +11,7 @@ import PageHeader from '../../components/common/PageHeader';
 import api, { extractData, getErrorMessage } from '../../services/api';
 import useAuth from '../../hooks/useAuth';
 import { gateSoundEnabled } from '../../components/gate/GateSoundButton';
+import UnknownFaces from '../../components/gate/UnknownFaces';
 import { brand } from '../../styles/theme';
 import { usePersistentState } from '../../hooks/usePersistentState';
 
@@ -251,6 +252,12 @@ const GatePage = () => {
     if (!person) return `Face ${scan.pin}`;
     return person.detail && person.detail !== 'Resident' ? `${person.name} · ${person.detail}` : person.name;
   };
+  const commandLabel = (command) => {
+    const answer = command.state === 'failed' ? 'refused by the reader' : 'waiting for the reader';
+    if (command.kind === 'zone') return `Closed schedule used to block people · ${answer}`;
+    const action = { open: 'Allow', unknown_open: 'Allow', hold: 'Block', unknown_hold: 'Block', removed: 'Remove', purge: 'Remove' }[command.kind] || command.kind;
+    return `${action} ${command.pin ? scanWho({ pin: command.pin }) : ''} · ${answer}`;
+  };
   const visiblePeople = (deviceId) => people.filter((person) => {
     const pass = passFor(deviceId, person);
     const q = rosterQuery.trim().toLowerCase();
@@ -314,7 +321,7 @@ const GatePage = () => {
       />
 
       <Tabs
-        value={gateTab}
+        value={gateTab === 2 && !canEdit ? 0 : gateTab}
         onChange={(_, v) => setGateTab(v)}
         sx={{ mb: 2, borderBottom: 1, borderColor: 'divider', overflow: 'visible', '& .MuiTab-root': { overflow: 'visible' } }}
       >
@@ -324,9 +331,14 @@ const GatePage = () => {
             {`Face Scanned Log (${(desk?.scans || []).length})`}
           </Badge>
         )} />
+        {canEdit && <Tab label="Unknown Faces" />}
       </Tabs>
 
-      {gateTab === 0 && (
+      {gateTab === 2 && canEdit && (
+        <UnknownFaces hostels={hostels} hostelId={hostelId} onHostelChange={setHostelId} />
+      )}
+
+      {(gateTab === 0 || (gateTab === 2 && !canEdit)) && (
         <Box>
       <TextField
         select
@@ -394,13 +406,16 @@ const GatePage = () => {
       {(desk?.stuck_commands || []).length > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           <Typography sx={{ fontWeight: 700, fontSize: 13, mb: 0.5 }}>
-            Commands waiting on a reader
+            {`Reader has not confirmed ${desk.stuck_commands.length} change(s)`}
           </Typography>
-          {desk.stuck_commands.map((command) => (
+          {desk.stuck_commands.slice(0, 10).map((command) => (
             <Typography key={command.id} variant="caption" component="div">
-              {command.state} · {command.kind} · since {command.updated_at ? new Date(command.updated_at).toLocaleString() : '—'}
+              {commandLabel(command)} · {command.updated_at ? new Date(command.updated_at).toLocaleString() : '—'}
             </Typography>
           ))}
+          {desk.stuck_commands.length > 10 && (
+            <Typography variant="caption" component="div">and {desk.stuck_commands.length - 10} more</Typography>
+          )}
         </Alert>
       )}
 

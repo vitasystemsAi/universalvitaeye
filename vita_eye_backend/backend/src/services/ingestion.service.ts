@@ -10,7 +10,7 @@ import { AppError } from '../utils/errors';
 import { assertCameraUrlAllowed, describeCameraReachability, parseCidrs, withCredentials } from '../utils/network';
 import { isWithinSchedule } from '../utils/schedule';
 import { inferenceSlots, listStreams, policyFrom, processFrame, pushPolicy, startStream, stopStream, type FrameFace } from './ai.client';
-import { recordEvents } from './detections.service';
+import { improveEventPhotos, recordEvents } from './detections.service';
 import { galleryVersion } from './gallery.service';
 import { cameraInScope } from './scope';
 import { getSettings, onSettingsChanged } from './settings.service';
@@ -174,6 +174,9 @@ export async function handleBrowserFrame(ctx: AuthContext, cameraId: string, jpe
       policy: policyFrom(settings),
     });
     const saved = result.events.length ? await recordEvents(camera.organizationId, camera, result.events) : [];
+    if (result.photos?.length) {
+      void improveEventPhotos(camera.organizationId, camera, result.photos).catch((err) => logger.warn({ cameraId, err: (err as Error).message }, 'Clearer photo not saved'));
+    }
     const alerts = saved.filter((e) => e.eventType !== 'KNOWN').map((e) => ({ id: e.id, eventType: e.eventType as 'UNKNOWN' | 'UNCERTAIN' }));
 
     let names = new Map<string, string>();

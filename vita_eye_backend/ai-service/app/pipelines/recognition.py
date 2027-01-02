@@ -16,8 +16,9 @@ import numpy as np
 
 from app.models.schemas import Policy
 from app.pipelines.classifier import classify
+from app.pipelines.object_guard import ObjectGuard
 from app.pipelines.person_tracker import PersonTracker, is_weak_face
-from app.pipelines.tracker import CameraTracker, Decision, Observation, Track
+from app.pipelines.tracker import PHOTO_WAIT_SEC, CameraTracker, Decision, Observation, Track, iou
 from app.services.face_engine import FaceEngine
 from app.services.gallery import Gallery, GalleryStore
 from app.services.person_engine import PersonDetector
@@ -70,6 +71,7 @@ class RecognitionPipeline:
         self.galleries = galleries
         self.persons = persons
         self._people: dict[str, PersonTracker] = {}
+        self._guards: dict[str, ObjectGuard] = {}
         self._trackers: dict[str, CameraTracker] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
@@ -85,7 +87,14 @@ class RecognitionPipeline:
         with self._guard:
             self._trackers.pop(camera_id, None)
             self._people.pop(camera_id, None)
+            self._guards.pop(camera_id, None)
             self._locks.pop(camera_id, None)
+
+    def watching(self, camera_id: str) -> bool:
+        """True while somebody is being followed on this camera."""
+        with self._guard:
+            tracker = self._trackers.get(camera_id)
+        return bool(tracker and tracker.tracks)
 
     def _find_people(self, img: np.ndarray, faces: list, camera_id: str, policy: Policy, now: float) -> tuple[Optional[PersonTracker], list]:
         """Follow people and drop a weak face that sits on nobody. Any doubt keeps the face."""
@@ -123,20 +132,30 @@ class RecognitionPipeline:
         with self.engine.slot():
             faces = self.engine.detect(img)
             people, faces = self._find_people(img, faces, camera_id, policy, now)
+            with self._guard:
+                guard = self._guards.setdefault(camera_id, ObjectGuard())
+            with lock:
+                people_seen = [t.bbox for t in tracker.tracks.values() if t.verified]
             analysed = []
             for f in faces:
                 aligned, q = self.engine.analyse(img, f, policy.min_face_size, policy.min_detection_score)
                 ok = q.identifiable(policy.min_face_size, policy.min_detection_score)
-                emb = self.engine.embed_aligned(aligned) if ok else None
+                emb, strength = self.engine.embed_scored(aligned) if ok else (None, 0.0)
+                checked = any(iou(f.bbox, box) >= 0.25 for box in people_seen)
+                if ok and not checked and not guard.is_person(img, f.bbox, strength, self.persons, now):
+                    continue
                 analysed.append((f, q, ok, emb))
 
         face_results = []
         events = []
+        photos = []
         with lock:
             for gone in tracker.expire(now, policy):
                 decision = tracker.finalize(gone, policy)
                 if decision:
                     events.append(self._event(gone, decision, gone.last_seen, policy, gallery))
+                elif gone.emitted:
+                    photos += self._better_photo(gone, gallery, now, last=True)
             tracks = tracker.assign(
                 [f.bbox for f, *_ in analysed],
                 now,
@@ -187,6 +206,7 @@ class RecognitionPipeline:
                 if item["ok"] and min(f.bbox[2], f.bbox[3]) < LIVE_CLEAR_FACE:
                     label = track.confirm_far(label, item["person_id"])
                 person_id = item["person_id"] if label == "KNOWN" else None
+                track.verified = track.verified or item["ok"]
                 track.observations.append(
                     Observation(
                         t=now,
@@ -198,15 +218,18 @@ class RecognitionPipeline:
                     )
                 )
                 wants_photo = label != "KNOWN" or gallery.is_suspended(person_id)
-                if policy.capture_evidence and item["ok"] and wants_photo and q.score > track.best_quality:
+                photo = q.photo_score()
+                if policy.capture_evidence and item["ok"] and wants_photo and track.wants_photo(photo):
                     # Keep a reference only; JPEG encoding is deferred until an event is emitted.
-                    track.best_quality = q.score
+                    track.best_quality = photo
                     track.evidence_frame = img
                     track.evidence_bbox = f.bbox
 
                 decision = tracker.evaluate(track, policy, now)
                 if decision:
                     events.append(self._event(track, decision, now, policy, gallery))
+                elif track.emitted:
+                    photos += self._better_photo(track, gallery, now)
 
                 display, disp_person, disp_sim = track.display_label()
                 # The live box stays on "Verifying" only until this track is confirmed.
@@ -226,22 +249,51 @@ class RecognitionPipeline:
                     }
                 )
 
+            for gone in tracker.left(now):
+                decision = tracker.finalize(gone, policy)
+                if decision:
+                    events.append(self._event(gone, decision, gone.last_seen, policy, gallery))
+
             if people is not None:
                 face_results.extend(people.link(face_results, gallery.name_for, now)[: max(0, MAX_OVERLAY_BOXES - len(face_results))])
 
         h, w = img.shape[:2]
-        return {"faces": face_results, "events": events, "frameSize": [w, h], "modelVersion": self.engine.model_version}
+        return {"faces": face_results, "events": events, "photos": photos, "frameSize": [w, h], "modelVersion": self.engine.model_version}
+
+    def _better_photo(self, track: Track, gallery: Gallery, now: float, last: bool = False) -> list[dict]:
+        """A clearer photo for an event that was already sent, or nothing."""
+        if track.evidence_frame is None or track.evidence_bbox is None or not (last or now - track.photo_at >= PHOTO_WAIT_SEC):
+            return []
+        if track.sent_quality is None:
+            # There was no event with a photo, for example a repeat visit that is not reported again.
+            track.drop_photo()
+            return []
+        recent = next((o for o in reversed(track.observations) if o.label not in ("LOW_QUALITY", "FAR")), None)
+        if recent is not None and recent.label == "KNOWN" and not gallery.is_suspended(recent.person_id):
+            # Recognised after all. Photos of registered people are not kept.
+            track.drop_photo()
+            track.sent_quality = None
+            return []
+        photo = {
+            "trackId": track.id,
+            "evidenceJpegB64": base64.b64encode(_scene_jpeg(track.evidence_frame, track.evidence_bbox)).decode(),
+            "evidenceFaceJpegB64": base64.b64encode(_closeup_jpeg(track.evidence_frame, track.evidence_bbox)).decode(),
+        }
+        track.sent_quality, track.photo_at = track.best_quality, now
+        track.photo_updates += 1
+        track.drop_photo()
+        return [photo]
 
     def _event(self, track: Track, decision: Decision, at: float, policy: Policy, gallery: Gallery) -> dict:
         scene = face = None
+        track.sent_quality, track.photo_at, track.photo_updates = None, at, 0
         # Photos of registered people are never taken, except for someone suspended in Vita Stay.
         wants_photo = decision.event_type != "KNOWN" or gallery.is_suspended(decision.person_id)
         if policy.capture_evidence and wants_photo and track.evidence_frame is not None and track.evidence_bbox is not None:
             scene = base64.b64encode(_scene_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
             face = base64.b64encode(_closeup_jpeg(track.evidence_frame, track.evidence_bbox)).decode()
-        track.evidence_frame = None
-        track.evidence_bbox = None
-        track.best_quality = -1.0
+            track.sent_quality = track.best_quality
+        track.drop_photo()
         return {
             "trackId": track.id,
             "eventType": decision.event_type,

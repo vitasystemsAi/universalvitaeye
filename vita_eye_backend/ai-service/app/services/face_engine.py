@@ -39,6 +39,13 @@ CONFIRM_SCORE_FLOOR = 0.05
 # A box the detector was unsure about the first time (too weak for live matching) needs a clearer second look.
 CONFIRM_WEAK_BELOW = 0.62
 CONFIRM_WEAK_MIN_SCORE = 0.50
+# An enrollment face fills the guide. YuNet scores such a large face low and places its landmarks loosely:
+# the same clear photo scored 0.62-0.74 at full size and 0.91+ at these sizes. The landmarks are the median of the views.
+ENROLL_VIEW_SIDES = (640, 960, 480)
+# Border added around the photo so a face touching the edge is still seen whole.
+ENROLL_VIEW_PAD = 0.25
+# Below this share of the photo's long side the face is not a close-up, and the normal detector handles it better.
+ENROLL_CLOSE_SHARE = 0.2
 # Aligned faces brighter than this are embedded unchanged, so well-lit enrollments stay valid.
 LIGHT_LIFT_BELOW = 78.0
 
@@ -97,6 +104,10 @@ class FaceEngine:
 
     @contextmanager
     def slot(self):
+        """Borrow a set of models. A thread that already holds one keeps using it."""
+        if getattr(self._local, "held", False):
+            yield
+            return
         with self._slots:
             try:
                 models = self._idle.pop()
@@ -104,9 +115,11 @@ class FaceEngine:
                 models = _Models(self.detector_path, self.recognizer_path)
             previous = getattr(self._local, "models", None)
             self._local.models = models
+            self._local.held = True
             try:
                 yield
             finally:
+                self._local.held = False
                 self._local.models = previous
                 self._idle.append(models)
 
@@ -128,6 +141,35 @@ class FaceEngine:
             if _looks_like_face(face.row) and _has_human_appearance(prepared, face.row)
         ]
         return [face for face in _prune_faces(human) if self._holds_at_other_sizes(prepared, face)]
+
+    def detect_enroll(self, img: np.ndarray) -> list[DetectedFace]:
+        """Faces in an enrollment photo or guide frame, where one face is close to the camera.
+
+        Both are looked at in the same view sizes, so the guide and the saved photo agree.
+        """
+        prepared = _detection_view(img)
+        pad = int(ENROLL_VIEW_PAD * max(img.shape[:2]))
+        padded = cv2.copyMakeBorder(prepared, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        views = [self._detect_scaled(padded, 1.0, side) for side in ENROLL_VIEW_SIDES]
+        faces = []
+        for first in views[0]:
+            rows = [first.row]
+            for view in views[1:]:
+                same = max(view, key=lambda face: _iou(face, first), default=None)
+                if same is not None and _iou(same, first) >= 0.4:
+                    rows.append(same.row)
+            row = np.median(np.stack(rows), axis=0).astype(np.float32)
+            row[[0, 1, *range(4, 14)]] -= pad
+            faces.append(DetectedFace(row))
+        faces = [
+            face
+            for face in _prune_faces([f for f in faces if _looks_like_face(f.row) and _has_human_appearance(prepared, f.row)])
+            if self._holds_at_other_sizes(prepared, face)
+        ]
+        largest = max((min(face.bbox[2], face.bbox[3]) for face in faces), default=0)
+        if largest < ENROLL_CLOSE_SHARE * max(img.shape[:2]):
+            return self.detect(img)
+        return faces
 
     def _holds_at_other_sizes(self, img: np.ndarray, face: DetectedFace) -> bool:
         """True when the detector still sees this face after the box is resized."""
@@ -206,10 +248,14 @@ class FaceEngine:
         return recognizer.alignCrop(big, row)
 
     def embed_aligned(self, aligned: np.ndarray) -> np.ndarray:
+        return self.embed_scored(aligned)[0]
+
+    def embed_scored(self, aligned: np.ndarray) -> tuple[np.ndarray, float]:
+        """Unit embedding and its length before scaling. SFace gives a clear face a long vector and an object a short one."""
         recognizer = self._models().recognizer
         feat = recognizer.feature(_compensate_light(aligned)).astype(np.float32).reshape(-1)
         norm = float(np.linalg.norm(feat))
-        return feat / norm if norm > 0 else feat
+        return (feat / norm if norm > 0 else feat), norm
 
     def analyse(
         self,

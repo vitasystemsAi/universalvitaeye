@@ -33,6 +33,7 @@ function AlertsView() {
   useSocketEvent<{ id: string; reviewStatus: EventSummary['reviewStatus'] }>('event:updated', (u) => {
     setData((prev) => (prev ?? []).map((x) => (x.id === u.id ? { ...x, reviewStatus: u.reviewStatus } : x)));
   });
+  useSocketEvent<EventSummary>('event:photo', (e) => setData((prev) => (prev ?? []).map((x) => (x.id === e.id ? { ...x, ...e } : x))));
 
   return (
     <>

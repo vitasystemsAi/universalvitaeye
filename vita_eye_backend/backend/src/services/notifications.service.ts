@@ -9,6 +9,7 @@ import { enqueueNotification } from '../jobs/queues';
 import { emitToUser } from '../sockets/emitter';
 import { AppError } from '../utils/errors';
 import { pageMeta } from '../utils/http';
+import { alertKind, SUSPENDED_TITLE, UNRECOGNIZED_TITLE } from '../utils/alertKind';
 import { suspensionKind } from '../utils/suspension';
 import { audit } from './audit.service';
 import { emailConfigured } from './email.service';
@@ -25,6 +26,7 @@ function presentNotification(n: Notification) {
     id: n.id,
     eventId: n.eventId,
     channel: n.channel,
+    kind: alertKind(n.title),
     title: n.title,
     message: n.message,
     deliveryStatus: n.deliveryStatus,
@@ -96,7 +98,7 @@ async function createAndDispatch(
       created++;
       if (channel === 'IN_APP') emitToUser(userId, 'notification:new', presentNotification(row));
       else if (row.deliveryStatus === 'PENDING') {
-        await enqueueNotification(row.id).catch((e) =>
+        await enqueueNotification(row.id, alertKind(title) === 'SUSPENDED').catch((e) =>
           logger.error({ err: (e as Error).message, notificationId: row.id }, 'Failed to enqueue notification (will remain PENDING)'),
         );
       }
@@ -189,7 +191,7 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
         recipients.map((u) => u.id),
         event.id,
         channels,
-        `Suspended person seen — ${camera.cameraName}`,
+        `${SUSPENDED_TITLE} — ${camera.cameraName}`,
         `${who} is suspended${suspension === 'RENT_DUE' ? ' for unpaid rent' : ''} and was seen at ${place} on ${when}. Review: ${eventLink(event.id)}`,
       );
       return;
@@ -202,7 +204,7 @@ export async function notifyForEvent(event: DetectionEvent, camera: Camera, unre
         logger.warn({ err, eventId: event.id }, 'Unrecognized tally unavailable; notification will omit the count');
       }
     }
-    const label = event.eventType === 'UNKNOWN' ? 'Unrecognized person confirmed' : 'Uncertain detection requires review';
+    const label = event.eventType === 'UNKNOWN' ? UNRECOGNIZED_TITLE : 'Uncertain detection requires review';
     const title = `${label} — ${camera.cameraName}`;
     const verified = event.eventType === 'UNKNOWN' ? ' Confirmed on sight.' : '';
     const countLine = tally != null ? ` Unrecognized today: ${tally}.` : '';
@@ -226,9 +228,12 @@ export async function notifyPrivacyAdmins(organizationId: string, title: string,
   }
 }
 
-export async function listMine(ctx: AuthContext, q: { page: number; pageSize: number; unread?: boolean }) {
+export async function listMine(ctx: AuthContext, q: { page: number; pageSize: number; unread?: boolean; kind?: 'SUSPENDED' | 'UNRECOGNIZED' | 'NOT_SUSPENDED' }) {
   const where: WhereOptions<Notification> = { userId: ctx.userId, channel: 'IN_APP' };
   if (q.unread) Object.assign(where, { readAt: null });
+  if (q.kind === 'SUSPENDED') Object.assign(where, { title: { [Op.startsWith]: SUSPENDED_TITLE } });
+  if (q.kind === 'UNRECOGNIZED') Object.assign(where, { title: { [Op.startsWith]: UNRECOGNIZED_TITLE } });
+  if (q.kind === 'NOT_SUSPENDED') Object.assign(where, { title: { [Op.notLike]: `${SUSPENDED_TITLE}%` } });
   const [{ rows, count }, unread] = await Promise.all([
     Notification.findAndCountAll({ where, order: [['createdAt', 'DESC']], limit: q.pageSize, offset: (q.page - 1) * q.pageSize }),
     Notification.count({ where: { userId: ctx.userId, channel: 'IN_APP', readAt: null } }),

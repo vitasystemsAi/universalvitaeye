@@ -56,6 +56,8 @@ export async function enablePush(): Promise<void> {
  * change needs a new id: the first channel pointed at a sound file that is not in the APK.
  */
 export const ANDROID_CHANNEL_ID = 'vita-alerts-v2';
+/** Must match ANDROID_SUSPENDED_CHANNEL_ID in backend/src/services/push.service.ts. */
+const ANDROID_SUSPENDED_CHANNEL_ID = 'vita-suspended-v1';
 const OLD_ANDROID_CHANNEL_ID = 'vita-alerts';
 const NATIVE_TOKEN_KEY = 'vita-eye.native-push-token';
 
@@ -160,6 +162,9 @@ export async function registerNativePush(interactive = false): Promise<void> {
     if (perm.receive !== 'granted') throw new Error('Notification permission was not granted. Enable it in Android settings.');
     await plugin
       .createChannel({ id: ANDROID_CHANNEL_ID, name: 'Security alerts', description: 'Unrecognized person alerts', importance: 5, visibility: 1, vibration: true, lights: true })
+      .catch(() => undefined);
+    await plugin
+      .createChannel({ id: ANDROID_SUSPENDED_CHANNEL_ID, name: 'Suspended person alerts', description: 'A suspended person was seen on camera', importance: 5, visibility: 1, vibration: true, lights: true, lightColor: '#dc2626' })
       .catch(() => undefined);
     await plugin.deleteChannel({ id: OLD_ANDROID_CHANNEL_ID }).catch(() => undefined);
     await new Promise<void>((resolve, reject) => {

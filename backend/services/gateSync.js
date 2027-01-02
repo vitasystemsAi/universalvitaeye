@@ -463,6 +463,8 @@ const issuePass = async ({ hostelId, deviceId, personType, personId }) => {
       sync_state: 'pending',
       hold_reason: decision.access === 'hold' ? decision.reason : null,
     });
+    // This face now has an owner, so a block still waiting for an unknown face must not reach the reader.
+    await require('./gateUnknown').cancelPending(device.id, pinValue);
     require('./vitaEyeOutbox').emitGateEvent(pass, 'gate.access_changed', { previousAccess: null }).catch(() => {});
   }
   decision = await standingForPass(ops, hostelId, pass);

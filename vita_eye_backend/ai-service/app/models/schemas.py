@@ -77,9 +77,18 @@ class ConfirmedEvent(CamelModel):
     evidence_face_jpeg_b64: Optional[str] = None
 
 
+class BetterPhoto(CamelModel):
+    """A clearer photo for the event already sent for this track."""
+
+    track_id: str
+    evidence_jpeg_b64: str
+    evidence_face_jpeg_b64: str
+
+
 class FrameResponse(CamelModel):
     faces: list[FaceResult]
     events: list[ConfirmedEvent]
+    photos: list[BetterPhoto] = Field(default_factory=list)
     frame_size: tuple[int, int]
     model_version: str
 

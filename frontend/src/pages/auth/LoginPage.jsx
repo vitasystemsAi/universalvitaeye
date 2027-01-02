@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import authStorage from '../../utils/authStorage';
@@ -46,6 +46,9 @@ const LoginPage = () => {
   const { enqueueSnackbar } = useSnackbar();
   const [showPassword, setShowPassword] = useState(false);
   const [sessionEnded] = useState(() => authStorage.hasSessionEnded());
+
+  // Shown once, straight after the automatic sign-out. A refresh or a later visit starts clean.
+  useEffect(() => { authStorage.clearSessionEnded(); }, []);
 
   const { register, handleSubmit, control, formState: { errors } } = useForm({
     defaultValues: {

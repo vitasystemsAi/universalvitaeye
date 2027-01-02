@@ -3,7 +3,7 @@ import type { FaceQuality, PoseTarget } from '../services/ai.client';
 
 export const POSE_ORDER = ['straight', 'left', 'right', 'up', 'down'] as const satisfies readonly PoseTarget[];
 
-/** Five angles are guided. These must pass; the others are optional. Their number is VITA_EYE_FACE_MIN in Vita Stay. */
+/** The capture page guides these, and they must pass. Chin up and chin down are still accepted but no longer asked for. Their number is VITA_EYE_FACE_MIN in Vita Stay. */
 export const REQUIRED_POSES = ['straight', 'left', 'right'] as const satisfies readonly PoseTarget[];
 export const MAX_ENROLL_FACES = POSE_ORDER.length;
 
