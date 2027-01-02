@@ -34,10 +34,10 @@ class Engine:
         return [SimpleNamespace(bbox=b, score=s) for b, s in self.faces]
 
     def analyse(self, *_args):
-        return None, SimpleNamespace(score=0.8, identifiable=lambda *_: True)
+        return None, SimpleNamespace(score=0.8, photo_score=lambda: 0.5, identifiable=lambda *_: True)
 
-    def embed_aligned(self, _aligned):
-        return self.embedding
+    def embed_scored(self, _aligned):
+        return self.embedding, 13.0
 
 
 class People:

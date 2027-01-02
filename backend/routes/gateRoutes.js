@@ -11,6 +11,8 @@ router.use(authenticate, authorize('super_admin', 'owner', 'supervisor', 'staff'
 router.get('/alerts', gate.alerts);
 router.get('/', gate.overview);
 router.patch('/settings', authorize('super_admin', 'owner', 'supervisor'), gate.updateSettings);
+router.get('/unknown', authorize('super_admin', 'owner', 'supervisor'), gate.unknownFaces);
+router.post('/unknown/access', authorize('super_admin', 'owner', 'supervisor'), gate.setUnknownFaces);
 router.get('/face-logs', gate.faceLogs);
 router.get('/reader-activity', gate.readerActivity);
 router.post('/devices', authorize('super_admin', 'owner', 'supervisor'), gate.createDevice);

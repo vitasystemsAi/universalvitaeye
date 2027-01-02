@@ -11,7 +11,14 @@ export function GET() {
     messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? '',
     appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? '',
   };
-  const body = config.apiKey
+  // Always present: the page also shows its own alerts through this worker on Android browsers.
+  const onClick = `self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const id = event.notification.data && event.notification.data.eventId;
+  event.waitUntil(clients.openWindow(id ? '/events/' + id : '/alerts'));
+});
+`;
+  const push = config.apiKey
     ? `importScripts('https://www.gstatic.com/firebasejs/${SDK_VERSION}/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/${SDK_VERSION}/firebase-messaging-compat.js');
 firebase.initializeApp(${JSON.stringify(config)});
@@ -25,14 +32,9 @@ messaging.onBackgroundMessage((payload) => {
     data: payload.data || {},
   });
 });
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const id = event.notification.data && event.notification.data.eventId;
-  event.waitUntil(clients.openWindow(id ? '/events/' + id : '/alerts'));
-});
 `
     : `// Web push is not configured for this deployment.\n`;
-  return new Response(body, {
+  return new Response(push + onClick, {
     headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' },
   });
 }

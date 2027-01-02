@@ -78,7 +78,7 @@ def enroll_embed(
 
     engine = request.app.state.engine
     with engine.slot():
-        faces = engine.detect(img)
+        faces = engine.detect_enroll(img)
         if not faces:
             _reject("No face detected", ["NO_FACE"])
         faces.sort(key=lambda f: f.bbox[2] * f.bbox[3], reverse=True)
@@ -151,7 +151,7 @@ def enroll_pose(
 
     engine = request.app.state.engine
     with engine.slot():
-        faces = engine.detect(img)
+        faces = engine.detect_enroll(img)
         faces.sort(key=lambda f: f.bbox[2] * f.bbox[3], reverse=True)
         aligned = engine.align(img, faces[0]) if faces else None
     if not faces:

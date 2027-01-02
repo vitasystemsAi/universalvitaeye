@@ -262,7 +262,7 @@ export default function PublicEnrollPage() {
           {hostel && step === 'capture' && tenant && (
             <div className="space-y-5">
               <p className="text-sm text-ink-300">
-                {tenant.name}, capture five angles: look straight, turn left, turn right, chin up, then chin down. Straight, left and right are required.
+                {tenant.name}, three photos are taken by themselves: look straight, turn a little left, then a little right.
               </p>
               <FaceCapture images={images} onChange={setImages} posePath={`/public/enroll/${code}/pose-guide`} />
               {error && (

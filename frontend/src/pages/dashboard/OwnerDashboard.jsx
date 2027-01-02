@@ -462,7 +462,7 @@ const OwnerDashboard = () => {
                 Highest outstanding invoices — collect these first
               </Typography>
             </Box>
-            <Button size="small" component={RouterLink} to="/rent" endIcon={<ChevronRightIcon />}>
+            <Button size="small" component={RouterLink} to="/rent" endIcon={<ChevronRightIcon />} sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
               All dues
             </Button>
           </Box>
@@ -481,7 +481,7 @@ const OwnerDashboard = () => {
                   to="/rent"
                   sx={{
                     display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 0.9fr) auto auto',
+                    gridTemplateColumns: { xs: 'minmax(0, 1fr) auto auto', sm: 'minmax(0, 1.4fr) minmax(0, 0.9fr) auto auto' },
                     gap: 1,
                     alignItems: 'center',
                     py: 1,
@@ -496,11 +496,14 @@ const OwnerDashboard = () => {
                 >
                   <Box sx={{ minWidth: 0 }}>
                     <Typography fontWeight={700} noWrap>{row.tenantName}</Typography>
-                    <Typography variant="caption" color="text.secondary" noWrap>
+                    <Typography variant="caption" color="text.secondary" noWrap component="div">
                       {row.hostelName} · {formatMonthLabel(row.month_year)}
                     </Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap component="div" sx={{ display: { sm: 'none' } }}>
+                      Due {row.due_date ? dayjs(row.due_date).format('DD/MM/YYYY') : '—'}
+                    </Typography>
                   </Box>
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography variant="caption" color="text.secondary" noWrap component="div" sx={{ display: { xs: 'none', sm: 'block' } }}>
                     Due {row.due_date ? dayjs(row.due_date).format('DD/MM/YYYY') : '—'}
                   </Typography>
                   <StatusChip status={row.status} />

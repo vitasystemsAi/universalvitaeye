@@ -63,6 +63,14 @@ describe('suspended person alert', () => {
     expect(h.created).toEqual([]);
   });
 
+  it('is marked as suspended and sent ahead of unrecognized people', async () => {
+    await seen('', { id: 'u', eventType: 'UNKNOWN', resolution: null, registeredPersonId: null });
+    await seen('1');
+    expect(h.emit.mock.calls.filter((c) => c[0] === 'all').map((c) => c[2].kind)).toEqual(['UNRECOGNIZED', 'SUSPENDED']);
+    const urgent = Object.fromEntries((h.queued.mock.calls as any[]).map(([id, flag]) => [h.created.find((r) => r.id === id).eventId, flag]));
+    expect(urgent).toEqual({ u: false, e1: true });
+  });
+
   it('leaves unrecognized alerts as they were', async () => {
     await seen('', { id: 'u', eventType: 'UNKNOWN', resolution: null, registeredPersonId: null });
     expect(h.created.filter((r) => r.userId === 'all').map((r) => r.channel)).toEqual(['IN_APP', 'EMAIL', 'PUSH']);

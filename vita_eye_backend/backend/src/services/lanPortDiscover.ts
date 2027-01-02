@@ -129,10 +129,11 @@ function discoverOnvif(bindAddress: string, waitMs: number): Promise<string[]> {
 }
 
 const RTSP_PATHS = [
-  { path: '/cam/realmonitor?channel=1&subtype=1', name: 'CP Plus' },
+  // The main stream first: the second one is too small for a clear face.
   { path: '/cam/realmonitor?channel=1&subtype=0', name: 'CP Plus' },
-  { path: '/Streaming/Channels/102', name: 'IP camera' },
+  { path: '/cam/realmonitor?channel=1&subtype=1', name: 'CP Plus' },
   { path: '/Streaming/Channels/101', name: 'IP camera' },
+  { path: '/Streaming/Channels/102', name: 'IP camera' },
   { path: '/stream1', name: 'LAN camera' },
 ];
 
@@ -363,7 +364,7 @@ export async function discoverLanPortCameras(): Promise<{ cameras: DiscoveredLan
   for (const ip of announced) await alignEthernetTo(ip);
   interfaces = ipv4Interfaces();
   for (const ip of announced) {
-    remember({ ip, name: `CP Plus ${ip}`, streamUrl: `rtsp://${ip}:554/cam/realmonitor?channel=1&subtype=1`, source: 'rtsp' });
+    remember({ ip, name: `CP Plus ${ip}`, streamUrl: `rtsp://${ip}:554/cam/realmonitor?channel=1&subtype=0`, source: 'rtsp' });
   }
 
   const onvif = (await Promise.all(interfaces.map((address) => discoverOnvif(address, 1200).catch(() => [] as string[])))).flat();
@@ -383,7 +384,7 @@ export async function discoverLanPortCameras(): Promise<{ cameras: DiscoveredLan
       }
       if (!(await portOpen(ip, 80, 200, address))) return;
       const kind = await httpCameraKind(ip, address);
-      if (kind === 'cpplus') remember({ ip, name: `CP Plus ${ip}`, streamUrl: `rtsp://${ip}:554/cam/realmonitor?channel=1&subtype=1`, source: 'http' });
+      if (kind === 'cpplus') remember({ ip, name: `CP Plus ${ip}`, streamUrl: `rtsp://${ip}:554/cam/realmonitor?channel=1&subtype=0`, source: 'http' });
       else if (kind === 'hikvision') remember({ ip, name: `IP camera ${ip}`, streamUrl: `rtsp://${ip}:554/Streaming/Channels/101`, source: 'http' });
     });
   }

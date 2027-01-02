@@ -54,6 +54,9 @@ function MonitoringView() {
   });
   useSocketEvent<EventSummary>('event:new', (e) => (e.suspension ? suspended : recent).setData((prev) => [e, ...(prev ?? []).filter((x) => x.id !== e.id)].slice(0, 15)));
 
+  // A clearer photo of the same person arrived after the event.
+  useSocketEvent<EventSummary>('event:photo', (e) => (e.suspension ? suspended : recent).setData((prev) => (prev ?? []).map((x) => (x.id === e.id ? { ...x, ...e } : x))));
+
   async function toggle(c: Camera) {
     setBusy(c.id);
     try {

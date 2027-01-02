@@ -7,7 +7,10 @@ import { clientIp, ok, paginationSchema } from '../utils/http';
 import { idParam } from '../validators/users.validators';
 import { ROLE_NAMES } from '../config/rbac';
 
-const listSchema = paginationSchema.extend({ unread: z.enum(['true', 'false']).optional().transform((v) => v === 'true') });
+const listSchema = paginationSchema.extend({
+  unread: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
+  kind: z.enum(['SUSPENDED', 'UNRECOGNIZED', 'NOT_SUSPENDED']).optional(),
+});
 const logsSchema = paginationSchema.extend({
   channel: z.enum(['IN_APP', 'EMAIL', 'PUSH']).optional(),
   status: z.enum(['PENDING', 'SENT', 'FAILED', 'SKIPPED']).optional(),

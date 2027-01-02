@@ -27,6 +27,9 @@ ENROLL_MIN_LAPLACIAN = 20.0
 ENROLL_DARKEST = 30.0
 ENROLL_BRIGHTEST = 230.0
 ENROLL_MAX_YAW = 0.45
+# A commanded left/right turn may go a little further than the guide asks (0.45), so a photo the guide
+# approved is not refused over landmark noise.
+ENROLL_MAX_TURN = 0.50
 
 # Live cameras. Below the floor there is too little detail to match. Between the floor and
 # LIVE_CLEAR_FACE a face is "far": it can be named, but only after several frames agree, and it is
@@ -67,6 +70,14 @@ class QualityReport:
 
     def usable(self, min_quality: float) -> bool:
         return not (set(self.issues) & HARD_ISSUES) and self.score >= min_quality
+
+    def photo_score(self) -> float:
+        """How clear the saved photo would be. The aligned face has a fixed size, so its detail already
+        reflects both motion blur and how large the face was."""
+        detail = math.sqrt(min(self.laplacian, 900.0) / 900.0)
+        facing = _clip(1.0 - abs(self.pose_yaw) / 0.9)
+        size = math.sqrt(_clip(self.face_size / 120.0))
+        return detail * (0.4 + 0.6 * facing) * (0.5 + 0.5 * size) * (0.5 + 0.5 * self.brightness)
 
     def identifiable(self, min_face_size: int, min_detection_score: float) -> bool:
         """A live camera may still match this face.
@@ -165,7 +176,8 @@ def assess(
     yaw = estimate_yaw(face_row)
     roll = estimate_roll(face_row)
     eye_dist = float(np.linalg.norm(face_row[6:8] - face_row[4:6])) * pixel_scale
-    if target in ("left", "right") and abs(yaw) <= ENROLL_MAX_YAW:
+    max_yaw = ENROLL_MAX_TURN if target in ("left", "right") else ENROLL_MAX_YAW
+    if target in ("left", "right") and abs(yaw) <= max_yaw:
         yaw_pose = 1.0
     else:
         yaw_pose = _clip(1.0 - abs(yaw) / 0.6)
@@ -189,7 +201,7 @@ def assess(
         issues.append("TOO_DARK")
     elif mean > 215:
         issues.append("TOO_BRIGHT")
-    if abs(yaw) > ENROLL_MAX_YAW:
+    if abs(yaw) > max_yaw:
         issues.append("POSE_NOT_FRONTAL")
     if roll > 0.26:
         issues.append("FACE_TILTED")
@@ -276,16 +288,17 @@ def poses_ready(yaw: float, pitch: float, roll: float) -> list[str]:
     Yaw is from estimate_yaw on an unmirrored camera frame: positive means the
     person has turned to their own left (nose moves toward image-right).
     Pitch is appearance_pitch: positive means the chin is raised.
-    A turn must stay under the enrollment limit (|yaw| 0.45) so the saved photo is accepted.
+    A turn must stay under ENROLL_MAX_TURN so the saved photo is accepted.
+    Pitch does not decide "straight": a moustache, beard or side light moves it far more than the chin does.
     """
     if roll > 0.22:
         return []
-    if abs(yaw) <= 0.10 and -0.12 <= pitch <= 0.26:
-        return ["straight"]
     ready: list[str] = []
-    if 0.16 <= yaw <= 0.40:
+    if abs(yaw) <= 0.14:
+        ready.append("straight")
+    if 0.16 <= yaw <= 0.45:
         ready.append("left")
-    if -0.40 <= yaw <= -0.16:
+    if -0.45 <= yaw <= -0.16:
         ready.append("right")
     if abs(yaw) <= 0.16 and 0.34 <= pitch <= 0.75:
         ready.append("up")
@@ -307,21 +320,15 @@ def pose_nudge(target: str, yaw: float | None, pitch: float | None, roll: float 
             return False, REASON_TEXT.get(issues[0], "Hold still in even light")
         return True, "Hold still"
     if target == "straight":
-        if yaw > 0.10:
+        if abs(yaw) > 0.14:
             return False, "Turn back toward the camera"
-        if yaw < -0.10:
-            return False, "Turn back toward the camera"
-        if pitch > 0.26:
-            return False, "Lower your chin a little"
-        if pitch < -0.12:
-            return False, "Lift your chin a little"
-        return False, "Face the camera"
+        return False, "Keep your eyes level"
     if target == "left":
-        if yaw > 0.40:
+        if yaw > 0.45:
             return False, "Not so far left — both eyes stay visible"
         return False, "Turn your head to your left"
     if target == "right":
-        if yaw < -0.40:
+        if yaw < -0.45:
             return False, "Not so far right — both eyes stay visible"
         return False, "Turn your head to your right"
     if target == "up":

@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Camera, Organization } from '../models';
-import { recordEvents } from '../services/detections.service';
+import { improveEventPhotos, recordEvents } from '../services/detections.service';
 import { galleryVersion, loadGallery } from '../services/gallery.service';
 import { NETWORK_TYPES, setCameraStatus } from '../services/ingestion.service';
 import { emitToPreview, previewWatcherCount } from '../sockets/emitter';
@@ -51,6 +51,24 @@ export async function detections(req: Request, res: Response) {
     if (!camera.isActive || !camera.monitoringEnabled) throw AppError.conflict('Camera is not being monitored');
     const saved = await recordEvents(body.organizationId, camera, body.events);
     ok(res, { saved: saved.length });
+  });
+}
+
+const photoSchema = z.object({
+  trackId: z.string().min(1).max(64),
+  evidenceJpegB64: z.string().max(8 * 1024 * 1024),
+  evidenceFaceJpegB64: z.string().max(2 * 1024 * 1024),
+});
+
+export async function detectionPhotos(req: Request, res: Response) {
+  const body = parse(z.object({ organizationId: z.string().uuid(), cameraId: z.string().uuid(), photos: z.array(photoSchema).min(1).max(50) }), req.body);
+  const tenant = await resolveTenant(body.organizationId);
+  if (!tenant) throw AppError.notFound('Organization');
+  if (tenant.status !== 'ACTIVE') throw AppError.conflict('Organization is on hold');
+  await runInTenant(body.organizationId, async () => {
+    const camera = await Camera.findOne({ where: { id: body.cameraId, organizationId: body.organizationId } });
+    if (!camera) throw AppError.notFound('Camera');
+    ok(res, { improved: await improveEventPhotos(body.organizationId, camera, body.photos) });
   });
 }
 

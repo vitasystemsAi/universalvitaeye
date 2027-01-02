@@ -63,12 +63,13 @@ function measure(gray: Float32Array, width: number, height: number, fullWidth: n
   const sharpness = n ? lapSq / n - mean * mean : 0;
   const faceFill = centerTexture(gray, width, height);
 
+  // Only frames that are plainly unusable are stopped here. The server measures the face itself and decides the rest.
   const warnings: string[] = [];
   if (Math.min(fullWidth, fullHeight) < 320) warnings.push('Low resolution — move closer or use the back camera');
-  if (brightness < 65) warnings.push('Too dark — face a window or turn on a light');
-  if (brightness > 205) warnings.push('Over-exposed — step away from direct light');
-  if (sharpness < 48) warnings.push('Possibly blurry — hold still until capture');
-  if (faceFill < 14) warnings.push('Fill the oval with your face');
+  if (brightness < 35) warnings.push('Too dark — face a window or turn on a light');
+  if (brightness > 225) warnings.push('Over-exposed — step away from direct light');
+  if (sharpness < 15) warnings.push('Possibly blurry — hold still until capture');
+  if (faceFill < 8) warnings.push('Fill the oval with your face');
   return { width: fullWidth, height: fullHeight, brightness, sharpness, faceFill, warnings };
 }
 
@@ -123,39 +124,6 @@ export function assessCanvasGuide(canvas: HTMLCanvasElement): LocalQuality | nul
   const sample = sampleGuideGray(canvas);
   if (!sample) return null;
   return measure(sample.gray, sample.w, sample.h, canvas.width, canvas.height);
-}
-
-/**
- * Cheap on-device yaw hint from left/right brightness in the eye band.
- * Used only to skip unnecessary pose-guide uploads when the turn is clearly wrong.
- * Positive ≈ face turned toward the image's right side.
- */
-export function estimateGuideYaw(canvas: HTMLCanvasElement): number | null {
-  const sample = sampleGuideGray(canvas);
-  if (!sample) return null;
-  const { gray, w, h } = sample;
-  const y0 = Math.floor(h * 0.28);
-  const y1 = Math.floor(h * 0.55);
-  const mid = Math.floor(w / 2);
-  let left = 0;
-  let right = 0;
-  let ln = 0;
-  let rn = 0;
-  for (let y = y0; y < y1; y++) {
-    for (let x = 0; x < mid; x++) {
-      left += gray[y * w + x];
-      ln++;
-    }
-    for (let x = mid; x < w; x++) {
-      right += gray[y * w + x];
-      rn++;
-    }
-  }
-  if (!ln || !rn) return null;
-  const l = left / ln;
-  const r = right / rn;
-  const denom = Math.max(1, (l + r) / 2);
-  return (r - l) / denom;
 }
 
 export async function assessImage(file: Blob): Promise<LocalQuality> {

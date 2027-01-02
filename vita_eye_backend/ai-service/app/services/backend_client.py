@@ -28,6 +28,10 @@ class BackendClient:
         r = self._client.post("/detections", json=payload, timeout=30.0)
         r.raise_for_status()
 
+    def post_photos(self, payload: dict[str, Any]) -> None:
+        r = self._client.post("/detections/photos", json=payload, timeout=30.0)
+        r.raise_for_status()
+
     def post_camera_status(
         self, camera_id: str, status: str, error: Optional[str] = None, organization_id: Optional[str] = None
     ) -> None:

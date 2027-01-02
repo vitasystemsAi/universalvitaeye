@@ -9,7 +9,7 @@ const {
   opsFor, issuePass, removePass, standingFor, syncPerson, hasActiveExemption, canExtend, canExtendAgain, indiaDate,
 } = require('../services/gateSync');
 const { rentStanding } = require('../services/gateRules');
-const { readerOffline, commandStuck } = require('../services/gateDesk');
+const { readerOffline, commandsNeedingAttention } = require('../services/gateDesk');
 const { snapshot: jobSnapshot } = require('../services/jobHealth');
 const { createAuditLog } = require('../helpers/audit');
 
@@ -155,11 +155,29 @@ exports.overview = async (req, res, next) => {
       return { ...row, offline: readerOffline(row.last_seen_at, now) };
     }));
     const commandRows = await GateCommand.findAll({
-      where: { hostel_id: hostel.id, state: { [Op.in]: ['pending', 'failed'] } },
-      order: [['id', 'DESC']],
-      limit: 50,
+      where: {
+        hostel_id: hostel.id,
+        // A refused command is sent again on every sync, so a real problem is always recent.
+        [Op.or]: [{ state: 'pending' }, { updatedAt: { [Op.gte]: new Date(now - 48 * 60 * 60 * 1000) } }],
+      },
+      attributes: ['id', 'device_id', 'pass_id', 'kind', 'body', 'state', 'createdAt', 'updatedAt'],
+      raw: true,
     });
-    const stuck_commands = commandRows.filter((row) => commandStuck(row, now)).map((row) => row.toJSON());
+    const doorRows = await GateCommand.findAll({
+      where: { hostel_id: hostel.id, state: 'acked', body: { [Op.like]: 'DATA % userauthorize %' } },
+      attributes: ['device_id'],
+      group: ['device_id'],
+      raw: true,
+    });
+    const stuck_commands = commandsNeedingAttention(commandRows, { doorReaders: new Set(doorRows.map((row) => row.device_id)), now })
+      .map((row) => ({
+        id: row.id,
+        device_id: row.device_id,
+        kind: row.kind,
+        state: row.state,
+        pin: String(row.body).match(/\bPIN=(\d+)/i)?.[1] || null,
+        updated_at: row.updatedAt,
+      }));
     const jobs = await jobSnapshot();
     const passes = await GatePass.findAll({ where: { hostel_id: hostel.id } });
     const scans = await GateScan.findAll({
@@ -593,6 +611,41 @@ exports.setAccess = async (req, res, next) => {
       return success(res, { pass: freshPass }, `Still restricted: ${freshPass.hold_reason}. ${canExtend(freshPass, req.user.role) ? 'Collect the due or press Extend.' : 'Collect the due to open the gate.'}`);
     }
     return success(res, { pass: freshPass }, access === 'open' ? 'Access allowed' : 'Access restricted');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.unknownFaces = async (req, res, next) => {
+  try {
+    const hostel = await assertHostel(req, res, req.query.hostelId);
+    if (!hostel) return undefined;
+    return success(res, { faces: await require('../services/gateUnknown').listUnknown(hostel) });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+exports.setUnknownFaces = async (req, res, next) => {
+  try {
+    const hostel = await assertHostel(req, res, req.body?.hostel_id);
+    if (!hostel) return undefined;
+    const { access, faces } = req.body;
+    if (!['open', 'hold'].includes(access)) return error(res, 'access must be open or hold', 422);
+    if (!Array.isArray(faces) || !faces.length || faces.length > 1000) return error(res, 'Choose at least one face', 422);
+    const done = await require('../services/gateUnknown').setUnknownAccess(hostel, faces, access);
+    if (!done.length) return error(res, 'Nothing to change. Refresh the list and try again', 422);
+    await createAuditLog({
+      userId: req.user.id,
+      action: access === 'hold' ? 'GATE_UNKNOWN_BLOCK' : 'GATE_UNKNOWN_ALLOW',
+      entityType: 'hostel',
+      entityId: hostel.id,
+      newValues: { faces: done },
+      req,
+    });
+    return success(res, { changed: done.length }, access === 'hold'
+      ? `${done.length} unknown face(s) sent to the reader to be blocked`
+      : `${done.length} face(s) sent to the reader to be allowed`);
   } catch (err) {
     return next(err);
   }

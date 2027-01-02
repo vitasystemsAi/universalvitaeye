@@ -90,9 +90,10 @@ export const authStorage = {
     localStorage.removeItem(STORAGE_KEYS.SESSION_ENDED);
   },
 
-  /** Stored, not held in memory, so the message is still there after a refresh. */
+  /** Stored so it survives the reload to the sign-in page, which shows the message once and clears it. */
   markSessionEnded: () => localStorage.setItem(STORAGE_KEYS.SESSION_ENDED, '1'),
   hasSessionEnded: () => localStorage.getItem(STORAGE_KEYS.SESSION_ENDED) === '1',
+  clearSessionEnded: () => localStorage.removeItem(STORAGE_KEYS.SESSION_ENDED),
 
   getSavedEmail: () => localStorage.getItem(STORAGE_KEYS.SAVED_EMAIL) || '',
 };

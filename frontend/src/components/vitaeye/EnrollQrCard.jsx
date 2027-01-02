@@ -82,7 +82,7 @@ export default function EnrollQrCard({ code, hostelName }) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography fontWeight={750} sx={{ mb: 0.5 }}>Permanent face enrollment QR</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Print and fix this at the desk. Tenants and staff scan it, enter their mobile, confirm their name, agree, and capture their face (straight, left and right are required, chin up and chin down are optional). Anyone already enrolled is told so.
+          Print and fix this at the desk. Tenants and staff scan it, enter their mobile, confirm their name, agree, and capture their face (three photos: straight, left and right). Anyone already enrolled is told so.
         </Typography>
         {showRawUrl && (
           <Typography

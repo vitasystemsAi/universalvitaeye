@@ -44,6 +44,16 @@ CROSS_KEEP = 0.45
 # match is still confirmed at once; anything else waits for this many usable frames, the
 # temporal window, or the person leaving, whichever comes first.
 NON_MATCH_MIN_FRAMES = 3
+# On a busy server frames are far apart. Two looks this long apart are enough, so the alert is not late.
+NON_MATCH_WAIT_SEC = 0.6
+# A face not seen for this long is reported now. Its track is kept until the TTL in case it returns.
+LEFT_SEC = 0.5
+LEFT_FRAME_INTERVALS = 1.2
+LEFT_MAX_SEC = 1.0
+# After the alert, a clearly better photo of the same person replaces the first one.
+PHOTO_GAIN = 1.2
+PHOTO_WAIT_SEC = 1.5
+MAX_PHOTO_UPDATES = 2
 # Frames of one pass are averaged before matching. Averaging cancels blur and compression noise.
 FUSE_FRAMES = 8
 FUSE_WINDOW_SEC = 3.0
@@ -84,12 +94,28 @@ class Track:
     emitted: bool = False
     emitted_known: bool = False
     suppressed: bool = False
+    verified: bool = False  # a person, not an object
     best_quality: float = -1.0
+    sent_quality: Optional[float] = None  # photo score sent with the event; None when it had no photo
+    photo_at: float = 0.0
+    photo_updates: int = 0
     evidence_frame: Optional[np.ndarray] = None
     evidence_bbox: Optional[tuple[int, int, int, int]] = None
     shown_person_id: Optional[str] = None
     far_person_id: Optional[str] = None
     far_frames: int = 0
+
+    def wants_photo(self, score: float) -> bool:
+        if not self.emitted:
+            return score > self.best_quality
+        if self.sent_quality is None or self.photo_updates >= MAX_PHOTO_UPDATES:
+            return False
+        return score > max(self.best_quality, self.sent_quality * PHOTO_GAIN)
+
+    def drop_photo(self) -> None:
+        self.evidence_frame = None
+        self.evidence_bbox = None
+        self.best_quality = -1.0
 
     def confirm_far(self, label: str, person_id: Optional[str]) -> str:
         """Label for a face too small to trust from one frame: KNOWN once enough frames agree, else FAR."""
@@ -261,10 +287,19 @@ class CameraTracker:
         self._intervals: deque[float] = deque(maxlen=9)
 
     @property
-    def ttl(self) -> float:
+    def interval(self) -> float:
         # Median of *previous* frame gaps: robust to a single slow frame and never inflated by the
         # gap currently being judged.
-        interval = float(np.median(self._intervals)) if self._intervals else 0.0
+        return float(np.median(self._intervals)) if self._intervals else 0.0
+
+    def left(self, now: float) -> list[Track]:
+        """Faces that have just gone out of view and are not reported yet."""
+        gap = min(LEFT_MAX_SEC, max(LEFT_SEC, LEFT_FRAME_INTERVALS * self.interval))
+        return [t for t in self.tracks.values() if not t.emitted and now - t.last_seen >= gap]
+
+    @property
+    def ttl(self) -> float:
+        interval = self.interval
         return min(MAX_TRACK_TTL_SEC, max(TRACK_TTL_SEC, TTL_FRAME_INTERVALS * interval))
 
     def expire(self, now: float, policy: Policy) -> list[Track]:
@@ -346,7 +381,7 @@ class CameraTracker:
         if len(usable) < policy.temporal_min_frames:
             return None
         label, _person, _ratio = _majority(usable)
-        waited = now - track.first_seen >= policy.temporal_window_sec
+        waited = now - track.first_seen >= min(policy.temporal_window_sec, NON_MATCH_WAIT_SEC)
         if label != "KNOWN" and len(usable) < NON_MATCH_MIN_FRAMES and not waited:
             return None
         # Decide on this pass. Waiting for a second pass held doorway crossings on "Verifying".

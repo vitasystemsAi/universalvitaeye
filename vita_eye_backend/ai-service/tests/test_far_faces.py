@@ -24,10 +24,10 @@ class Engine:
         return [SimpleNamespace(bbox=(40, 40, self.size, self.size + 6))]
 
     def analyse(self, *_args):
-        return None, SimpleNamespace(score=0.4, identifiable=lambda *_: True)
+        return None, SimpleNamespace(score=0.4, photo_score=lambda: 0.5, identifiable=lambda *_: True)
 
-    def embed_aligned(self, _aligned):
-        return self.face
+    def embed_scored(self, _aligned):
+        return self.face, 13.0
 
 
 def pipeline():

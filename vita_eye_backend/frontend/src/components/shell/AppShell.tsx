@@ -12,7 +12,7 @@ import { cn } from '@/components/ui/cn';
 import { LoadingBlock } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { playAlert } from '@/lib/alertSound';
-import { isNativeApp } from '@/lib/push';
+import { showSystemAlert } from '@/lib/systemAlert';
 import { useAuth } from '@/lib/auth';
 import { ROLE_LABELS } from '@/lib/format';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
@@ -96,13 +96,7 @@ function RealtimeAlerts({ toasts = true }: { toasts?: boolean }) {
     const title = suspended ? 'Suspended person seen' : e.eventType === 'UNKNOWN' ? 'Unrecognized person detected' : 'Uncertain match needs review';
     const detail = suspended ? `${who} at ${where}.` : e.eventType === 'UNKNOWN' ? `${where}. Confirmed on sight.${tally}` : `${where}. Verify before taking any action.`;
     notify(e.eventType === 'UNCERTAIN' ? 'warning' : 'error', title, detail);
-    // Android app: Firebase push shows the system pop-up in every state (open, background, closed).
-    if (isNativeApp()) return;
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-      const body = suspended || e.eventType === 'UNKNOWN' ? detail : where;
-      const n = new Notification(suspended ? title : 'VITA EYE alert', { body, tag: e.id, icon: '/icon-192.png' });
-      n.onclick = () => router.push(`/events/${e.id}`);
-    }
+    void showSystemAlert({ title: suspended ? `🔴 ${title}` : title, body: detail, eventId: e.id, urgent: suspended, onOpen: () => router.push(`/events/${e.id}`) });
   });
   return null;
 }

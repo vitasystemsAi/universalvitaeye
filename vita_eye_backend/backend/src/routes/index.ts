@@ -56,6 +56,7 @@ const internalRouter = Router();
 internalRouter.use(requireInternalToken);
 internalRouter.get('/gallery/:organizationId', internal.gallery);
 internalRouter.post('/detections', internal.detections);
+internalRouter.post('/detections/photos', internal.detectionPhotos);
 internalRouter.post('/cameras/:id/status', internal.cameraStatus);
 internalRouter.post('/cameras/:id/preview', internal.cameraPreview);
 api.use('/internal', internalRouter);

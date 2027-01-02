@@ -21,10 +21,10 @@ class Engine:
         return [SimpleNamespace(bbox=(40, 40, 80, 80))]
 
     def analyse(self, *_args):
-        return None, SimpleNamespace(score=0.8, identifiable=lambda *_: True)
+        return None, SimpleNamespace(score=0.8, photo_score=lambda: 0.5, identifiable=lambda *_: True)
 
-    def embed_aligned(self, _aligned):
-        return FACE
+    def embed_scored(self, _aligned):
+        return FACE, 13.0
 
 
 def seen(suspended: bool) -> dict:
